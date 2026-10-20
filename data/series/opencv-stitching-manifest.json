@@ -1,0 +1,27 @@
+{
+  "role": "development photographs; not a sealed held-out scene set",
+  "source_repository": "https://github.com/opencv/opencv_extra",
+  "source_commit": "7b1b30cce629b0e7344eb85fdcc8b874171f33ff",
+  "source_path": "testdata/stitching",
+  "algorithms_from_source_repository_used": false,
+  "geometry_or_reference_outputs_downloaded": false,
+  "input_transformations": "none; original JPEG bytes preserved",
+  "local_directory": "data/series/local/opencv-7b1b30cc/budapest",
+  "boat_directory": "data/series/local/opencv-7b1b30cc/boat",
+  "boat_sha256": {
+    "boat1.jpg": "c084dab5e87d0c7a018fc6ab75e847621f0809b20a968c42bfb5d58b81303f2e",
+    "boat2.jpg": "3bb4e222a5879d2555c3f1109e6b77284b418f378db02e6e86cc414f46fb33ad",
+    "boat3.jpg": "dd3c5c15bff43782039aeeff19361251ab9d60b3fb6d1195df6b7dc357e33e65",
+    "boat4.jpg": "be8392f53a624426de2ce918dd803e55236e79cf7bb573338d7b684ba950848f",
+    "boat5.jpg": "076fcf028c3078e9f7b612c380a6c75d6e08109e74835ac5147a5a1960e5fc68",
+    "boat6.jpg": "48f20d18f28c9156bf516e7f8726fe3ea60ac378fa1b198c71bc2d4edf5c4e34"
+  },
+  "sha256": {
+    "budapest1.jpg": "ce6036f15aa48c6a2ecfbcf27292101b6f9f16600377890f8c4319ed3ac89928",
+    "budapest2.jpg": "9275def83c1044c139c6659046b0f871a5e3bba84d6d908e9b1ce3beeeb0b8f7",
+    "budapest3.jpg": "7f9da8e8508bb334bba890791b904b479af42fc56adff5462286b91d16e37bce",
+    "budapest4.jpg": "3610efe25da4a3b57fc917593dd5763841d327d1797149a97368a4af8d1da01f",
+    "budapest5.jpg": "c1071963f1756904c186eb33dafd8627af8a280c4132676bf81a3f0e365df659",
+    "budapest6.jpg": "d2ee161f1e6f6816412ba0f46ce23ce6540ed5a26ea1e155540daa98c26818c5"
+  }
+}

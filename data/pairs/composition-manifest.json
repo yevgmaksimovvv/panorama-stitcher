@@ -1,0 +1,17 @@
+{
+  "source": "Oxford/VGG Affine Covariant Features benchmark",
+  "source_url": "https://www.robots.ox.ac.uk/~vgg/research/affine/",
+  "archive_url": "https://www.robots.ox.ac.uk/~vgg/research/affine/det_eval_files/wall.tar.gz",
+  "archive_sha256": "3cb3df75f40471f093adf6647d13df6a9f4312f7a222fc591d03f6c08e086344",
+  "license_note": "No separate redistribution license was found on the dataset page. Images are local research fixtures excluded from Git, not assigned a software or open-image license.",
+  "purpose": "A different real scene for the image-composition stage, not another view of the graf scene.",
+  "pair": {
+    "id": "wall-1-2-new-scene",
+    "left": "wall/img1.ppm",
+    "right": "wall/img2.ppm",
+    "homography": "wall/H1to2p",
+    "left_sha256": "96140c5a649f6cfaf002fc06fdd97f22e7eec322d19aa522d9f198e90258419c",
+    "right_sha256": "e7a4a1ea610ee1e4c8c21654c3200764f4a405b92b814d230cf219fb2ae27b6a",
+    "homography_sha256": "5106d4e1e974c1cfdb2cb362a68b35fc810e0878341ec0bb8bfa16093221b0a0"
+  }
+}

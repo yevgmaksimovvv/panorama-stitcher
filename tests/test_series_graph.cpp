@@ -1,0 +1,265 @@
+#include "panorama/series_graph.hpp"
+#include "panorama/series_validation.hpp"
+#include <algorithm>
+#include <cmath>
+#include <iostream>
+#include <limits>
+#include <stdexcept>
+
+namespace {
+using namespace panorama;
+void require(bool ok, const char *message) {
+    if (!ok)
+        throw std::runtime_error(message);
+}
+std::vector<SeriesFrame> frames(std::size_t n) { return std::vector<SeriesFrame>(n, {640, 480}); }
+SeriesEdge edge(std::size_t a, std::size_t b, double extra = 0) {
+    SeriesEdge e;
+    e.source = a;
+    e.target = b;
+    e.mandatory_pair_gates_passed = true;
+    e.proposal_priority = .6;
+    const double dx = -20 * (double(b) - double(a)) + extra;
+    e.model = Homography{1, 0, dx, 0, 1, 0, 0, 0, 1};
+    for (std::size_t y = 60; y <= 360; y += 100)
+        for (std::size_t x = 160; x <= 480; x += 80)
+            e.claims.push_back({{{double(x), double(y)}, {x + dx, double(y)}}, 1});
+    return e;
+}
+std::vector<SeriesEdge> complete(std::size_t n) {
+    std::vector<SeriesEdge> edges;
+    for (std::size_t a = 0; a < n; ++a)
+        for (std::size_t b = a + 1; b < n; ++b)
+            edges.push_back(edge(a, b));
+    return edges;
+}
+void pose_truth(const SeriesGraph &g) {
+    const auto poses = accepted_series_poses(g);
+    for (std::size_t i = 0; i < poses.size(); ++i)
+        for (const auto point : {Point2d{180, 80}, Point2d{360, 240}, Point2d{480, 380}}) {
+            const auto p = project(poses[i], point);
+            const double dx = 20 * (double(i) - double(g.reference));
+            require(p && std::hypot(p->x - point.x - dx, p->y - point.y) < 1e-8,
+                    "Global tree composition does not recover known frame coordinates");
+        }
+}
+template <class F> void rejects(F f) {
+    bool rejected = false;
+    try {
+        f();
+    } catch (const std::exception &) {
+        rejected = true;
+    }
+    require(rejected, "Invalid graph input accepted");
+}
+void consistent() {
+    auto edges = complete(6);
+    const auto g = build_series_graph(frames(6), edges);
+    require(g.accepted && g.cycle_rank == 10 && g.bridge_edges.empty(),
+            "Complete consistent graph not accepted");
+    pose_truth(g);
+    std::reverse(edges.begin(), edges.end());
+    const auto reordered = build_series_graph(frames(6), edges);
+    require(reordered.accepted && reordered.cycle_rank == 10,
+            "Edge input order changed consistent connectivity");
+    pose_truth(reordered);
+    const auto product = multiply_homographies(Homography{1e200, 0, 2e201, 0, 1e200, 0, 0, 0, 1e200},
+                                               Homography{1e-200, 0, -2e-199, 0, 1e-200, 0, 0, 0, 1e-200});
+    require(product && project(*product, {12, 23}) &&
+                std::hypot(project(*product, {12, 23})->x - 12, project(*product, {12, 23})->y - 23) < 1e-10,
+            "Scale-normalized projective multiplication lost its physical transform");
+    auto noisy = complete(6);
+    const auto original = noisy;
+    for (std::size_t i = 0; i < noisy.size(); ++i)
+        (*noisy[i].model)[2] += .65 * std::sin(1.7 * (i + 1));
+    SeriesGraphConfig cfg;
+    cfg.maximum_cycle_drift = .8;
+    cfg.relaxation_iterations = 0;
+    const auto unrelaxed = build_series_graph(frames(6), noisy, cfg);
+    cfg.relaxation_iterations = 30;
+    const auto relaxed = build_series_graph(frames(6), noisy, cfg);
+    require(relaxed.accepted && std::any_of(relaxed.hypotheses.begin(), relaxed.hypotheses.end(),
+                                            [](const auto &h) { return h.relaxation_adopted; }),
+            "Noisy tree initializations were not reconciled using their unchanged image correspondences");
+    const auto &selected = relaxed.hypotheses.at(relaxed.selected_hypothesis);
+    require(selected.tree_initial_poses.size() == 6 &&
+                selected.relaxation_final_cost < selected.relaxation_initial_cost,
+            "Graph relaxation erased its initial tree or fitting evidence");
+    for (std::size_t i = 0; i < 6; ++i) {
+        const auto p = project(selected.to_reference[i], {320, 240});
+        require(p && std::hypot(p->x - 320 - 20 * (double(i) - relaxed.reference), p->y - 240) < 1e-4,
+                "Joint tree relaxation did not recover known original frame geometry");
+    }
+    for (std::size_t i = 0; i < noisy.size(); ++i)
+        require(noisy[i].claims.size() == original[i].claims.size() &&
+                    noisy[i].claims[0].points.left.x == original[i].claims[0].points.left.x,
+                "Graph relaxation rewrote raw observations");
+    // Diversity proposals depend on which links remain disputed after fitting;
+    // their total can differ. Zero budget must retain the same initial seed
+    // and must never invoke the continuous optimizer.
+    require(unrelaxed.hypotheses.front().tree_edges == relaxed.hypotheses.front().tree_edges &&
+                std::none_of(unrelaxed.hypotheses.begin(), unrelaxed.hypotheses.end(),
+                             [](const auto &h) { return h.relaxation_attempted; }),
+            "Zero relaxation budget changed the initial tree or ran the optimizer");
+}
+void wrong_edge() {
+    auto edges = complete(6);
+    edges[0] = edge(0, 1, 35);
+    edges[0].proposal_priority = 1;
+    const auto g = build_series_graph(frames(6), edges);
+    require(g.accepted, "Redundant consistent links could not resolve one locally supported wrong edge");
+    const auto &best = g.hypotheses[g.selected_hypothesis];
+    require(std::find(g.hypotheses.front().tree_edges.begin(), g.hypotheses.front().tree_edges.end(), 0) !=
+                g.hypotheses.front().tree_edges.end(),
+            "The high-priority conflicting edge was not actually exercised by the first proposal");
+    require(!best.edge_audits[0].compatible && best.compatible_edges == 14 && g.cycle_rank == 9,
+            "High priority allowed an inconsistent edge through the common audit");
+    pose_truth(g);
+}
+void budget() {
+    auto edges = complete(6);
+    edges[0] = edge(0, 1, 35);
+    edges[0].proposal_priority = 1;
+    SeriesGraphConfig config;
+    config.maximum_hypotheses = 1;
+    const auto result = build_series_graph(frames(6), edges, config);
+    require(!result.accepted && result.hypothesis_budget_reached &&
+                result.status == "rejected_budget_limited_conflict",
+            "Insufficient search budget converted unresolved cycle conflicts into an accepted weighted tree");
+    rejects([&] { (void)accepted_series_poses(result); });
+}
+void ambiguous() {
+    auto edges = complete(3);
+    edges[1] = edge(0, 2, 30);
+    const auto g = build_series_graph(frames(3), edges);
+    require(!g.accepted && g.status == "rejected_ambiguous",
+            "Equal incompatible cycle explanations were forced into a winner");
+    rejects([&] { (void)accepted_series_poses(g); });
+    // Two redundant internally consistent three-frame groups, with four
+    // cross-links supporting each of two incompatible relative placements.
+    // A global optimizer must not average these explanations into a winner.
+    std::vector<SeriesEdge> two_modes;
+    for (std::size_t a = 0; a < 6; ++a)
+        for (std::size_t b = a + 1; b < 6; ++b) {
+            if (a == 0 && b == 5)
+                continue;
+            const double shift = a < 3 && b >= 3 ? ((a + b) % 2 ? 30 : -30) : 0;
+            two_modes.push_back(edge(a, b, shift));
+        }
+    const auto redundant = build_series_graph(frames(6), two_modes);
+    require(!redundant.accepted,
+            "Joint graph relaxation hid two equally supported redundant motion explanations");
+    rejects([&] { (void)accepted_series_poses(redundant); });
+    for (std::size_t offset = 1; offset < 6; ++offset) {
+        auto relabelled = two_modes;
+        for (auto &e : relabelled) {
+            e.source = (e.source + offset) % 6;
+            e.target = (e.target + offset) % 6;
+        }
+        if (offset % 2)
+            std::reverse(relabelled.begin(), relabelled.end());
+        const auto permuted = build_series_graph(frames(6), relabelled);
+        require(!permuted.accepted,
+                "Relabelling frames or reordering links hid a redundant motion ambiguity");
+    }
+}
+void disconnected() {
+    const std::vector<SeriesEdge> edges{edge(0, 1), edge(2, 3)};
+    const auto g = build_series_graph(frames(4), edges);
+    require(!g.accepted && g.status == "rejected_disconnected" && g.components.size() == 4 &&
+                g.components[0] == g.components[1] && g.components[0] != g.components[2],
+            "Disconnected frames were silently discarded");
+}
+void tree_only() {
+    std::vector<SeriesEdge> edges;
+    for (std::size_t i = 0; i < 5; ++i)
+        edges.push_back(edge(i, i + 1));
+    const auto g = build_series_graph(frames(6), edges);
+    require(g.accepted && g.status == "accepted_with_warnings" && g.cycle_rank == 0 &&
+                g.bridge_edges.size() == 5,
+            "A tree with no independent cycle evidence was called fully verified");
+    pose_truth(g);
+}
+void invalid() {
+    auto edges = complete(3);
+    auto duplicated = edges;
+    duplicated[1] = duplicated[0];
+    rejects([&] { (void)build_series_graph(frames(3), duplicated); });
+    edges[0].proposal_priority = std::numeric_limits<double>::quiet_NaN();
+    rejects([&] { (void)build_series_graph(frames(3), edges); });
+    edges = complete(3);
+    edges[0].mandatory_pair_gates_passed = false;
+    edges[0].proposal_priority = 1;
+    const auto g = build_series_graph(frames(3), edges);
+    require(g.accepted && !g.eligible_edges[0] && g.bridge_edges.size() == 2,
+            "A weighted score bypassed a pair hard gate");
+    auto bad = frames(3);
+    bad[0].width = 0;
+    rejects([&] { (void)build_series_graph(bad, edges); });
+    SeriesGraphConfig c;
+    c.maximum_hypotheses = 0;
+    rejects([&] { (void)build_series_graph(frames(3), edges, c); });
+    c = {};
+    c.relaxation_iterations = 31;
+    rejects([&] { (void)build_series_graph(frames(3), edges, c); });
+}
+void images() {
+    RgbImage texture{128, 96, std::vector<std::uint8_t>(128 * 96 * 3)};
+    for (std::size_t y = 0; y < 96; ++y)
+        for (std::size_t x = 0; x < 128; ++x) {
+            std::uint64_t value = (x + 13) * 0x9e3779b185ebca87ULL ^ (y + 97) * 0xc2b2ae3d27d4eb4fULL;
+            value ^= value >> 29;
+            const auto byte = static_cast<std::uint8_t>(40 + value % 180);
+            for (std::size_t c = 0; c < 3; ++c)
+                texture.pixels[3 * (y * 128 + x) + c] = byte;
+        }
+    std::vector<RgbImage> input{texture, texture};
+    SeriesGraph graph;
+    graph.eligible_edges = {1};
+    SeriesPoseHypothesis correct, wrong;
+    correct.to_reference = {identity_homography, identity_homography};
+    wrong.to_reference = {identity_homography, Homography{1, 0, 5, 0, 1, 0, 0, 0, 1}};
+    graph.hypotheses = {correct, wrong};
+    const std::vector<SeriesEdge> edges{edge(0, 1)};
+    const auto evidence = evaluate_series_images(input, edges, graph);
+    require(evidence.hypotheses[0][0].measured > 8 && evidence.hypotheses[0][0].median < 1e-6 &&
+                evidence.hypotheses[1][0].median > .05,
+            "Fixed image validation followed feature shifts instead of exposing wrong geometry");
+    for (auto &image : input)
+        std::fill(image.pixels.begin(), image.pixels.end(), 137);
+    const auto flat = evaluate_series_images(input, edges, graph);
+    require(flat.hypotheses[0][0].measured == 0 && flat.hypotheses[0][0].median == -1 &&
+                std::all_of(flat.hypotheses[0][0].errors.begin(), flat.hypotheses[0][0].errors.end(),
+                            [](auto v) { return v == -1; }),
+            "Missing patch evidence was represented as perfect image agreement");
+    rejects([&] { (void)evaluate_series_images(input, edges, graph, {}, 0, 9); });
+}
+} // namespace
+int main(int argc, char **argv) {
+    try {
+        require(argc == 2, "Expected series graph test name");
+        const std::string_view name = argv[1];
+        if (name == "consistent")
+            consistent();
+        else if (name == "wrong_edge")
+            wrong_edge();
+        else if (name == "ambiguous")
+            ambiguous();
+        else if (name == "disconnected")
+            disconnected();
+        else if (name == "tree_only")
+            tree_only();
+        else if (name == "invalid")
+            invalid();
+        else if (name == "budget")
+            budget();
+        else if (name == "images")
+            images();
+        else
+            throw std::invalid_argument("Unknown series graph test");
+        std::cout << "series_graph." << name << " passed\n";
+    } catch (const std::exception &e) {
+        std::cerr << e.what() << '\n';
+        return 1;
+    }
+}

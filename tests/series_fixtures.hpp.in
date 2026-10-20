@@ -1,0 +1,11 @@
+// clang-format off
+#pragma once
+#include <array>
+#include <string_view>
+namespace verification {
+struct SeriesFixture {
+    std::string_view file, sha256, from_first, from_first_sha256;
+};
+inline constexpr std::array series_fixtures{
+@SERIES_ENTRIES@};
+} // namespace verification

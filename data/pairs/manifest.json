@@ -1,0 +1,16 @@
+{
+  "source": "Oxford/VGG Affine Covariant Features benchmark",
+  "source_url": "https://www.robots.ox.ac.uk/~vgg/research/affine/",
+  "description_url": "https://www.robots.ox.ac.uk/~vgg/research/affine/det_eval_files/DataREADME",
+  "citation": "K. Mikolajczyk and C. Schmid, A performance evaluation of local descriptors, PAMI 27(10):1615-1630, 2005",
+  "license_note": "Dataset page provides research images and reference homographies; no separate image redistribution license was found in DataREADME or archives. Raw images are local evaluation data under data/pairs/local/, excluded from Git. Do not infer an image license from a software repository license.",
+  "archives": [
+    {"name":"graf.tar.gz","url":"https://www.robots.ox.ac.uk/~vgg/research/affine/det_eval_files/graf.tar.gz","sha256":"999871b945ee968a00a0d5f9af957d1382fb9dae1511cdee9553366817b53b5b"},
+    {"name":"leuven.tar.gz","url":"https://www.robots.ox.ac.uk/~vgg/research/affine/det_eval_files/leuven.tar.gz","sha256":"9b1ade6e64e5b27eee43463ff8f9ad2bd2f9c6911666e93de2634f3a5c0fe5dc"}
+  ],
+  "pairs": [
+    {"id":"graf-1-2","left":"graf/img1.ppm","right":"graf/img2.ppm","homography":"graf/H1to2p","left_sha256":"8d53092ffa5b27f5138ec458302f35e7c72a9f35d1f94078ca35944c4b3626dd","right_sha256":"d2938d6df7c15e8e032c90f9abb5f4cb5def5acbfff98cc90f9b5f259453b6a2","homography_sha256":"da5bbc066c175ce7c4a4c7737e7280ec1a2dc961e5eac52e7ac1f8bf14d60838"},
+    {"id":"graf-1-4-hard","left":"graf/img1.ppm","right":"graf/img4.ppm","homography":"graf/H1to4p","left_sha256":"8d53092ffa5b27f5138ec458302f35e7c72a9f35d1f94078ca35944c4b3626dd","right_sha256":"6b4717b18b92d6d6b69cb3c91a800067b220d0bbbf6880f2878dbcb28108f76a","homography_sha256":"b05c90145964f7973e77ff9b2d200fc1823b0b46b9c4e1494c8ccc7079e994e7"},
+    {"id":"leuven-1-2","left":"leuven/img1.ppm","right":"leuven/img2.ppm","homography":"leuven/H1to2p","left_sha256":"e56caad1390baccad0a8c062dbbb8e8cb9318af274cac991ae2e93b603eba502","right_sha256":"cca7dc75cd1c434e24d26cd61c5daa81089d772c83b6efaa19d5273352a898b6","homography_sha256":"ff26d194219dc26f56adfd3dcedf2dd0d38e790a53fda63a889cf88b96ac5168"}
+  ]
+}

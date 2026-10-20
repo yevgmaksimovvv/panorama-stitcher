@@ -1,0 +1,8 @@
+#pragma once
+#include "pair_fixtures.hpp"
+namespace verification {
+inline constexpr PairFixture composition_fixture{
+    "@composition_id@","@composition_left@","@composition_right@","@composition_homography@",
+    "@composition_left_sha256@","@composition_right_sha256@","@composition_homography_sha256@"};
+inline constexpr std::string_view composition_manifest=R"manifest(@COMPOSITION_MANIFEST@)manifest";
+}

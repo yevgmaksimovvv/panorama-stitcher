@@ -1,0 +1,129 @@
+{
+  "source": "Oxford/VGG Affine Covariant Features benchmark",
+  "source_url": "https://www.robots.ox.ac.uk/~vgg/research/affine/",
+  "raw_data_in_git": false,
+  "automatic_download_on_build": false,
+  "license_note": "Existing research benchmark cache; no image redistribution license is inferred from this repository. Raw data remain local and excluded from source bundles.",
+  "series": [
+    {
+      "id": "graf-six-view-development",
+      "status": "local_raw_data_ready",
+      "role": "development series from the same scene used in pair development, NOT a held-out scene and NOT a 360-degree sequence",
+      "archive": {
+        "cached": "data/pairs/local/graf.tar.gz",
+        "url": "https://www.robots.ox.ac.uk/~vgg/research/affine/det_eval_files/graf.tar.gz",
+        "sha256": "999871b945ee968a00a0d5f9af957d1382fb9dae1511cdee9553366817b53b5b"
+      },
+      "frames": [
+        {
+          "id": "graf-1",
+          "file": "graf/img1.ppm",
+          "width": 800,
+          "height": 640,
+          "sha256": "8d53092ffa5b27f5138ec458302f35e7c72a9f35d1f94078ca35944c4b3626dd"
+        },
+        {
+          "id": "graf-2",
+          "file": "graf/img2.ppm",
+          "width": 800,
+          "height": 640,
+          "sha256": "d2938d6df7c15e8e032c90f9abb5f4cb5def5acbfff98cc90f9b5f259453b6a2"
+        },
+        {
+          "id": "graf-3",
+          "file": "graf/img3.ppm",
+          "width": 800,
+          "height": 640,
+          "sha256": "188ef2abda166a50ee44f023a7ef9c87d4ca349d972db1d9a3abeb2714d4021c"
+        },
+        {
+          "id": "graf-4",
+          "file": "graf/img4.ppm",
+          "width": 800,
+          "height": 640,
+          "sha256": "6b4717b18b92d6d6b69cb3c91a800067b220d0bbbf6880f2878dbcb28108f76a"
+        },
+        {
+          "id": "graf-5",
+          "file": "graf/img5.ppm",
+          "width": 800,
+          "height": 640,
+          "sha256": "f68fdfe99de81b323a8c6a2b1351affa49742c44b1b776e3d3b5ba75a383234c"
+        },
+        {
+          "id": "graf-6",
+          "file": "graf/img6.ppm",
+          "width": 800,
+          "height": 640,
+          "sha256": "a2e03ab33c4913ccecd2a5c7109b02435b5089ad664a028b51c6807d1f7cbd46"
+        }
+      ],
+      "planned_input_order_zero_based": [
+        3,
+        0,
+        5,
+        1,
+        4,
+        2
+      ],
+      "evaluation_only": {
+        "reference_frame": "graf-1",
+        "homographies": [
+          {
+            "from": "graf-1",
+            "to": "graf-2",
+            "file": "graf/H1to2p",
+            "sha256": "da5bbc066c175ce7c4a4c7737e7280ec1a2dc961e5eac52e7ac1f8bf14d60838"
+          },
+          {
+            "from": "graf-1",
+            "to": "graf-3",
+            "file": "graf/H1to3p",
+            "sha256": "9142503a1ffcd2457cb20cd883d819a486e2fa730118781fdb213d657b674421"
+          },
+          {
+            "from": "graf-1",
+            "to": "graf-4",
+            "file": "graf/H1to4p",
+            "sha256": "b05c90145964f7973e77ff9b2d200fc1823b0b46b9c4e1494c8ccc7079e994e7"
+          },
+          {
+            "from": "graf-1",
+            "to": "graf-5",
+            "file": "graf/H1to5p",
+            "sha256": "f545eb32e909393d6bc4416197bb4004ced0aee9739c5a3c3ea6078c66bb6149"
+          },
+          {
+            "from": "graf-1",
+            "to": "graf-6",
+            "file": "graf/H1to6p",
+            "sha256": "d1a5f773e727d3772d6f10a1f698c1f87e479ef804f130f6422db6b7a5f2c091"
+          }
+        ],
+        "production_input_contract": "images only; evaluation homographies must not enter the estimator"
+      }
+    },
+    {
+      "id": "leuven-six-view-development",
+      "status": "local_raw_data_ready",
+      "role": "Additional development series from the same scene already used for pair photometry; NOT a held-out scene, NOT a 360-degree sequence.",
+      "archive": {
+        "cached": "data/pairs/local/leuven.tar.gz",
+        "url": "https://www.robots.ox.ac.uk/~vgg/research/affine/det_eval_files/leuven.tar.gz",
+        "sha256": "9b1ade6e64e5b27eee43463ff8f9ad2bd2f9c6911666e93de2634f3a5c0fe5dc"
+      },
+      "raw_directory": "data/series/local/leuven",
+      "frames": [
+        {"id":"leuven-1","file":"leuven/img1.ppm","width":900,"height":600,"sha256":"e56caad1390baccad0a8c062dbbb8e8cb9318af274cac991ae2e93b603eba502"},
+        {"id":"leuven-2","file":"leuven/img2.ppm","width":900,"height":600,"sha256":"cca7dc75cd1c434e24d26cd61c5daa81089d772c83b6efaa19d5273352a898b6"},
+        {"id":"leuven-3","file":"leuven/img3.ppm","width":900,"height":600,"sha256":"57417a1339680838db8cc73cab3e49ab9568c7869c33d62e352e97d91d93bbec"},
+        {"id":"leuven-4","file":"leuven/img4.ppm","width":900,"height":600,"sha256":"e3c8168345c19aad64e99acc418ad778ae469c6ec1b4312727cf41481e9ee1d0"},
+        {"id":"leuven-5","file":"leuven/img5.ppm","width":900,"height":600,"sha256":"4f10148590e2f13543b9e72a963981adc76ced33754eb5100291d99a5a535d94"},
+        {"id":"leuven-6","file":"leuven/img6.ppm","width":900,"height":600,"sha256":"83a226e54c354630eceeddfbac8b1de1343bfcee590b7fcbbe7decb7f55916f2"}
+      ],
+      "planned_input_order_zero_based": [3,0,5,1,4,2],
+      "reference_homographies_extracted_for_this_series": false,
+      "production_input_contract": "RGB images only; neither source sampling mode reads reference homography files."
+    }
+  ]
+}

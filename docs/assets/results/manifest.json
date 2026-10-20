@@ -1,0 +1,67 @@
+{
+  "snapshot_date": "2026-10-20",
+  "copies_unmodified": true,
+  "graf_final_panorama_accepted": false,
+  "files": [
+    {
+      "file": "01-image-primitives.png",
+      "source": "artifacts/step-01/overview.png",
+      "bytes": 1135814,
+      "sha256": "d59d55d4feb1a1afd8d2e548f1e00822ebd6da66db1f8d5f36b1dd10a8a52475"
+    },
+    {
+      "file": "02-graf-matches.png",
+      "source": "artifacts/step-04-oriented/graf-1-4-hard-matches.png",
+      "bytes": 2767576,
+      "sha256": "4ca35c2394648b63c7ae0ef14ece75c64ed48ed3957b945555e688452de17da1"
+    },
+    {
+      "file": "03-leuven-panorama.png",
+      "source": "outputs/panorama-step-12-regional-composition/leuven-panorama.png",
+      "bytes": 1180312,
+      "sha256": "c217d122131b5a6f43f07e76121a4820691ba0de41e5520b0ca9ca4223e2ff8e"
+    },
+    {
+      "file": "04-leuven-composition.png",
+      "source": "outputs/panorama-step-12-regional-composition/leuven-composition.png",
+      "bytes": 1597287,
+      "sha256": "7eb241af31e4124dc866ad132095fac937639ff306f947fb079fd0668e8dbfc9"
+    },
+    {
+      "file": "05-response-curve.png",
+      "source": "outputs/panorama-response-curve/coffee.png",
+      "bytes": 955163,
+      "sha256": "a192e732fa3dcb990cc63cf81f40906114123e2b67ec117aca373b3e5a53c4e4"
+    },
+    {
+      "file": "06-border-matching.png",
+      "source": "build/release/native-border-controls/run-1621741835046000/coffee-edge-0.png",
+      "bytes": 124887,
+      "sha256": "757e4b7b680faf8a2d4ca50698673639ac9d1e5373924deedd4598a77c874c1d"
+    },
+    {
+      "file": "07-graf-six-refused.png",
+      "source": "outputs/point2-native-20261020/graf6-source-options-review-04/step-1.000000/deformed-working/refused-candidate.png",
+      "bytes": 2820868,
+      "sha256": "ed320f4d65a2a46ce2851a8603e88463ed37e55abc77f35fd08ef3d207b4b0d7"
+    },
+    {
+      "file": "08-graf-risk-map.png",
+      "source": "outputs/point2-native-20261020/graf6-source-options-review-04/step-1.000000/deformed-working/review-risk-overlay.png",
+      "bytes": 2697851,
+      "sha256": "fa71016051988f47ec7b1ba66c075397907d9d08aed2c5c1ec54dc6c5afa3662"
+    },
+    {
+      "file": "border-controls-summary.json",
+      "source": "build/release/native-border-controls/run-1621741835046000/summary.json",
+      "bytes": 172,
+      "sha256": "d5a1e07ec0d3ff5a783160433da810fa76fca4ebf3e93600f7567a784d2fd2bc"
+    },
+    {
+      "file": "graf-six-verification.json",
+      "source": "outputs/point2-native-20261020/graf6-source-options-verification-04/verification.json",
+      "bytes": 564,
+      "sha256": "742112a0ffe8a2b62a6a1462b861f68df79404766905a35e451e1a1b9e69fa3b"
+    }
+  ]
+}

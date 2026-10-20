@@ -1,0 +1,16 @@
+{
+  "purpose": "Own C++ object-detector training, not pretrained weights",
+  "dataset": "PASCAL VOC 2007 train/validation",
+  "source_url": "https://www.robots.ox.ac.uk/~vgg/projects/pascal/VOC/voc2007/index.html",
+  "download_url": "https://thor.robots.ox.ac.uk/pascal/VOC/voc2007/VOCtrainval_06-Nov-2007.tar",
+  "archive_bytes": 460032000,
+  "archive_sha256": "7d8cd951101b0957ddfd7a530bdc8a94f06121cfc1e511bb5937e973020c7508",
+  "license_note": "Dataset copyright/terms remain with original contributors. Official page identifies Flickr terms and contributor metadata. Images are local research data excluded from Git; no blanket software license is assigned to them.",
+  "training_split": "ImageSets/Main/train.txt",
+  "validation_split": "ImageSets/Main/val.txt",
+  "training_image_ids": 2501,
+  "validation_image_ids": 2510,
+  "test_policy": "Validation may select settings; final held-out evaluation must remain separate. Existing panorama scenes are not training images. Crop classification accuracy is NOT object detection AP or mask accuracy.",
+  "imported_algorithm_code": false,
+  "imported_pretrained_models": false
+}

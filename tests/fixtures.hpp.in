@@ -1,0 +1,10 @@
+#pragma once
+#include <array>
+#include <string_view>
+
+namespace verification {
+struct Fixture { std::string_view name; std::string_view sha256; };
+inline constexpr std::array fixtures{
+@FIXTURE_ENTRIES@};
+inline constexpr std::string_view fixture_manifest = R"manifest(@FIXTURE_MANIFEST@)manifest";
+}

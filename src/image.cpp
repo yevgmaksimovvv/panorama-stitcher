@@ -6,6 +6,31 @@
 #include <stdexcept>
 
 namespace panorama {
+bool inside_pixel_support(std::size_t width, std::size_t height, double x, double y, PixelSupport support) {
+    if (support != PixelSupport::sample_centres && support != PixelSupport::complete_pixels)
+        throw std::invalid_argument("Invalid image pixel-support convention");
+    if (!width || !height || !std::isfinite(x) || !std::isfinite(y)) return false;
+    if (support == PixelSupport::complete_pixels)
+        return x >= -.5 && y >= -.5 && x < double(width)-.5 && y < double(height)-.5;
+    return x >= 0 && y >= 0 && x <= width-1 && y <= height-1;
+}
+
+std::uint64_t rgb8_fingerprint(const RgbImage &image) {
+    const auto area = checked_area(image.width, image.height);
+    if (area > 32'000'000 || image.pixels.size() != 3 * area)
+        throw std::invalid_argument("Invalid RGB8 fingerprint image");
+    std::uint64_t value = 14695981039346656037ULL;
+    for (auto extent : {image.width, image.height})
+        for (int byte = 0; byte < 8; ++byte) {
+            value ^= std::uint8_t(std::uint64_t(extent) >> (8 * byte));
+            value *= 1099511628211ULL;
+        }
+    for (auto byte : image.pixels) {
+        value ^= byte;
+        value *= 1099511628211ULL;
+    }
+    return value;
+}
 
 std::size_t checked_area(std::size_t width, std::size_t height) {
     const auto coordinate_limit = static_cast<std::size_t>(std::numeric_limits<std::ptrdiff_t>::max() / 4);

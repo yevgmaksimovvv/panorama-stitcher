@@ -6,6 +6,10 @@
 #include <vector>
 
 namespace panorama {
+enum class PixelSupport { sample_centres, complete_pixels };
+// Full pixels occupy [-.5,w-.5) x [-.5,h-.5). Reconstruction is clamped
+// only inside that border cell; coordinates themselves keep the same origin.
+bool inside_pixel_support(std::size_t width, std::size_t height, double x, double y, PixelSupport support);
 
 // Row-major float32 scalar field; (0, 0) is top-left, y increases downwards.
 // Filter results may be signed and are never implicitly clamped.
@@ -38,6 +42,9 @@ struct ImageStats {
 };
 
 [[nodiscard]] std::size_t checked_area(std::size_t width, std::size_t height);
+// Canonical dimensions+RGB8 FNV-1a binding/order key. Not a security hash,
+// quality score or proof that different source resolutions are equivalent.
+[[nodiscard]] std::uint64_t rgb8_fingerprint(const RgbImage &image);
 [[nodiscard]] double srgb_to_linear(double value);
 [[nodiscard]] double linear_to_srgb(double value);
 // Assumes untagged RGB8 sRGB. Produces linear-light Rec.709 relative luminance.

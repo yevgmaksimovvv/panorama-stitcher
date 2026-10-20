@@ -1,0 +1,9 @@
+#pragma once
+#include <array>
+#include <string_view>
+namespace verification {
+struct PairFixture {std::string_view id,left,right,homography,left_hash,right_hash,homography_hash;};
+inline constexpr std::array pair_fixtures{
+@PAIR_ENTRIES@};
+inline constexpr std::string_view pair_manifest=R"manifest(@PAIR_MANIFEST@)manifest";
+}

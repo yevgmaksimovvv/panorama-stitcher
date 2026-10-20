@@ -1,8 +1,18 @@
 /build/
 /build-*/
 /artifacts/
+/outputs/
 /CMakeUserPresets.json
 .DS_Store
-__pycache__/
-/.venv/
-/.ruff_cache/
+/data/pairs/local/
+/data/objects/local/
+/data/series/local/
+
+# Local credentials and editor state are never source deliverables.
+.env
+.env.*
+!.env.example
+/.idea/
+/.vscode/
+*.pem
+*.key
