@@ -221,7 +221,27 @@ void validate(const SeriesDirectConfig &c) {
         throw std::invalid_argument("Invalid direct series fitting configuration");
 }
 } // namespace
+void validate_series_direct_config(const SeriesDirectConfig &config) { validate(config); }
 SeriesDirectRefinement refine_series_direct(std::span<const RgbImage> images,
+                                            std::span<const SeriesEdge> edges,
+                                            std::span<const std::uint8_t> eligible,
+                                            std::span<const Homography> initial, std::size_t reference,
+                                            const SeriesDirectConfig &c) {
+    validate(c);
+    std::vector<FloatImage> luminance;
+    std::size_t total = 0;
+    if (images.size() < 2 || images.size() > 15) throw std::invalid_argument("Invalid direct RGB source count");
+    for (const auto &image : images) {
+        const auto area = checked_area(image.width, image.height);
+        if (image.width < 2 || image.height < 2 || area > c.maximum_image_pixels ||
+            image.pixels.size() != 3 * area || total + area > c.maximum_total_pixels)
+            throw std::invalid_argument("Direct series image budget exceeded");
+        total += area;
+        luminance.push_back(to_grayscale(image));
+    }
+    return refine_series_direct_luminance(luminance, edges, eligible, initial, reference, c);
+}
+SeriesDirectRefinement refine_series_direct_luminance(std::span<const FloatImage> images,
                                             std::span<const SeriesEdge> edges,
                                             std::span<const std::uint8_t> eligible,
                                             std::span<const Homography> initial, std::size_t reference,
@@ -242,12 +262,14 @@ SeriesDirectRefinement refine_series_direct(std::span<const RgbImage> images,
     std::size_t total = 0;
     std::vector<Homography> coordinates_to, g;
     for (const auto &image : images) {
-        const auto area = checked_area(image.width, image.height);
-        if (image.width < 2 || image.height < 2 || area > c.maximum_image_pixels ||
-            image.pixels.size() != 3 * area || total + area > c.maximum_total_pixels)
+        const auto area = checked_area(image.width(), image.height());
+        if (image.width() < 2 || image.height() < 2 || area > c.maximum_image_pixels || total + area > c.maximum_total_pixels)
             throw std::invalid_argument("Direct series image budget exceeded");
+        validate_finite(image);
+        if (std::any_of(image.pixels().begin(), image.pixels().end(), [](auto v) { return v < 0 || v > 1; }))
+            throw std::invalid_argument("Direct luminance must be linear and normalized");
         total += area;
-        frames.push_back({image.width, image.height});
+        frames.push_back({image.width(), image.height()});
         coordinates_to.push_back(coordinates(frames.back()));
     }
     const auto reference_pose = scaled(initial[reference]);
@@ -284,7 +306,7 @@ SeriesDirectRefinement refine_series_direct(std::span<const RgbImage> images,
     std::vector<FloatImage> gray;
     gray.reserve(images.size());
     for (const auto &image : images)
-        gray.push_back(gaussian_blur(to_grayscale(image), 1));
+        gray.push_back(gaussian_blur(image, 1));
     std::vector<detail::GradientPlanes> gradients;
     if (c.sampling == DirectSampling::gradient_field) {
         gradients.reserve(images.size());
@@ -416,13 +438,30 @@ SeriesDirectRefinement refine_series_direct(std::span<const RgbImage> images,
         fit.status = "rejected_direct_disconnected_graph";
         return out;
     }
+    // Coarse levels can lose the patch-sized overlap on a long-range edge,
+    // while adjacent views still constrain every camera. Require a connected
+    // graph of sufficiently observed bidirectional pairs, not sufficient
+    // support on EVERY input edge. Keep every available weak-edge patch in
+    // the objective and every unavailable attempt in the diagnostics. Final
+    // native validation still checks the original complete required-pair set.
+    std::fill(seen.begin(), seen.end(), 0);
+    seen[reference] = 1;
+    for (std::size_t pass = 0; pass < images.size(); ++pass)
+        for (std::size_t e = 0; e < edges.size(); ++e)
+            if (eligible[e] && out.selected_per_direction[2*e] >= c.minimum_per_direction &&
+                out.selected_per_direction[2*e+1] >= c.minimum_per_direction &&
+                (seen[edges[e].source] || seen[edges[e].target]))
+                seen[edges[e].source] = seen[edges[e].target] = 1;
+    if (std::find(seen.begin(), seen.end(), 0) != seen.end()) {
+        fit.status = "rejected_insufficient_direct_support";
+        return out;
+    }
     for (auto &group : groups) {
-        if (group.patches.size() < c.minimum_per_direction) {
-            fit.status = "rejected_insufficient_direct_support";
-            return out;
-        }
-        group.weight = 1 / std::sqrt(double(out.selected_per_direction[2 * group.edge] +
-                                            out.selected_per_direction[2 * group.edge + 1]));
+        // One sparse patch cannot gain the total weight of a fully observed
+        // pair. The existing minimum support supplies the same normalization
+        // floor for every scene; no residual or validation selects a weight.
+        const auto count = out.selected_per_direction[2*group.edge] + out.selected_per_direction[2*group.edge+1];
+        group.weight = 1 / std::sqrt(double(std::max(count, 2*c.minimum_per_direction)));
     }
     std::vector<double> normal, gradient, step;
     double cost = evaluate(g, gray, groups, reference, c, &normal, &gradient), damping = c.initial_damping;

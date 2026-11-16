@@ -1,9 +1,28 @@
 #include "panorama/coverage_gap.hpp"
 #include <algorithm>
 #include <cmath>
+#include <limits>
 #include <stdexcept>
 namespace panorama {
 namespace {
+std::optional<CoverageGapSourceProof> mesh_enclosure(const ForwardSourceMesh &mesh,Point2d p,Point2d q,double a,double b) {
+    for(const auto&plane:mesh.support_planes()) {
+        const long double start=static_cast<long double>(plane.normal.x)*p.x+static_cast<long double>(plane.normal.y)*p.y;
+        const long double slope=static_cast<long double>(plane.normal.x)*(static_cast<long double>(q.x)-p.x)+
+                                static_cast<long double>(plane.normal.y)*(static_cast<long double>(q.y)-p.y);
+        const auto first=start+a*slope,second=start+b*slope;
+        const auto error=256*std::numeric_limits<long double>::epsilon()*
+            (std::abs(static_cast<long double>(plane.normal.x)*p.x)+std::abs(static_cast<long double>(plane.normal.y)*p.y)+
+             std::abs(slope)+std::abs(plane.upper_bound)+1);
+        const auto lower=std::nextafter(double(std::min(first,second)-error),-INFINITY),
+                   upper=std::nextafter(double(std::max(first,second)+error),INFINITY);
+        if(lower>plane.upper_bound) {
+            CoverageGapSourceProof out;out.outside_side=4;out.separating_plane=plane;
+            out.minimum_projection=lower;out.maximum_projection=upper;return out;
+        }
+    }
+    return {};
+}
 std::optional<CoverageGapSourceProof> enclosure(const CoverageGapView &view, Point2d p, Point2d q, double a,
                                                 double b) {
     const auto &h = view.chart_to_source;
@@ -33,8 +52,10 @@ std::optional<CoverageGapSourceProof> enclosure(const CoverageGapView &view, Poi
         const auto denominator = std::min(std::abs(da), std::abs(db));
         const auto ux = std::abs(std::fma(x1, d0, -x0 * d1)) / view.width,
                    vy = std::abs(std::fma(y1, d0, -y0 * d1)) / view.height;
-        const auto slope =
-            std::hypot(ux, vy) / (denominator * denominator) / (1 - view.deformation->lipschitz_bound);
+        const auto base_slope=std::hypot(ux,vy)/(denominator*denominator);
+        const auto slope=view.deformation->lipschitz_bound<1
+            ? base_slope/(1-view.deformation->lipschitz_bound)
+            : base_slope*local_inverse_lipschitz_bound(*view.deformation);
         const auto radius = slope * (b - a) / 2 * (1 + 1e-12) + 2 * roundoff;
         out.min_u = point->x - radius;
         out.max_u = point->x + radius;
@@ -58,6 +79,9 @@ CoverageGapProof prove_coverage_gap(Point2d p, Point2d q, std::span<const Covera
             throw std::invalid_argument("Invalid coverage-proof source geometry");
         if (view.deformation)
             (void)local_displacement(*view.deformation, {.5, .5});
+        if(view.mesh && (view.deformation || !view.mesh->certificate().injective ||
+           view.mesh->width()!=view.width || view.mesh->height()!=view.height))
+            throw std::invalid_argument("Invalid whole-source mesh coverage context");
     }
     struct Interval {
         double a, b;
@@ -72,6 +96,14 @@ CoverageGapProof prove_coverage_gap(Point2d p, Point2d q, std::span<const Covera
         bool covered = false, all_outside = true;
         std::vector<CoverageGapSourceProof> proof;
         for (const auto &view : views) {
+            if(view.mesh) {
+                const Point2d a{p.x+range.a*(q.x-p.x),p.y+range.a*(q.y-p.y)},
+                              b{p.x+range.b*(q.x-p.x),p.y+range.b*(q.y-p.y)};
+                if(view.mesh->contains_reference_segment(a,b)) {covered=true;break;}
+                const auto bounds=mesh_enclosure(*view.mesh,p,q,range.a,range.b);
+                if(bounds)proof.push_back(*bounds);else all_outside=false;
+                continue;
+            }
             const auto bounds = enclosure(view, p, q, range.a, range.b);
             if (!bounds) {
                 all_outside = false;

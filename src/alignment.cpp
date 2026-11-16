@@ -64,6 +64,8 @@ PairAlignment detail::align_features(const RgbImage &a, const RgbImage &b, const
                                      std::span<const AnchorQuality> quality_b) {
     validate_alignment_config(c);
     const bool ranked = !quality_a.empty() || !quality_b.empty();
+    if (left.descriptor != c.features.descriptor || right.descriptor != c.features.descriptor)
+        throw std::invalid_argument("Alignment features differ from the declared descriptor operator");
     if (ranked && (quality_a.size() != left.groups.size() || quality_b.size() != right.groups.size()))
         throw std::invalid_argument("Anchor-quality count differs from feature groups");
     PairAlignment result;

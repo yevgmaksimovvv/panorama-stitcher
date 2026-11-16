@@ -13,6 +13,10 @@ struct SobelResult;
 void write_rgb_png(const std::filesystem::path &path, const RgbImage &image);
 // Same RGB samples, binary alpha from an explicit 0/255 coverage mask.
 void write_coverage_png(const std::filesystem::path &path, const RgbImage &image, const RgbImage &coverage);
+// Straight RGB with measured fractional area alpha; RGB is not premultiplied.
+// This is an 8-bit display export. Preserve floating coverage separately.
+void write_fractional_coverage_png(const std::filesystem::path &path, const RgbImage &image,
+                                   std::span<const double> coverage);
 void write_pfm(const std::filesystem::path &path, const FloatImage &image);
 // Computed linear RGB, including negative/out-of-unit canonical coordinates.
 // This preserves numeric values; it does not recover missing sensor range.

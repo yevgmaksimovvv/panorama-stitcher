@@ -67,6 +67,12 @@ void tests() {
     tampered.configuration.maximum_p95_drift = 3;
     rejects([&] { (void)assess_native_refinement(bad, tampered); });
     tampered = good;
+    tampered.configuration.channel = 0;
+    rejects([&] { (void)assess_native_refinement(bad, tampered); });
+    tampered = good;
+    tampered.configuration.maximum_inverse_iterations = 1;
+    rejects([&] { (void)assess_native_refinement(bad, tampered); });
+    tampered = good;
     tampered.observations.pop_back();
     rejects([&] { (void)assess_native_refinement(bad, tampered); });
     tampered = good;
@@ -80,6 +86,24 @@ void tests() {
     tampered.observations[0].eligible = false;
     require(!assess_native_refinement(bad, tampered).nonregressing,
             "Native update escaped frozen overlap and still passed");
+    require(assess_native_refinement(bad, tampered).frozen_targets_nonregressing,
+            "Lost after-matchability erased baseline targets from the geometry-only guard");
+    std::vector<ForwardSourceMesh> tiny_warp;
+    for (unsigned frame = 0; frame < 2; ++frame) {
+        std::vector<Point2d> vertices;
+        for (unsigned y = 0; y < 29; ++y)
+            for (unsigned x = 0; x < 33; ++x)
+                vertices.push_back({-.5 + 6. * x + (frame == 1 && x == 4 && y == 4 ? 4. : 0.),
+                                    -.5 + 160. * y / 28});
+        tiny_warp.emplace_back(192, 160, 33, 29, vertices);
+        require(tiny_warp.back().certificate().injective, "Small frozen-point test warp is not injective");
+    }
+    auto single_bad = good;
+    single_bad.source_meshes = tiny_warp;
+    const auto protected_tail = assess_native_refinement(good, single_bad);
+    require(protected_tail.regressed_pairs == 0 && protected_tail.newly_exceeded_frozen_points > 0 &&
+                !protected_tail.frozen_targets_nonregressing && !protected_tail.nonregressing,
+            "A small critical frozen-point regression hid below pair medians/95th percentiles");
     auto shifted = good;
     const Homography gauge{1, 0, 17, 0, 1, -9, 0, 0, 1};
     for (auto &h : shifted.original_poses)
@@ -87,10 +111,64 @@ void tests() {
     const auto rebased = assess_native_refinement(good, shifted);
     require(rebased.nonregressing && !rebased.material_gain,
             "Native frozen guard depends on reference coordinate gauge");
+    LocalDeformation field;
+    field.radius = .4;
+    field.centres = {{.5, .5}};
+    field.coefficients = {{.015, .006}};
+    require(certify_local_deformation(field), "Native guard test field is not certified");
+    const std::array<std::optional<LocalDeformation>, 2> fields{field, std::nullopt};
+    const auto nonlinear =
+        audit_native_image_geometry(f.images, good.original_poses, f.pairs, f.config, {}, fields);
+    const auto harmed = assess_native_refinement(good, nonlinear),
+               repaired = assess_native_refinement(nonlinear, good);
+    require(!harmed.nonregressing && harmed.regressed_pairs && repaired.material_gain &&
+                repaired.nonregressing,
+            "Frozen native guard silently ignored the nonlinear part of the candidate geometry");
+    tampered = nonlinear;
+    tampered.original_sizes[0][0] += 1;
+    rejects([&] { (void)assess_native_refinement(good, tampered); });
+    tampered = nonlinear;
+    tampered.source_deformations.pop_back();
+    rejects([&] { (void)assess_native_refinement(good, tampered); });
     tampered = good;
     tampered.original_poses[1] = {};
     require(!assess_native_refinement(good, tampered).nonregressing,
             "Native guard treated an undefined frozen projection as zero error");
+    std::vector<ForwardSourceMesh> meshes;
+    for(unsigned frame=0;frame<2;++frame) {
+        std::vector<Point2d> nodes;
+        for(unsigned y=0;y<3;++y)for(unsigned x=0;x<3;++x)nodes.push_back({-.5+96*x+(frame?3.25:0),-.5+80*y});
+        meshes.emplace_back(192,160,3,3,nodes);
+    }
+    const auto mesh_bad=audit_native_image_geometry(f.images,good.original_poses,f.pairs,f.config,{},{},meshes);
+    const auto mesh_harmed=assess_native_refinement(good,mesh_bad),mesh_fixed=assess_native_refinement(mesh_bad,good);
+    require(!mesh_harmed.nonregressing && mesh_harmed.regressed_pairs && mesh_fixed.nonregressing && mesh_fixed.material_gain,
+            "Frozen native guard ignored source mesh coordinates when base H stayed unchanged");
+    auto malformed=mesh_bad;malformed.source_meshes.pop_back();
+    rejects([&]{(void)assess_native_refinement(good,malformed);});
+    auto common=f.config;common.sampling=NativePatchSampling::common_footprint;
+    const auto common_base=audit_native_image_geometry(f.images,good.original_poses,f.pairs,common);
+    auto shifted_poses=good.original_poses;shifted_poses[1][2]=3.25;
+    const auto common_bad=audit_native_image_geometry(f.images,shifted_poses,f.pairs,common,{}, {},{},good.original_poses);
+    require(common_base.image_alignment_supported && !common_bad.image_alignment_supported &&
+            !assess_native_refinement(common_base,common_bad).nonregressing,
+            "Common-band filtering accepted a known wrong native displacement");
+    const auto unfrozen=audit_native_image_geometry(f.images,shifted_poses,f.pairs,common);
+    rejects([&]{(void)assess_native_refinement(common_base,unfrozen);});
+    auto gaussian = common; gaussian.descriptor = NativePatchDescriptor::gaussian_grid;
+    const auto gaussian_base = audit_native_image_geometry(f.images, good.original_poses, f.pairs, gaussian);
+    const auto gaussian_bad = audit_native_image_geometry(f.images, shifted_poses, f.pairs, gaussian, {}, {}, {}, good.original_poses);
+    require(gaussian_base.image_alignment_supported && !gaussian_bad.image_alignment_supported &&
+                !assess_native_refinement(gaussian_base, gaussian_bad).nonregressing,
+            "Gaussian descriptor accepted known native drift or escaped its frozen guard");
+    rejects([&] { (void)assess_native_refinement(common_base, gaussian_base); });
+    auto harris = gaussian; harris.query_placement = NativeQueryPlacement::source_harris;
+    const auto harris_base = audit_native_image_geometry(f.images, good.original_poses, f.pairs, harris);
+    const auto harris_bad = audit_native_image_geometry(f.images, shifted_poses, f.pairs, harris, {}, {}, {}, good.original_poses);
+    require(harris_base.pairs[0].matched > 0 && harris_bad.pairs[0].p95_drift > 3 &&
+                !assess_native_refinement(harris_base, harris_bad).nonregressing,
+            "Source-Harris query placement escaped its frozen refinement guard");
+    rejects([&] { (void)assess_native_refinement(gaussian_base, harris_base); });
     for (auto &image : f.images)
         std::fill(image.pixels.begin(), image.pixels.end(), 128);
     const auto unknown = f.run(0);

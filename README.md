@@ -1,5 +1,7 @@
 ![Работай, мой родненький — чат джбт](docs/assets/work-my-dear.png)
 
-[Результаты в картинках](docs/RESULTS.md) · [Сборка и текущий статус](docs/BUILDING.md)
+[Текущий статус и новые картинки — 16.11.2026](docs/CURRENT_STATUS.md)
 
-[Подробный Word и все 30 иллюстраций](results/)
+[Предыдущая галерея](docs/RESULTS.md) · [Сборка](docs/BUILDING.md)
+
+[Подробный Word и 30 иллюстраций — срез 20.10.2026](results/)

@@ -108,6 +108,124 @@ void unknown() {
             require(result.loss[0][y * 96 + x] == -1 && result.loss[1][y * 96 + x] == -1,
                     "Relative quality comparison filled a missing support window");
 }
+void null_model() {
+    constexpr std::size_t width = 96, height = 80, area = width * height;
+    auto a = scene();
+    for (std::size_t y = 0; y < height; ++y)
+        for (std::size_t x = 0; x < width; ++x)
+            a.at(x, y) += float(.035 * std::cos(1.2 * x) * std::sin(1.1 * y));
+    auto artifact = a;
+    for (std::size_t y = 0; y < height; ++y)
+        for (std::size_t x = 0; x < width; ++x)
+            artifact.at(x, y) += float(.003 * ((x + y) % 2 ? -1 : 1));
+    std::vector<float> noise(area, 0), focus(area, 1);
+    std::vector<std::uint8_t> observed(area, 1);
+    const auto compare = [&](const FloatImage &b) {
+        return compare_registered_sources(std::array<RegisteredQualitySource, 2>{{
+            {0, 0, width, height, a.pixels(), noise, focus, observed, 0},
+            {0, 0, width, height, b.pixels(), noise, focus, observed, 0}}});
+    };
+    for (const auto &candidate : {a, artifact}) {
+        const auto result = compare(candidate);
+        require(result.compared_points > 1000, "Null-model control had no comparable source data");
+        for (const auto &votes : result.better_than)
+            require(std::all_of(votes.begin(), votes.end(), [](auto v) { return v == 0; }),
+                    "A proxy difference was promoted to quality without an explanatory degradation model");
+    }
+    const auto blurred = compare(gaussian_blur(a, 1.4));
+    require(std::count_if(blurred.better_than[0].begin(), blurred.better_than[0].end(), [](auto v) { return v != 0; }) > 1000,
+            "Null-model guard erased a real explanatory blur improvement");
+    std::vector<float> alleged_noise(area, .04F);
+    const auto correlated = compare_registered_sources(std::array<RegisteredQualitySource, 2>{{
+        {0, 0, width, height, a.pixels(), alleged_noise, focus, observed, 0},
+        {0, 0, width, height, artifact.pixels(), noise, focus, observed, 0}}});
+    for (const auto &votes : correlated.better_than)
+        require(std::all_of(votes.begin(), votes.end(), [](auto v) { return v == 0; }),
+                "A low-rank correlated artifact passed the independent-noise admission model");
+    auto noisy = a;
+    std::mt19937 random(91643);
+    std::normal_distribution<float> normal(0, .04F);
+    for (auto &v : noisy.pixels()) v += normal(random);
+    const auto white = compare_registered_sources(std::array<RegisteredQualitySource, 2>{{
+        {0, 0, width, height, a.pixels(), noise, focus, observed, 0},
+        {0, 0, width, height, noisy.pixels(), alleged_noise, focus, observed, 0}}});
+    require(std::count_if(white.better_than[0].begin(), white.better_than[0].end(), [](auto v) { return v != 0; }) > 500,
+            "Whiteness admission erased an explanatory independent-noise improvement");
+}
+void shared_detail() {
+    constexpr std::size_t width = 96, height = 80, area = width * height;
+    auto clean = scene();
+    for (std::size_t y = 0; y < height; ++y)
+        for (std::size_t x = 0; x < width; ++x)
+            clean.at(x, y) += float(.035 * std::cos(1.2 * x) * std::sin(1.1 * y));
+    auto artifact = clean;
+    for (std::size_t y = 0; y < height; ++y)
+        for (std::size_t x = 0; x < width; ++x)
+            artifact.at(x, y) += float(.01 * ((x + y) % 2 ? -1 : 1));
+    const std::array<FloatImage, 3> images{clean, gaussian_blur(clean, 1.4), artifact};
+    std::vector<float> noise(area), focus(area, 1);
+    std::vector<std::uint8_t> observed(area, 1);
+    std::array<RegisteredQualitySource, 3> sources;
+    for (std::size_t f = 0; f < images.size(); ++f)
+        sources[f] = {0, 0, width, height, images[f].pixels(), noise, focus, observed, 0};
+    const auto actual = compare_registered_sources(sources);
+    // Independent dense 2-D Gaussian and long-double window covariance. No
+    // production convolution, summed-area table, cached means or risk values.
+    std::array<long double, 9> kernel{};
+    long double sum = 0;
+    for (int x = -4; x <= 4; ++x) sum += kernel[x + 4] = std::exp(-x * x / (2.L * 1.2L * 1.2L));
+    for (auto &v : kernel) v /= sum;
+    std::size_t checked = 0;
+    for (std::size_t y = 22; y <= 57; y += 7)
+        for (std::size_t x = 22; x <= 71; x += 7) {
+            const auto p = y * width + x;
+            std::array<std::array<long double, 225>, 3> samples{};
+            std::array<long double, 3> mean{}, variance{}, shared{};
+            for (std::size_t f = 0; f < 3; ++f)
+                for (int dy = -7; dy <= 7; ++dy)
+                    for (int dx = -7; dx <= 7; ++dx) {
+                        const auto xx = std::size_t(static_cast<int>(x) + dx), yy = std::size_t(static_cast<int>(y) + dy);
+                        long double smooth = 0;
+                        for (int ky = -4; ky <= 4; ++ky)
+                            for (int kx = -4; kx <= 4; ++kx)
+                                smooth += kernel[kx + 4] * kernel[ky + 4] * images[f].at(xx + kx, yy + ky);
+                        const auto value = images[f].at(xx, yy) - smooth;
+                        samples[f][std::size_t((dy + 7) * 15 + dx + 7)] = value;
+                        mean[f] += value / 225;
+                        variance[f] += value * value / 225;
+                    }
+            for (std::size_t f = 0; f < 3; ++f) variance[f] -= mean[f] * mean[f];
+            for (std::size_t a = 0; a < 3; ++a)
+                for (std::size_t b = a + 1; b < 3; ++b) {
+                    long double covariance = -mean[a] * mean[b];
+                    for (std::size_t k = 0; k < 225; ++k) covariance += samples[a][k] * samples[b][k] / 225;
+                    shared[a] = std::max(shared[a], covariance);
+                    shared[b] = std::max(shared[b], covariance);
+                }
+            for (std::size_t a = 0; a < 3; ++a) {
+                require(actual.comparisons[a][p] == 2, "Shared-detail oracle point lacks the full observed comparison set");
+                for (std::size_t b = 0; b < 3; ++b) if (a != b) {
+                    const auto preference = (variance[b] - variance[a] + 2 * (shared[a] - shared[b])) /
+                                            (variance[a] + variance[b] + 5e-5L);
+                    require(bool(actual.better_than[a][p] & (1U << b)) == (preference > .05L),
+                            "Shared-detail ranking differs from independent dense convolution/covariance oracle");
+                    ++checked;
+                }
+            }
+        }
+    const std::array<std::size_t, 3> permutation{2, 0, 1};
+    auto reordered = sources;
+    for (std::size_t f = 0; f < 3; ++f) reordered[f] = sources[permutation[f]];
+    const auto reverse = compare_registered_sources(reordered);
+    for (std::size_t a = 0; a < 3; ++a)
+        for (std::size_t b = 0; b < 3; ++b)
+            for (std::size_t p = 0; p < area; ++p)
+                require(bool(reverse.better_than[a][p] & (1U << b)) ==
+                            bool(actual.better_than[permutation[a]][p] & (1U << permutation[b])),
+                        "Input order changed physical shared-detail source ranking");
+    require(checked > 200, "Shared-detail independent oracle was vacuous");
+    std::cout << "Independent dense shared-detail decisions checked " << checked << "; permutation exact\n";
+}
 void invalid() {
     Fixture f;
     auto sources = f.views();
@@ -232,6 +350,10 @@ int main(int argc, char **argv) {
             oracle();
         else if (name == "unknown")
             unknown();
+        else if (name == "null_model")
+            null_model();
+        else if (name == "shared_detail")
+            shared_detail();
         else if (name == "invalid")
             invalid();
         else if (name == "support")

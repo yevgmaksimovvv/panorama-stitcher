@@ -100,6 +100,14 @@ void write_coverage_png(const std::filesystem::path &path, const RgbImage &image
         throw std::runtime_error("Cannot write coverage PNG: " + path.string());
 }
 
+void write_fractional_coverage_png(const std::filesystem::path &path,const RgbImage &image,
+    std::span<const double> coverage){
+    validate_rgb(image);const auto area=checked_area(image.width,image.height);
+    if(area>8'000'000||coverage.size()!=area)throw std::invalid_argument("Invalid fractional coverage dimensions or budget");
+    std::vector<std::uint8_t> rgba(4*area);
+    for(std::size_t p=0;p<area;++p){const auto alpha=coverage[p];if(!std::isfinite(alpha)||alpha<0||alpha>1)throw std::invalid_argument("Invalid fractional acquired-area alpha");for(unsigned c=0;c<3;++c)rgba[4*p+c]=image.pixels[3*p+c];rgba[4*p+3]=std::uint8_t(std::lround(255*alpha));}
+    if(!stbi_write_png(path.string().c_str(),int(image.width),int(image.height),4,rgba.data(),int(4*image.width)))throw std::runtime_error("Cannot write fractional coverage PNG: "+path.string());
+}
 void write_pfm(const std::filesystem::path &path, const FloatImage &image) {
     static_assert(sizeof(float) == 4 && std::numeric_limits<float>::is_iec559);
     validate_finite(image);

@@ -1,11 +1,14 @@
 #include "json_root_flag.hpp"
 #include "native_probe_io.hpp"
 #include "pair_support.hpp"
+#include "reference_kernel_bound.hpp"
+#include "reference_regularity_bound.hpp"
 #include "sha256.hpp"
 #include <algorithm>
 #include <chrono>
 #include <iomanip>
 #include <iostream>
+#include <limits>
 #include <numeric>
 #include <unordered_map>
 
@@ -31,6 +34,64 @@ H adjugate(H h) {
 struct Field {
     long double radius = 0;
     std::vector<P> centres, coefficients;
+    long double regular_inverse_norm = 0;
+    long double analytic_bound(long double requested = 1) const {
+        require(std::isfinite(radius) && radius > 0 && centres.size() == coefficients.size() &&
+                    centres.size() <= 128,
+                "Invalid independent compact field");
+        const auto n = centres.size();
+        std::vector<long double> weights(n);
+        long double crude = 0;
+        for (std::size_t i = 0; i < n; ++i) {
+            require(std::isfinite(centres[i][0]) && std::isfinite(centres[i][1]) &&
+                        std::isfinite(coefficients[i][0]) && std::isfinite(coefficients[i][1]),
+                    "Nonfinite independent compact parameters");
+            weights[i] = std::hypot(coefficients[i][0], coefficients[i][1]) * (2.109375L / radius);
+            require(std::isfinite(weights[i]), "Unbounded independent compact derivative");
+            crude += weights[i];
+        }
+        if (crude < 1)
+            return crude;
+        // Independent flood fill, not production DSU/cache. Outward support
+        // boxes enclose disks; transitive overlaps must belong to one group.
+        const auto inf = std::numeric_limits<long double>::infinity();
+        const auto box = [&](std::size_t i) {
+            return std::array<long double, 4>{
+                std::nextafter(centres[i][0] - radius, -inf), std::nextafter(centres[i][0] + radius, inf),
+                std::nextafter(centres[i][1] - radius, -inf), std::nextafter(centres[i][1] + radius, inf)};
+        };
+        std::vector<bool> visited(n);
+        long double maximum = 0;
+        for (std::size_t start = 0; start < n; ++start) {
+            if (visited[start] || weights[start] == 0)
+                continue;
+            std::vector<std::size_t> queue{start};
+            visited[start] = true;
+            long double total = 0;
+            for (std::size_t k = 0; k < queue.size(); ++k) {
+                const auto i = queue[k];
+                const auto a = box(i);
+                total += weights[i];
+                for (std::size_t j = 0; j < n; ++j) {
+                    if (visited[j] || weights[j] == 0)
+                        continue;
+                    const auto b = box(j);
+                    if (a[0] <= b[1] && b[0] <= a[1] && a[2] <= b[3] && b[2] <= a[3]) {
+                        visited[j] = true;
+                        queue.push_back(j);
+                    }
+                }
+            }
+            maximum = std::max(maximum, total);
+        }
+        if (maximum >= 1)
+            maximum = std::min(
+                maximum, verification::reference_kernel::cancellation_bound(radius, centres, coefficients));
+        if (maximum >= 1)
+            maximum = std::min(maximum, verification::reference_kernel::spatial_bound(
+                                            radius, centres, coefficients, requested));
+        return maximum;
+    }
     std::array<long double, 6> evaluate(P p, P target) const {
         std::array<long double, 6> out{p[0] - target[0], p[1] - target[1], 1, 0, 0, 1};
         for (std::size_t i = 0; i < centres.size(); ++i) {
@@ -54,7 +115,10 @@ struct Field {
         for (unsigned k = 0; k < 64; ++k) {
             const auto r = evaluate(p, target);
             const auto norm = std::hypot(r[0], r[1]);
-            if (norm < 1e-14L)
+            const auto attainable=regular_inverse_norm>0
+                ? std::max(1e-14L,64*std::numeric_limits<long double>::epsilon()*(1+std::hypot(target[0],target[1]))*regular_inverse_norm)
+                : 1e-14L;
+            if (regular_inverse_norm>0 ? norm*regular_inverse_norm<=attainable : norm<attainable)
                 return p;
             const auto det = r[2] * r[5] - r[3] * r[4];
             require(det > 0, "Independent nonlinear inverse encountered a fold");
@@ -188,10 +252,13 @@ void verify(const fs::path &input, const fs::path &composition, const fs::path &
             if (field.centres.empty())
                 continue;
             require(field.radius >= 1e-4L && field.radius <= 2, "Invalid compact support radius");
-            long double bound = 0;
-            for (auto c : field.coefficients)
-                bound += std::hypot(c[0], c[1]) * (2.109375L / field.radius);
-            require(bound < 1, "Independent analytic field bound does not certify injectivity");
+            const auto bound = field.analytic_bound(number(slots[i][3]));
+            require(bound<=number(slots[i][3])+1e-13L,"Independent field gradient bound exceeds its declaration");
+            if(bound>=1) {
+                const auto minimum=verification::reference_regularity::minimum_singular(field.radius,field.centres,field.coefficients);
+                require(minimum>0,"Independent original-RGB verifier has no global regularity proof");
+                field.regular_inverse_norm=1/minimum;
+            }
         }
     }
     const auto source = panorama::read_rgb8(composition / "source-slots.png"),
@@ -289,6 +356,24 @@ void verify(const fs::path &input, const fs::path &composition, const fs::path &
               << " RGB8 " << max_code << '\n';
 }
 void verifier_controls() {
+    Field separated;
+    separated.radius = .1L;
+    separated.centres = {P{.2L, .5L}, P{.8L, .5L}};
+    separated.coefficients = {P{.03L, 0}, P{.03L, 0}};
+    const auto exact = .03L * 2.109375L / .1L;
+    require(2 * exact > 1 && std::abs(separated.analytic_bound() - exact) < 1e-15L,
+            "Independent graph did not separate disjoint derivative supports");
+    separated.centres[1] = separated.centres[0];
+    require(separated.analytic_bound() > 1, "Independent graph accepted overlapping unsafe controls");
+    separated.centres = {P{0, .5L}, P{.15L, .5L}, P{.3L, .5L}};
+    separated.coefficients.assign(3, P{.02L, 0});
+    require(separated.analytic_bound() < 1, "Independent cell proof lost a safe transitive overlap");
+    separated.radius = .1L;
+    separated.centres = {P{.4L, .5L}, P{.4001L, .5L}};
+    separated.coefficients = {P{.1L, 0}, P{-.1L, 0}};
+    require(separated.analytic_bound() < .021L, "Independent Hessian bound lost nearby signed cancellation");
+    separated.coefficients[1][0] = .1L;
+    require(separated.analytic_bound() > 1, "Independent signed bound accepted a same-sign fold");
     Field f;
     f.radius = .3L;
     f.centres = {P{.25L, .25L}, P{.75L, .75L}};
@@ -396,6 +481,79 @@ void verifier_controls() {
 } // namespace
 int main(int argc, char **argv) {
     try {
+        if (argc == 5 && std::string_view(argv[1]) == "--field-shape") {
+            const fs::path input(argv[2]),output(argv[4]);
+            require(!fs::exists(output),"Field-shape diagnostic already exists");
+            Field field;field.radius=number(argv[3]);
+            require(field.radius>=1e-4L && field.radius<=2,"Invalid field-shape radius");
+            const auto rows=csv(input,5);
+            require(!rows.empty() && rows.size()<=128,"Field-shape control budget exceeded");
+            for(const auto &r:rows) {
+                require(index(r[0])==field.centres.size(),"Field-shape control order changed");
+                field.centres.push_back({number(r[1]),number(r[2])});
+                field.coefficients.push_back({number(r[3]),number(r[4])});
+            }
+            long double left=field.centres[0][0]-field.radius,right=field.centres[0][0]+field.radius,
+                        top=field.centres[0][1]-field.radius,bottom=field.centres[0][1]+field.radius;
+            for(auto p:field.centres) {left=std::min(left,p[0]-field.radius);right=std::max(right,p[0]+field.radius);
+                top=std::min(top,p[1]-field.radius);bottom=std::max(bottom,p[1]+field.radius);}
+            long double maximum=0,minimum_det=1,minimum_singular=1;
+            P max_at{},min_at{};
+            for(unsigned y=0;y<=128;++y)for(unsigned x=0;x<=192;++x) {
+                const P p{left+(right-left)*x/192,top+(bottom-top)*y/128};
+                const auto value=field.evaluate(p,p);
+                const auto a=value[2],b=value[3],c=value[4],d=value[5];
+                const auto norm=(std::hypot(a+d-2,c-b)+std::hypot(a-d,c+b))/2;
+                const auto determinant=a*d-b*c;
+                const auto small=std::abs(std::hypot(a+d,c-b)-std::hypot(a-d,c+b))/2;
+                if(norm>maximum){maximum=norm;max_at=p;}
+                if(determinant<minimum_det){minimum_det=determinant;min_at=p;}
+                minimum_singular=std::min(minimum_singular,small);
+            }
+            const auto proof=field.analytic_bound();
+            std::ofstream json(output);
+            json<<std::setprecision(17)<<"{\"own_cpp_field_shape_diagnostic\":true,\"samples\":24897,\"controls\":"<<rows.size()
+                <<",\"radius\":"<<double(field.radius)<<",\"sampled_maximum_displacement_derivative\":"<<double(maximum)
+                <<",\"sampled_maximum_at_u\":"<<double(max_at[0])<<",\"sampled_maximum_at_v\":"<<double(max_at[1])
+                <<",\"sampled_minimum_map_determinant\":"<<double(minimum_det)<<",\"sampled_minimum_at_u\":"<<double(min_at[0])
+                <<",\"sampled_minimum_at_v\":"<<double(min_at[1])<<",\"sampled_minimum_map_singular_value\":"<<double(minimum_singular)
+                <<",\"independent_global_derivative_bound\":"<<double(proof)
+                <<",\"sampling_is_certificate\":false,\"used_for_step_selection\":false,\"image_accuracy_certified\":false}\n";
+            finish(json);
+            std::cout<<"field shape sampled Jd "<<double(maximum)<<" min det "<<double(minimum_det)<<" independent derivative bound "<<double(proof)<<'\n';
+            return 0;
+        }
+        if (argc == 6 && std::string_view(argv[1]) == "--field-proof") {
+            const fs::path input(argv[2]), output(argv[5]);
+            require(!fs::exists(output), "Independent field-proof output already exists");
+            Field field;
+            field.radius = number(argv[3]);
+            const auto declared = number(argv[4]);
+            require(field.radius >= 1e-4L && field.radius <= 2 && declared > 0 && declared < 1,
+                    "Invalid independent field-proof parameters");
+            const auto rows = csv(input, 5);
+            require(!rows.empty() && rows.size() <= 128, "Independent field-proof work budget exceeded");
+            for (const auto &r : rows) {
+                require(index(r[0]) == field.centres.size(), "Unscaled field-proof controls were reordered");
+                field.centres.push_back({number(r[1]), number(r[2])});
+                field.coefficients.push_back({number(r[3]), number(r[4])});
+            }
+            const auto proved = field.analytic_bound(declared);
+            require(proved < 1 && proved <= declared + 1e-13L,
+                    "Independent cell/Hessian proof refused the declared derivative bound");
+            std::ofstream json(output);
+            json << std::setprecision(17)
+                 << "{\"own_cpp_independent_field_proof\":true,\"controls\":" << rows.size()
+                 << ",\"radius\":" << double(field.radius) << ",\"declared_bound\":" << double(declared)
+                 << ",\"independently_proved_bound\":" << double(proved) << ",\"parameter_sha256\":\""
+                 << verification::file_sha256(input)
+                 << "\",\"unsampled_cells_bounded_by_hessian\":true,"
+                    "\"image_accuracy_certified\":false,\"final_panorama_certified\":false}\n";
+            finish(json);
+            std::cout << "independent field/Hessian bound " << double(proved) << " <= " << double(declared)
+                      << '\n';
+            return 0;
+        }
         if (argc == 2 && std::string_view(argv[1]) == "--self-test") {
             verifier_controls();
             return 0;

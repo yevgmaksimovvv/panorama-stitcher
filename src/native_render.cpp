@@ -132,9 +132,10 @@ render_native_primary(std::span<const RgbImage> originals, std::span<const RgbIm
     for (const auto &field : composition.source_deformations)
         if (field) {
             (void)local_displacement(*field, {.5, .5});
-            if (!out.original_colours_for_review)
-                throw std::invalid_argument("Deformed native geometry has no calibrated colour evidence");
         }
+    if (!out.original_colours_for_review &&
+        !series_photometry_geometry_matches(photometry, geometry.diagnostic_poses, composition.source_deformations))
+        throw std::invalid_argument("Native colour calibration differs from bound working geometry");
     if (!composition.subpixel_seams.empty()) {
         out.status = "refused_subpixel_seams_not_remeasured_at_native";
         return out;

@@ -4,6 +4,7 @@
 #include <optional>
 
 namespace panorama {
+enum class OrientedDescriptor { intensity_patch, gradient_histogram };
 struct OrientedConfig {
     std::vector<double> scales{1, 1.4142135623730951, 2};
     std::size_t maximum_detections = 600;
@@ -12,11 +13,21 @@ struct OrientedConfig {
     double grouping_radius = 3;
     bool normalize_orientation = true;
     std::size_t maximum_orientations = 2;
+    OrientedDescriptor descriptor = OrientedDescriptor::intensity_patch;
 };
 struct CanonicalPatch {
     std::array<float, 81> values{};
     double mean = 0, stddev = 0;
 };
+struct GradientDescriptor {
+    std::array<float, 128> values{};
+};
+// Own 4x4 spatial cells x 8 circular gradient directions. Sixteen by sixteen
+// canonical samples, Gaussian sigma=half window width, trilinear binning,
+// L2 normalization, fixed 0.2 clipping and renormalization (Lowe 2004).
+// Gradients are supplied at the selected pyramid level; no pose is an input.
+std::optional<GradientDescriptor> sample_gradient_descriptor(const SobelResult &gradients, double x, double y,
+                                                            double angle, std::size_t radius = 12);
 struct OrientedDetection {
     std::size_t group = 0, level = 0, level_x = 0, level_y = 0;
     double x = 0, y = 0, scale = 1;
@@ -30,6 +41,7 @@ struct OrientedPatch {
     std::size_t group = 0, detection = 0;
     double x = 0, y = 0, scale = 1, angle = 0;
     CanonicalPatch patch;
+    GradientDescriptor gradient;
 };
 struct VariantRejection {
     std::size_t detection;
@@ -46,6 +58,7 @@ struct OrientedFeatures {
     std::vector<OrientedPatch> descriptors;
     std::vector<VariantRejection> rejected;
     std::vector<PyramidStats> pyramid;
+    OrientedDescriptor descriptor = OrientedDescriptor::intensity_patch;
 };
 void validate_oriented_config(const OrientedConfig &config);
 // Pixel centres: original=(level+0.5)*scale-0.5. Antialiasing is explicit.

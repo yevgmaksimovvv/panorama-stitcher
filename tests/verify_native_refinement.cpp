@@ -61,6 +61,9 @@ Table large_csv(const fs::path &path, std::size_t columns) {
     return result;
 }
 void verify(const fs::path &root, const fs::path &output) {
+    require(!fs::exists(root/"before/source-mesh") && !fs::exists(root/"proposal/source-mesh") &&
+            !fs::exists(root/"before/sampling.csv") && !fs::exists(root/"proposal/sampling.csv"),
+            "This legacy frozen H/RBF verifier cannot certify source-mesh updates");
     require(!fs::exists(output), "Frozen oracle output already exists");
     const auto original = csv(root / "before/inputs.csv", 3), other = csv(root / "proposal/inputs.csv", 3),
                before = large_csv(root / "before/observations.csv", 26),

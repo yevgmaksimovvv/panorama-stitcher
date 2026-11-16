@@ -28,5 +28,6 @@ SeriesCanvasPreview preview_series_canvas(std::span<const RgbImage> images,
                                           std::span<const radiometry::ColourMap> colour,
                                           const SeriesSurface &surface,
                                           std::span<const std::optional<LocalDeformation>> deformations = {},
-                                          PixelSupport support = PixelSupport::sample_centres);
+                                          PixelSupport support = PixelSupport::sample_centres,
+                                          std::span<const ForwardSourceMesh> meshes = {});
 } // namespace panorama

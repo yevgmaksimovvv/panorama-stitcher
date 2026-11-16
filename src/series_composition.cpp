@@ -15,6 +15,7 @@
 #include <numeric>
 #include <stdexcept>
 #include <unordered_map>
+#include <unordered_set>
 
 namespace panorama {
 namespace {
@@ -30,6 +31,7 @@ struct Layer {
     std::vector<Colour> rgb;
     std::vector<float> base, quality, structure, luminance, noise;
     std::vector<std::uint8_t> observed, introduced, native_clipped;
+    std::vector<std::uint8_t> centre_supported;
     std::vector<std::uint16_t> better_than;
     ObservedLowBand low_band;
     double information_cost = 0;
@@ -51,7 +53,13 @@ struct Model {
         std::vector<Colour> tried;
     };
     std::unordered_map<std::size_t, Handoff> handoffs;
+    bool coupled_seed = false; // Candidate only; every original hard row is rechecked.
     std::unordered_map<std::uint64_t, CoverageGapProof> gaps;
+    std::unordered_set<std::uint64_t> forced_native_border;
+    bool border_review(std::size_t a,std::size_t b) const {
+        if(a>b)std::swap(a,b);
+        return forced_native_border.contains((std::uint64_t(a)<<32)|b);
+    }
     bool gap(std::size_t a, std::size_t b) const {
         if (a > b)
             std::swap(a, b);
@@ -130,13 +138,14 @@ struct Model {
 Layer raster_layer(const RgbImage &image, const Homography &pose, const radiometry::ColourMap &colour,
                    const SeriesCanvasPreview &canvas, const SeriesSurface &surface, std::size_t original,
                    const SeriesCompositionConfig &config, std::size_t remaining,
-                   const LocalDeformation *deformation) {
+                   const LocalDeformation *deformation,const ForwardSourceMesh *mesh) {
     Layer layer;
     layer.original = original;
     const auto inverse = invert_homography(pose);
     if (!inverse)
         throw std::invalid_argument("Singular composition pose");
-    const auto bounds = deformed_series_surface_bounds({image.width, image.height}, pose, surface,
+    const auto bounds = mesh?std::optional<SeriesSurfaceBounds>{source_mesh_surface_bounds(*mesh)}:
+        deformed_series_surface_bounds({image.width, image.height}, pose, surface,
                                                        deformation, 8'000'000, config.pixel_support);
     if (!bounds)
         throw std::invalid_argument("Composition surface footprint has a pole");
@@ -160,6 +169,7 @@ Layer raster_layer(const RgbImage &image, const Homography &pose, const radiomet
     layer.quality.assign(area, -1);
     layer.structure.assign(area, -1);
     layer.observed.resize(area);
+    layer.centre_supported.resize(area);
     layer.introduced.resize(area);
     layer.native_clipped.resize(area);
     layer.luminance.resize(area);
@@ -170,7 +180,7 @@ Layer raster_layer(const RgbImage &image, const Homography &pose, const radiomet
         for (std::size_t x = 0; x < layer.width; ++x) {
             const auto reference = series_reference_point(
                 surface, {double(canvas.origin_x) + layer.x + x, double(canvas.origin_y) + layer.y + y});
-            auto p = reference ? project(*inverse, *reference) : std::nullopt;
+            auto p = reference ? (mesh?source_mesh_original_coordinate(*mesh,*reference):project(*inverse, *reference)) : std::nullopt;
             if (p && deformation) {
                 p = undeform_image_coordinate(deformation, image.width, image.height, *p);
                 if (!p)
@@ -178,6 +188,7 @@ Layer raster_layer(const RgbImage &image, const Homography &pose, const radiomet
             }
             if (!p || !inside_pixel_support(image.width, image.height, p->x, p->y, config.pixel_support))
                 continue;
+            layer.centre_supported[y*layer.width+x]=p->x>=0 && p->y>=0 && p->x<=image.width-1 && p->y<=image.height-1;
             p->x = std::clamp(p->x, 0., double(image.width - 1));
             p->y = std::clamp(p->y, 0., double(image.height - 1));
             const auto i = y * layer.width + x, ix = std::size_t(p->x), iy = std::size_t(p->y);
@@ -275,7 +286,8 @@ void measure_layer_quality(Layer &layer, const SourceQualityWindow &window,
 Model build_model(std::span<const RgbImage> images, std::span<const Homography> poses,
                   const SeriesPhotometry &photometry, const SeriesCanvasPreview &canvas,
                   const SeriesSurface &surface, const SeriesCompositionConfig &config,
-                  std::span<const std::optional<LocalDeformation>> deformations) {
+                  std::span<const std::optional<LocalDeformation>> deformations,
+                  std::span<const ForwardSourceMesh> meshes) {
     Model model;
     const auto maps = series_render_colour_maps(photometry, config.colour_policy);
     model.width = canvas.checkerboard.width;
@@ -305,7 +317,8 @@ Model build_model(std::span<const RgbImage> images, std::span<const Homography> 
         auto layer =
             raster_layer(images[source], poses[source], maps[source], canvas, surface, source, config,
                          config.maximum_cached_pixels - cached,
-                         deformations.empty() || !deformations[source] ? nullptr : &*deformations[source]);
+                         deformations.empty() || !deformations[source] ? nullptr : &*deformations[source],
+                         meshes.empty()?nullptr:&meshes[source]);
         cached += layer.rgb.size();
         const auto information = photometry.frames[source].matched_information_penalty;
         if (config.colour_policy == SeriesColourPolicy::validated_only &&
@@ -333,12 +346,12 @@ Model build_model(std::span<const RgbImage> images, std::span<const Homography> 
             linear[i] = srgb_to_linear(i / 255.);
         const auto ox = canvas.origin_x, oy = canvas.origin_y;
         model.original_rgb =
-            [images, inverse = std::move(inverse), maps, order, surface, ox, oy, deformations, linear,
+            [images, inverse = std::move(inverse), maps, order, surface, ox, oy, deformations, meshes,linear,
              support = config.pixel_support](std::size_t layer, Point2d at) -> std::optional<Colour> {
             const auto source = order.at(layer);
             const auto &image = images[source];
             const auto world = series_reference_point(surface, {double(ox) + at.x, double(oy) + at.y});
-            auto p = world ? project(inverse[source], *world) : std::nullopt;
+            auto p = world ? (meshes.empty()?project(inverse[source], *world):source_mesh_original_coordinate(meshes[source],*world)) : std::nullopt;
             if (p && !deformations.empty() && deformations[source]) {
                 p = undeform_image_coordinate(&*deformations[source], image.width, image.height, *p);
                 if (!p)
@@ -442,7 +455,8 @@ Model build_model(std::span<const RgbImage> images, std::span<const Homography> 
             if (!h)
                 throw std::invalid_argument("Singular coverage proof source");
             views.push_back({*h, images[f].width, images[f].height,
-                             !deformations.empty() && deformations[f] ? &*deformations[f] : nullptr});
+                             !deformations.empty() && deformations[f] ? &*deformations[f] : nullptr,
+                             meshes.empty()?nullptr:&meshes[f]});
         }
         std::size_t candidates = 0;
         for (std::size_t p = 0; p < model.domains.size(); ++p)
@@ -588,9 +602,11 @@ TransitionEvidence transition_evidence(const Model &m, std::size_t a, std::size_
     }
     return out;
 }
-SeamAudit audit_seams(const Model &model, std::span<const std::uint8_t> labels, double threshold) {
+SeamAudit audit_seams(const Model &model, std::span<const std::uint8_t> labels, double threshold,
+                     bool include_forced_border=true) {
     SeamAudit audit;
     model.edges([&](std::size_t a, std::size_t b, double) {
+        if(!include_forced_border && model.border_review(a,b))return;
         if (labels[a] == labels[b] && !model.handoffs.contains(a) && !model.handoffs.contains(b))
             return;
         ++audit.seams;
@@ -614,12 +630,14 @@ bool transition_safe(const Model &m, std::size_t a, std::size_t b, std::size_t f
                      double threshold) {
     if (m.gap(a, b))
         return true;
+    if(m.border_review(a,b))return true; // Solver only; the final raw audit keeps this conflict.
     if (first == second && !m.handoffs.contains(a) && !m.handoffs.contains(b))
         return true;
     const auto e = transition_evidence(m, a, b, first, second);
     return e.known && e.excess <= threshold;
 }
-bool propose_convex_handoff(Model &m, const SeriesComposition &out, std::size_t reference, double threshold) {
+bool propose_convex_handoff(Model &m, const SeriesComposition &out, std::size_t reference, double threshold,
+                            std::size_t maximum_pixels) {
     std::vector<std::size_t> points;
     for (const auto &edge : out.atlas_constraint_core)
         for (const auto cell : {edge.first_cell, edge.second_cell})
@@ -673,6 +691,8 @@ bool propose_convex_handoff(Model &m, const SeriesComposition &out, std::size_t 
         if (!known || edges.empty())
             continue;
         const auto prior = m.handoffs.find(p);
+        if (prior == m.handoffs.end() && m.handoffs.size() >= maximum_pixels)
+            continue;
         const std::span<const Colour> tried = prior == m.handoffs.end()
                                                   ? std::span<const Colour>{}
                                                   : std::span<const Colour>{prior->second.tried};
@@ -695,6 +715,316 @@ bool propose_convex_handoff(Model &m, const SeriesComposition &out, std::size_t 
 struct AtlasCell {
     std::size_t left, top, right, bottom;
 };
+struct OuterHandoffSeed {
+    bool feasible = false;
+    std::vector<std::uint8_t> labels;
+    std::vector<std::size_t> blocked_pixels;
+    std::string_view status = "not_processed";
+};
+bool possible_outer_handoff(const Model &m, std::size_t a, std::size_t b, std::size_t first,
+                            std::size_t second, bool free_a, bool free_b, double threshold) {
+    std::array<ConvexHandoffNode, 2> nodes{};
+    std::size_t count = 0;
+    std::array<bool, 15> used{};
+    const auto append = [&](std::size_t p) {
+        std::array<std::size_t, 2> ids{};
+        std::size_t n = 0;
+        for (std::size_t f = 0; f < m.layers.size(); ++f)
+            if (m.domains[p] & (1U << f)) {
+                if (n == 2)
+                    throw std::logic_error("Released convex pixel is not binary");
+                ids[n++] = f;
+            }
+        if (n != 2)
+            throw std::logic_error("Released convex pixel lost an original source");
+        used[ids[0]] = used[ids[1]] = true;
+        nodes[count++] = {m.layers[ids[0]].rgb[*m.layers[ids[0]].at(p % m.width, p / m.width)],
+                          m.layers[ids[1]].rgb[*m.layers[ids[1]].at(p % m.width, p / m.width)]};
+    };
+    if (free_a)
+        append(a);
+    else
+        m.contributors(a, first, used);
+    if (free_b)
+        append(b);
+    else
+        m.contributors(b, second, used);
+    ConvexHandoffEdge evidence;
+    bool observed = false;
+    for (std::size_t f = 0; f < m.layers.size(); ++f)
+        if (used[f]) {
+            const auto p = m.layers[f].at(a % m.width, a / m.width),
+                       q = m.layers[f].at(b % m.width, b / m.width);
+            if (!p || !q)
+                continue;
+            observed = true;
+            for (unsigned c = 0; c < 3; ++c)
+                evidence.native_contrast[c] =
+                    std::max(evidence.native_contrast[c],
+                             std::abs(double(m.layers[f].rgb[*p][c]) - m.layers[f].rgb[*q][c]));
+        }
+    if (!observed)
+        return false;
+    if (free_a && free_b) {
+        const std::array<ConvexHandoffLink, 1> edge{{{0, 1, evidence}}};
+        return find_convex_handoff_group(nodes, edge, threshold).feasible;
+    }
+    evidence.neighbour = free_a ? m.selected_rgb(b, second) : m.selected_rgb(a, first);
+    return find_convex_handoff(nodes[0].first, nodes[0].second, std::span(&evidence, 1), threshold).feasible;
+}
+OuterHandoffSeed local_handoff_seed(const Model &m, std::span<const std::size_t> free_pixels,
+                                    std::span<const std::uint8_t> current, double threshold) {
+    // A proposal for ONE causal patch must not require all other unresolved
+    // atlas cores to become feasible first. Retain its boundary source domains
+    // and every internal/incident edge. The complete, unrelaxed raster is
+    // audited by coarse_cut after installing the proposed original-RGB values.
+    std::vector<std::size_t> pixels(free_pixels.begin(), free_pixels.end());
+    const auto neighbours = [&](std::size_t p) {
+        return std::array<std::size_t, 4>{
+            p % m.width ? p - 1 : no_node, p % m.width + 1 < m.width ? p + 1 : no_node,
+            p >= m.width ? p - m.width : no_node, p + m.width < m.domains.size() ? p + m.width : no_node};
+    };
+    for (auto p : free_pixels)
+        for (auto q : neighbours(p))
+            if (q != no_node && m.domains[q] && !m.gap(p, q))
+                pixels.push_back(q);
+    std::sort(pixels.begin(), pixels.end());
+    pixels.erase(std::unique(pixels.begin(), pixels.end()), pixels.end());
+    const auto free = [&](std::size_t p) {
+        return std::binary_search(free_pixels.begin(), free_pixels.end(), p);
+    };
+    const auto count = m.layers.size();
+    std::vector<double> unary;
+    std::vector<std::uint16_t> domains, rows;
+    std::vector<SeamEdge> edges;
+    for (auto p : pixels) {
+        domains.push_back(m.domains[p]);
+        for (std::size_t f = 0; f < count; ++f)
+            unary.push_back((m.domains[p] & (1U << f)) ? m.unary(p, f) : 0);
+    }
+    for (std::size_t i = 0; i < pixels.size(); ++i)
+        for (auto q : neighbours(pixels[i])) {
+            const auto found = std::lower_bound(pixels.begin(), pixels.end(), q);
+            if (found == pixels.end() || *found != q || std::size_t(found - pixels.begin()) <= i ||
+                m.gap(pixels[i], q))
+                continue;
+            const auto j = std::size_t(found - pixels.begin());
+            edges.push_back({i, j, 0});
+            for (std::size_t f = 0; f < count; ++f) {
+                std::uint16_t row = 0;
+                if (domains[i] & (1U << f))
+                    for (std::size_t g = 0; g < count; ++g)
+                        if ((domains[j] & (1U << g)) &&
+                            ((free(pixels[i]) || free(q))
+                                 ? possible_outer_handoff(m, pixels[i], q, f, g, free(pixels[i]), free(q),
+                                                          threshold)
+                                 : transition_safe(m, pixels[i], q, f, g, threshold)))
+                            row |= std::uint16_t(1U << g);
+                rows.push_back(row);
+            }
+        }
+    const auto assignment = solve_constraint_atlas(unary, count, edges, domains, rows);
+    OuterHandoffSeed out;
+    out.feasible = assignment.feasible;
+    out.status = assignment.status;
+    if (out.feasible) {
+        out.labels.assign(current.begin(), current.end());
+        for (std::size_t i = 0; i < pixels.size(); ++i)
+            out.labels[pixels[i]] = assignment.labels[i];
+    } else {
+        for (auto i : assignment.conflict_nodes)
+            out.blocked_pixels.push_back(pixels[i]);
+    }
+    return out;
+}
+using JointHandoffAttempt = std::vector<std::pair<std::size_t, Colour>>;
+std::size_t propose_joint_handoff(Model &m, SeriesComposition &out, std::vector<std::uint8_t> &labels,
+                                  std::size_t reference, double threshold, std::size_t budget,
+                                  std::vector<JointHandoffAttempt> &history,
+                                  std::vector<std::uint8_t> &limits) {
+    auto &trial = out.joint_handoff_trials.emplace_back();
+    trial.existing_pixels = m.handoffs.size();
+    const auto refuse = [&](std::string_view status) -> std::size_t {
+        trial.status = status;
+        return 0;
+    };
+    const auto eligible = [&](std::size_t p) {
+        return std::popcount(m.domains[p]) == 2 && !(m.domains[p] & (1U << reference));
+    };
+    std::vector<std::size_t> points;
+    for (const auto &edge : out.atlas_constraint_core)
+        for (const auto cell : {edge.first_cell, edge.second_cell})
+            if (cell[2] == 1 && cell[3] == 1) {
+                const auto p = cell[1] * m.width + cell[0];
+                if (eligible(p))
+                    points.push_back(p);
+            }
+    std::sort(points.begin(), points.end());
+    points.erase(std::unique(points.begin(), points.end()), points.end());
+    const auto neighbours = [&](std::size_t p) {
+        return std::array<std::size_t, 4>{
+            p % m.width ? p - 1 : no_node, p % m.width + 1 < m.width ? p + 1 : no_node,
+            p >= m.width ? p - m.width : no_node, p + m.width < m.domains.size() ? p + m.width : no_node};
+    };
+    const auto within_budget = [&]() {
+        trial.pixels = points.size();
+        const auto added =
+            std::count_if(points.begin(), points.end(), [&](auto p) { return !m.handoffs.contains(p); });
+        return points.size() <= budget && m.handoffs.size() + std::size_t(added) <= budget;
+    };
+    for (std::size_t i = 0; i < points.size(); ++i) {
+        if (!within_budget())
+            return refuse("refused_connected_pixel_budget");
+        for (auto q : neighbours(points[i]))
+            if (q != no_node && m.handoffs.contains(q) && eligible(q) &&
+                std::find(points.begin(), points.end(), q) == points.end())
+                points.push_back(q);
+    }
+    if (points.size() < 2)
+        return refuse("fewer_than_two_eligible_pixels");
+    if (!within_budget())
+        return refuse("refused_connected_pixel_budget");
+    std::sort(points.begin(), points.end());
+    auto seed_limits = limits;
+    OuterHandoffSeed outside;
+    for (std::size_t round = 0; round < budget + 16; ++round) {
+        trial.outer_rounds = round + 1;
+        for (std::size_t i = 0; i < points.size(); ++i) {
+            if (!within_budget())
+                return refuse("refused_outer_pixel_budget");
+            seed_limits[points[i]] = 1;
+            for (auto q : neighbours(points[i]))
+                if (q != no_node && m.handoffs.contains(q) && eligible(q) &&
+                    std::find(points.begin(), points.end(), q) == points.end())
+                    points.push_back(q);
+        }
+        std::sort(points.begin(), points.end());
+        outside = local_handoff_seed(m, points, labels, threshold);
+        trial.outer_status = outside.status;
+        if (!outside.feasible) {
+            bool expanded = false;
+            for (const auto p : outside.blocked_pixels) {
+                if (eligible(p) && std::find(points.begin(), points.end(), p) == points.end()) {
+                    points.push_back(p);
+                    expanded = true;
+                }
+            }
+            if (!expanded)
+                return refuse("refused_no_expandable_outer_core");
+            continue;
+        }
+        if (!within_budget())
+            return refuse("refused_outer_pixel_budget");
+        std::vector<std::array<std::size_t, 2>> sources;
+        std::vector<ConvexHandoffNode> nodes;
+        std::vector<ConvexHandoffLink> links;
+        std::vector<std::size_t> boundary_pixels;
+        for (auto p : points) {
+            std::array<std::size_t, 2> ids{};
+            std::size_t n = 0;
+            for (std::size_t f = 0; f < m.layers.size(); ++f)
+                if (m.domains[p] & (1U << f))
+                    ids[n++] = f;
+            sources.push_back(ids);
+            nodes.push_back({m.layers[ids[0]].rgb[*m.layers[ids[0]].at(p % m.width, p / m.width)],
+                             m.layers[ids[1]].rgb[*m.layers[ids[1]].at(p % m.width, p / m.width)]});
+        }
+        for (std::size_t i = 0; i < points.size(); ++i)
+            for (auto q : neighbours(points[i])) {
+                const auto p = points[i];
+                if (q == no_node || !m.domains[q] || m.gap(p, q))
+                    continue;
+                const auto found = std::lower_bound(points.begin(), points.end(), q);
+                const bool internal = found != points.end() && *found == q;
+                const auto j = std::size_t(found - points.begin());
+                if (internal && j < i)
+                    continue;
+                ConvexHandoffLink link;
+                link.first = i;
+                std::array<bool, 15> used{};
+                used[sources[i][0]] = used[sources[i][1]] = true;
+                if (internal) {
+                    link.second = j;
+                    used[sources[j][0]] = used[sources[j][1]] = true;
+                } else {
+                    auto owner = std::size_t(outside.labels[q]);
+                    if (owner >= m.layers.size() || !(m.domains[q] & (1U << owner))) {
+                        owner = 0;
+                        while (!(m.domains[q] & (1U << owner)))
+                            ++owner;
+                    }
+                    link.evidence.neighbour = m.selected_rgb(q, owner);
+                    m.contributors(q, owner, used);
+                }
+                bool observed = false;
+                for (std::size_t f = 0; f < m.layers.size(); ++f)
+                    if (used[f]) {
+                        const auto a = m.layers[f].at(p % m.width, p / m.width),
+                                   b = m.layers[f].at(q % m.width, q / m.width);
+                        if (!a || !b)
+                            continue;
+                        observed = true;
+                        for (unsigned c = 0; c < 3; ++c)
+                            link.evidence.native_contrast[c] =
+                                std::max(link.evidence.native_contrast[c],
+                                         std::abs(double(m.layers[f].rgb[*a][c]) - m.layers[f].rgb[*b][c]));
+                    }
+                if (!observed)
+                    return refuse("unobserved_coupled_edge");
+                links.push_back(link);
+                boundary_pixels.push_back(internal ? no_node : q);
+            }
+        trial.links = links.size();
+        if (links.empty())
+            return refuse("no_coupled_edges");
+        const auto result = find_convex_handoff_group(nodes, links, threshold,budget);
+        trial.iterations += result.iterations;
+        trial.maximum_excess = result.maximum_excess;
+        if (!result.feasible) {
+            // Only constraints that actually caused the interval contradiction
+            // may enlarge the patch. Unrelated existing mixtures remain intact.
+            bool expanded = false;
+            for (auto link : result.conflicting_links) {
+                const auto q = boundary_pixels[link];
+                if (q != no_node && eligible(q) &&
+                    std::find(points.begin(), points.end(), q) == points.end()) {
+                    points.push_back(q);
+                    expanded = true;
+                }
+            }
+            if (expanded)
+                continue;
+            return refuse(result.status);
+        }
+        JointHandoffAttempt attempt;
+        for (std::size_t i = 0; i < points.size(); ++i)
+            attempt.emplace_back(points[i], result.nodes[i].rgb);
+        if (std::find(history.begin(), history.end(), attempt) != history.end())
+            return refuse("repeated_coupled_colours");
+        history.push_back(attempt);
+        std::size_t changed = 0;
+        for (std::size_t i = 0; i < points.size(); ++i) {
+            const auto previous = m.handoffs.find(points[i]);
+            if (previous == m.handoffs.end()) {
+                m.handoffs.emplace(
+                    points[i],
+                    Model::Handoff{sources[i][0], sources[i][1], result.nodes[i], {result.nodes[i].rgb}});
+                ++changed;
+            } else if (previous->second.value.rgb != result.nodes[i].rgb) {
+                previous->second.value = result.nodes[i];
+                previous->second.tried.push_back(result.nodes[i].rgb);
+                ++changed;
+            }
+        }
+        labels = std::move(outside.labels);
+        limits = std::move(seed_limits);
+        m.coupled_seed = true;
+        trial.changed_pixels = changed;
+        trial.status = "proposed_joint_original_rgb";
+        return std::max<std::size_t>(1, changed);
+    }
+    return refuse("refused_outer_round_budget");
+}
 bool coarse_attempt(const Model &m, const SeriesCompositionConfig &config, std::vector<std::uint8_t> &labels,
                     SeriesComposition &out, std::span<const std::uint8_t> limits,
                     std::vector<AtlasCell> &blocked) {
@@ -857,19 +1187,49 @@ bool coarse_attempt(const Model &m, const SeriesCompositionConfig &config, std::
         }
         return true;
     };
-    std::optional<ConstraintAtlas> fixed_native_failure;
-    if (config.convex_handoff_repair) {
+    bool complete = m.coupled_seed;
+    if (complete) {
+        for (std::size_t p = 0; p < owner.size(); ++p)
+            if (owner[p] != absent) {
+                const auto f = labels[p];
+                const auto node = owner[p];
+                if (f >= count || !(allowed[node] & (1U << f)) ||
+                    (current[node] != 255 && current[node] != f)) {
+                    complete = false;
+                    break;
+                }
+                current[node] = f;
+            }
+        if (complete)
+            for (std::size_t e = 0; e < edges.size(); ++e)
+                if (!safe(e, current[edges[e].a], current[edges[e].b])) {
+                    complete = false;
+                    break;
+                }
+        if (complete) {
+            out.atlas_source_order.clear();
+            for (auto f : seeds)
+                out.atlas_source_order.push_back(m.layers[f].original);
+            for (std::size_t i = 0; i < current.size(); ++i)
+                energy += unary[i * count + current[i]];
+            for (const auto &edge : edges)
+                if (current[edge.a] != current[edge.b])
+                    energy += edge.weight;
+        }
+    }
+    std::optional<ConstraintAtlas> propagation_failure;
+    if (!complete && config.convex_handoff_repair) {
         ConstraintAtlasConfig probe_config;
         probe_config.maximum_decisions = 1;
         auto probe = solve_constraint_atlas(unary, count, edges, allowed, safe_rows, probe_config);
-        if (probe.status == "constraint_atlas_infeasible" && !probe.conflict_nodes.empty() &&
-            std::all_of(probe.conflict_nodes.begin(), probe.conflict_nodes.end(), [&](auto node) {
-                return cells[node].right - cells[node].left == 1 && cells[node].bottom - cells[node].top == 1;
-            }))
-            fixed_native_failure = std::move(probe);
+        // A root contradiction already proves that NO insertion order can
+        // satisfy this exact cell graph. Coarse cells must refine their causal
+        // core; native cells may propose a measured convex handoff. Neither
+        // case benefits from rerunning impossible sequential max-flow seeds.
+        if (probe.status == "constraint_atlas_infeasible" && !probe.conflict_nodes.empty())
+            propagation_failure = std::move(probe);
     }
-    bool complete = false;
-    if (!fixed_native_failure)
+    if (!complete && !propagation_failure)
         for (const auto seed : seeds) {
             ++out.atlas_seed_attempts;
             if (construct(seed)) {
@@ -895,8 +1255,8 @@ bool coarse_attempt(const Model &m, const SeriesCompositionConfig &config, std::
         // Sequential source insertion can fail even when a simultaneous
         // multi-label assignment exists. Search the ORIGINAL hard domains;
         // no source, edge, colour threshold or observed pixel is removed.
-        const auto joint = fixed_native_failure
-                               ? std::move(*fixed_native_failure)
+        const auto joint = propagation_failure
+                               ? std::move(*propagation_failure)
                                : solve_constraint_atlas(unary, count, edges, allowed, safe_rows);
         ++out.constraint_atlas_attempts;
         out.constraint_atlas_revisions += joint.revisions;
@@ -1004,7 +1364,7 @@ bool coarse_attempt(const Model &m, const SeriesCompositionConfig &config, std::
     out.coarse_energy = m.energy(labels);
     if (std::abs(out.coarse_energy - energy) > 1e-7 * std::max(1., energy))
         throw std::logic_error("Atlas cost differs from the full native objective");
-    const auto audit = audit_seams(m, labels, config.conflict_threshold);
+    const auto audit = audit_seams(m, labels, config.conflict_threshold,false);
     if (audit.unknown || !audit.conflicting.empty())
         throw std::logic_error("Coarse atlas missed a native unsafe transition");
     return true;
@@ -1087,17 +1447,19 @@ bool coarse_cut(const Model &m, const SeriesCompositionConfig &config, std::vect
 }
 struct RegionRefinement {
     bool ok = false, changed = false;
+    bool stationary = false, work_limited = false;
 };
 RegionRefinement solve_refine_region(const Model &m, const SeriesCompositionConfig &config,
                                      std::vector<std::uint8_t> &labels, SeriesComposition &out,
-                                     std::vector<std::size_t> queue, std::vector<std::size_t> &nodes) {
+                                     std::vector<std::size_t> queue, std::vector<std::size_t> &nodes,
+                                     bool accept_feasible_progress = false) {
     if (queue.size() > config.maximum_refine_nodes) {
         out.status = "refused_refine_region_node_budget";
-        return {};
+        return {false, false, false, true};
     }
     if (queue.size() > config.maximum_refine_work_nodes - out.refine_work_nodes) {
         out.status = "refused_tiled_seam_work_budget";
-        return {};
+        return {false, false, false, true};
     }
     out.refine_work_nodes += queue.size();
     out.refine_nodes = std::max(out.refine_nodes, queue.size());
@@ -1185,11 +1547,11 @@ RegionRefinement solve_refine_region(const Model &m, const SeriesCompositionConf
     }
     if (!stationary) {
         out.status = "refused_full_resolution_expansion_budget";
-        return {};
+        if (!accept_feasible_progress) return {false, false, false, true};
     }
     if (energy > before + 1e-8 * std::max(1., before))
         throw std::logic_error("Refinement increased the unchanged local/global-boundary objective");
-    RegionRefinement result{true, false};
+    RegionRefinement result{true, false, stationary, !stationary};
     for (std::size_t i = 0; i < queue.size(); ++i) {
         result.changed |= labels[queue[i]] != current[i];
         labels[queue[i]] = current[i];
@@ -1198,7 +1560,7 @@ RegionRefinement solve_refine_region(const Model &m, const SeriesCompositionConf
 }
 bool refine_cut(const Model &m, const SeriesCompositionConfig &config, std::size_t radius,
                 std::span<const std::uint8_t> ambiguous, std::vector<std::uint8_t> &labels,
-                SeriesComposition &out) {
+                SeriesComposition &out, bool accept_feasible_progress = false) {
     std::vector<std::uint8_t> distance(m.domains.size(), 255);
     std::vector<std::size_t> queue;
     const auto seed = [&](std::size_t p) {
@@ -1243,8 +1605,8 @@ bool refine_cut(const Model &m, const SeriesCompositionConfig &config, std::size
     }
     std::vector<std::size_t> nodes(m.domains.size(), no_node);
     if (queue.size() <= config.maximum_refine_nodes) {
-        const auto result = solve_refine_region(m, config, labels, out, std::move(queue), nodes);
-        out.graph_converged = result.ok;
+        const auto result = solve_refine_region(m, config, labels, out, std::move(queue), nodes, accept_feasible_progress);
+        out.graph_converged = result.ok && result.stationary;
         return result.ok;
     }
     const auto side = std::size_t(std::sqrt(double(config.maximum_refine_nodes)));
@@ -1295,9 +1657,9 @@ bool refine_cut(const Model &m, const SeriesCompositionConfig &config, std::size
                             p / m.width < bottom) {
                             add(p);
                         }
-            const auto result = solve_refine_region(m, config, labels, out, std::move(region), nodes);
+            const auto result = solve_refine_region(m, config, labels, out, std::move(region), nodes, accept_feasible_progress);
             if (!result.ok)
-                return false;
+                return accept_feasible_progress && result.work_limited;
             changed |= result.changed;
         }
         if (processed != queue.size())
@@ -1308,7 +1670,7 @@ bool refine_cut(const Model &m, const SeriesCompositionConfig &config, std::size
         }
     }
     out.status = "refused_tiled_expansion_budget";
-    return false;
+    return accept_feasible_progress;
 }
 void repair_source_quality(Model &m, const SeriesCompositionConfig &config, std::vector<std::uint8_t> &labels,
                            SeriesComposition &out) {
@@ -1338,7 +1700,11 @@ void repair_source_quality(Model &m, const SeriesCompositionConfig &config, std:
         m.edge_scale = config.normalize_window_costs ? 1. / side : 1.;
         out.quality_repair_initial_energy = m.energy(labels);
         SeriesComposition diagnostics;
-        if (refine_cut(m, config, config.refine_radius, eligible, labels, diagnostics)) {
+        auto quality_config = config;
+        if (config.maximum_quality_rounds) quality_config.maximum_rounds = config.maximum_quality_rounds;
+        if (refine_cut(m, quality_config, config.refine_radius, eligible, labels, diagnostics, true)) {
+            out.quality_repair_converged = diagnostics.graph_converged;
+            out.quality_repair_budget_limited = !diagnostics.graph_converged;
             const auto patch_side =
                 2 * (config.quality.radius + std::size_t(std::ceil(6 * config.quality.smoothing_sigma))) + 1;
             const auto support = enforce_quality_patch_support(
@@ -1346,8 +1712,11 @@ void repair_source_quality(Model &m, const SeriesCompositionConfig &config, std:
                     return transition_safe(m, p, q, a, b, config.conflict_threshold);
                 });
             out.quality_repair_support_reverted_pixels = support.restored_pixels;
-            const auto audit = audit_seams(m, labels, config.conflict_threshold);
-            if (!diagnostics.graph_converged || audit.unknown || !audit.conflicting.empty())
+            // The support/native rollback changes the optimizer's iterate.
+            // Its earlier stationarity is not a proof about the final labels.
+            out.quality_repair_converged &= support.restored_pixels == 0;
+            const auto audit = audit_seams(m, labels, config.conflict_threshold,false);
+            if (audit.unknown || !audit.conflicting.empty())
                 throw std::logic_error("Relative quality repair violated the immutable native seam bound");
             for (std::size_t p = 0; p < labels.size(); ++p)
                 if (labels[p] != baseline[p]) {
@@ -1362,10 +1731,13 @@ void repair_source_quality(Model &m, const SeriesCompositionConfig &config, std:
                 labels = baseline;
                 out.quality_repair_changed_pixels = 0;
                 out.quality_repair_final_energy = out.quality_repair_initial_energy;
+                out.quality_repair_converged = false;
             }
             out.quality_repair_adopted = out.quality_repair_changed_pixels > 0;
-            out.quality_repair_status =
-                out.quality_repair_adopted ? "supported_native_quality_repair" : "no_safe_quality_change";
+            out.quality_repair_status = !out.quality_repair_adopted ? "no_safe_quality_change"
+                : out.quality_repair_budget_limited ? "supported_feasible_quality_repair_budget_limited"
+                : out.quality_repair_converged ? "supported_native_quality_repair"
+                : "supported_feasible_quality_repair_support_guarded";
         } else {
             labels = baseline;
             out.quality_repair_status = diagnostics.status;
@@ -1407,7 +1779,7 @@ void render(const Model &m, std::span<const std::uint8_t> labels, const SeriesCo
     out.source_map = out.panorama;
     out.source_index.assign(area, 255);
     out.selected_source_pixels.assign(m.layers.size(), 0);
-    if (out.original_colours_for_review)
+    if (out.original_colours_for_review || out.native_geometry_review || !m.gaps.empty() || !m.handoffs.empty() || !m.forced_native_border.empty())
         out.review_risk.resize(area);
     std::vector<Colour> rendered(area);
     std::vector<std::vector<float>> wide;
@@ -1454,10 +1826,13 @@ void render(const Model &m, std::span<const std::uint8_t> labels, const SeriesCo
             const auto &primary = m.layers[f];
             const auto local = *primary.at(x, y);
             out.source_index[p] = std::uint8_t(primary.original);
-            if (out.original_colours_for_review)
-                out.review_risk[p] = std::uint8_t(2 | 8 | 32 | (std::popcount(m.domains[p]) == 1 ? 1 : 0) |
-                                                  (m.disagreement[p] > config.conflict_threshold ? 4 : 0) |
-                                                  (m.handoffs.contains(p) ? 16 : 0));
+            if (!out.review_risk.empty())
+                out.review_risk[p] =
+                    std::uint8_t((out.original_colours_for_review ? 2 : 0) | 8 |
+                                 ((out.original_colours_for_review || primary.quality[local] < 0) ? 32 : 0) |
+                                 (std::popcount(m.domains[p]) == 1 ? 1 : 0) |
+                                 (m.disagreement[p] > config.conflict_threshold ? 4 : 0) |
+                                 (m.handoffs.contains(p) ? 16 : 0));
             ++out.selected_source_pixels[primary.original];
             out.selected_quality_unknown += primary.quality[local] < 0;
             out.selected_introduced_clipping += primary.introduced[local];
@@ -1640,17 +2015,17 @@ void render(const Model &m, std::span<const std::uint8_t> labels, const SeriesCo
 } // namespace
 
 void validate_series_composition_config(const SeriesCompositionConfig &c) {
+    if(c.review_forced_native_border_conflicts && (c.pixel_support!=PixelSupport::complete_pixels ||
+       c.feather_radius || !c.subpixel_bridge_evidence))
+        throw std::invalid_argument("Native border review requires full-pixel support and original subpixel evidence");
     if (!c.maximum_convex_handoffs || c.maximum_convex_handoffs > 1024)
         throw std::invalid_argument("Invalid convex handoff work budget");
-    if (c.prove_coverage_gaps &&
-        (c.pixel_support != PixelSupport::complete_pixels ||
-         c.colour_policy != SeriesColourPolicy::original_colours_for_review || c.feather_radius))
+    if (c.prove_coverage_gaps && (c.pixel_support != PixelSupport::complete_pixels || c.feather_radius))
         throw std::invalid_argument(
-            "Explicit coverage-gap review needs full pixel support and no post-feathering");
-    if (c.convex_handoff_repair && (c.colour_policy != SeriesColourPolicy::original_colours_for_review ||
-                                    c.feather_radius || c.radiometric_band_blending))
+            "Explicit coverage-gap reconstruction needs full pixel support and no post-feathering");
+    if (c.convex_handoff_repair && (c.feather_radius || c.radiometric_band_blending))
         throw std::invalid_argument(
-            "Convex handoff review requires immutable original colour and no post-feathering");
+            "Convex handoff fusion requires immutable registered colour and no post-feathering");
     if (c.pixel_support != PixelSupport::sample_centres && c.pixel_support != PixelSupport::complete_pixels)
         throw std::invalid_argument("Invalid original pixel footprint convention");
     if (c.colour_policy != SeriesColourPolicy::validated_only &&
@@ -1667,7 +2042,7 @@ void validate_series_composition_config(const SeriesCompositionConfig &c) {
     if (!c.maximum_canvas_pixels || c.maximum_canvas_pixels > 8000000 || !c.maximum_cached_pixels ||
         c.maximum_cached_pixels > 32000000 || !c.coarse_step || c.coarse_step > 32 ||
         !c.maximum_refine_nodes || c.maximum_refine_nodes > 300000 || !c.refine_radius ||
-        c.refine_radius > 32 || !c.maximum_rounds || c.maximum_rounds > 8 || c.feather_radius > 4 ||
+        c.refine_radius > 32 || !c.maximum_rounds || c.maximum_rounds > 8 || c.maximum_quality_rounds > 8 || c.feather_radius > 4 ||
         c.refine_tile_size < 16 || c.refine_tile_size > 512 || !c.maximum_refine_sweeps ||
         c.maximum_refine_sweeps > 8 || !c.maximum_refine_work_nodes || c.maximum_refine_work_nodes > 64000000)
         throw std::invalid_argument("Invalid series composition budget");
@@ -1690,10 +2065,20 @@ void validate_series_composition_config(const SeriesCompositionConfig &c) {
 }
 SeriesComposition compose_series(std::span<const RgbImage> images, const SeriesPipelineResult &geometry,
                                  const SeriesPhotometry &photometry, const SeriesCompositionConfig &config,
-                                 std::span<const std::optional<LocalDeformation>> deformations) {
+                                 std::span<const std::optional<LocalDeformation>> deformations,
+                                 std::span<const ForwardSourceMesh> meshes,
+                                 const NativeImageGeometryAudit *native_geometry) {
     validate_series_composition_config(config);
     if (images.size() < 5 || images.size() > 15)
         throw std::invalid_argument("Composition requires all 5..15 frames");
+    if(!meshes.empty()) {
+        if(meshes.size()!=images.size() || !deformations.empty() || config.projection==SeriesProjectionMode::cylindrical ||
+           config.projection_focal>0)
+            throw std::invalid_argument("Composition source meshes require planar slots and mesh-compatible proofs");
+        for(std::size_t f=0;f<images.size();++f)
+            if(!meshes[f].certificate().injective || meshes[f].width()!=images[f].width || meshes[f].height()!=images[f].height)
+                throw std::invalid_argument("Composition mesh original dimensions/certificate differ");
+    }
     std::size_t total_pixels = 0;
     for (const auto &image : images) {
         const auto area = checked_area(image.width, image.height);
@@ -1703,12 +2088,51 @@ SeriesComposition compose_series(std::span<const RgbImage> images, const SeriesP
         total_pixels += area;
     }
     SeriesComposition out;
+    out.source_poses=geometry.diagnostic_poses;
+    out.source_meshes.assign(meshes.begin(),meshes.end());
+    out.native_geometry_review=!meshes.empty();
+    if(native_geometry) {
+        const auto&a=*native_geometry;
+        validate_native_image_geometry_config(a.configuration);
+        if(!a.processing_completed || !a.source_cameras.empty() || a.source_meshes.size()!=meshes.size() ||
+           !a.source_deformations.empty() ||
+           std::any_of(deformations.begin(), deformations.end(), [](const auto &d) { return d.has_value(); }) ||
+           a.original_fingerprints.size()!=images.size() || a.original_sizes.size()!=images.size() ||
+           a.original_poses!=geometry.diagnostic_poses || a.pairs.empty() ||
+           a.columns!=a.configuration.columns || a.rows!=a.configuration.rows ||
+           a.observations.size()!=a.pairs.size()*2*a.columns*a.rows)
+            throw std::invalid_argument("Native geometry qualification has a different mesh/image context");
+        for(std::size_t f=0;f<images.size();++f)
+            if(a.original_fingerprints[f]!=rgb8_fingerprint(images[f]) ||
+               a.original_sizes[f]!=std::array{images[f].width,images[f].height} || (!meshes.empty() && !same_source_mesh(a.source_meshes[f],meshes[f])))
+                throw std::invalid_argument("Native geometry qualification is stale for these originals or meshes");
+        if (!geometry.initial.edges.empty()) {
+            if (a.pairs.size() != geometry.initial.edges.size() ||
+                geometry.protected_edges.size() != geometry.initial.edges.size())
+                throw std::invalid_argument("Native geometry qualification omitted initial pair obligations");
+            std::vector<bool> seen(images.size() * images.size());
+            for (const auto &pair : a.pairs) {
+                if (pair.first >= pair.second || pair.second >= images.size() ||
+                    seen[pair.first * images.size() + pair.second])
+                    throw std::invalid_argument("Native geometry qualification duplicated/changed a pair");
+                seen[pair.first * images.size() + pair.second] = true;
+                const auto found = std::find_if(geometry.initial.edges.begin(), geometry.initial.edges.end(),
+                    [&](const auto &edge) {
+                        return std::min(edge.source, edge.target) == pair.first &&
+                               std::max(edge.source, edge.target) == pair.second;
+                    });
+                if (found == geometry.initial.edges.end() || pair.required !=
+                    bool(geometry.protected_edges[std::size_t(found - geometry.initial.edges.begin())]))
+                    throw std::invalid_argument("Native geometry qualification changed the required-pair policy");
+            }
+        }
+        out.native_geometry_checked=true;out.native_geometry_supported=a.image_alignment_supported && a.required_graph_connected;
+        out.native_geometry_review=!out.native_geometry_supported;
+    }
     out.pixel_support = config.pixel_support;
     if (!deformations.empty()) {
-        if (deformations.size() != images.size() ||
-            config.colour_policy != SeriesColourPolicy::original_colours_for_review)
-            throw std::invalid_argument(
-                "Local deformations require complete slots and explicit uncalibrated review");
+        if (deformations.size() != images.size())
+            throw std::invalid_argument("Local deformations require complete source slots");
         out.source_deformations.assign(deformations.begin(), deformations.end());
     }
     out.original_colours_for_review = config.colour_policy == SeriesColourPolicy::original_colours_for_review;
@@ -1720,12 +2144,16 @@ SeriesComposition compose_series(std::span<const RgbImage> images, const SeriesP
         out.status = "refused_series_photometry";
         return out;
     }
-    if (photometry.sampling_geometry != "series_poses") {
+    if (photometry.sampling_geometry != "series_poses" &&
+        photometry.sampling_geometry != "deformed_series_poses" && photometry.sampling_geometry!="mesh_series_poses") {
         out.status = "refused_noncanvas_photometry_geometry";
         return out;
     }
     if (geometry.diagnostic_poses.size() != images.size() || photometry.frames.size() != images.size())
         throw std::invalid_argument("Composition geometry/photometry frame arrays differ");
+    if (!out.original_colours_for_review &&
+        !series_photometry_geometry_matches(photometry, geometry.diagnostic_poses, deformations,meshes))
+        throw std::invalid_argument("Colour calibration was measured with different composition geometry");
     const auto maps = series_render_colour_maps(photometry, config.colour_policy);
     for (std::size_t i = 0; i < images.size(); ++i) {
         if (image_order_key(images[i]) != photometry.frames[i].stable_key)
@@ -1761,8 +2189,8 @@ SeriesComposition compose_series(std::span<const RgbImage> images, const SeriesP
         }
     }
     auto preview = preview_series_canvas(images, geometry.diagnostic_poses, config.maximum_canvas_pixels, 32,
-                                         maps, out.surface, deformations, config.pixel_support);
-    if (!preview.written && config.projection == SeriesProjectionMode::automatic &&
+                                         maps, out.surface, deformations, config.pixel_support,meshes);
+    if (meshes.empty() && !preview.written && config.projection == SeriesProjectionMode::automatic &&
         out.surface.kind == SeriesSurfaceKind::planar &&
         (preview.status == "rejected_preview_canvas_budget" ||
          preview.status == "rejected_preview_encoded_side_budget") &&
@@ -1778,7 +2206,7 @@ SeriesComposition compose_series(std::span<const RgbImage> images, const SeriesP
     Model model;
     try {
         model = build_model(images, geometry.diagnostic_poses, photometry, preview, out.surface, config,
-                            deformations);
+                            deformations,meshes);
     } catch (const std::length_error &) {
         out.status = "refused_registered_sample_cache_budget";
         return out;
@@ -1796,6 +2224,33 @@ SeriesComposition compose_series(std::span<const RgbImage> images, const SeriesP
     std::sort(out.coverage_gaps.begin(), out.coverage_gaps.end(), [](const auto &a, const auto &b) {
         return a.first < b.first || (a.first == b.first && a.second < b.second);
     });
+    if(config.review_forced_native_border_conflicts) {
+        std::vector<Homography> inverse;
+        for(const auto&pose:geometry.diagnostic_poses)inverse.push_back(*invert_homography(pose));
+        const auto original_at=[&](std::size_t source,std::size_t pixel)->Point2d {
+            const auto world=series_reference_point(out.surface,{double(out.origin_x)+pixel%model.width,
+                                                                 double(out.origin_y)+pixel/model.width});
+            auto p=world?(meshes.empty()?project(inverse[source],*world):source_mesh_original_coordinate(meshes[source],*world)):std::nullopt;
+            if(p && !deformations.empty() && deformations[source])
+                p=undeform_image_coordinate(&*deformations[source],images[source].width,images[source].height,*p);
+            if(!p)throw std::runtime_error("Forced border review lost an observed original coordinate");
+            return *p;
+        };
+        model.edges([&](std::size_t p,std::size_t q,double) {
+            if(!std::has_single_bit(model.domains[p]) || !std::has_single_bit(model.domains[q]) || model.domains[p]==model.domains[q])return;
+            const auto a=std::size_t(std::countr_zero(model.domains[p])),b=std::size_t(std::countr_zero(model.domains[q]));
+            const auto&first=model.layers[a];const auto&second=model.layers[b];
+            if(first.centre_supported[*first.at(p%model.width,p/model.width)] ||
+               second.centre_supported[*second.at(q%model.width,q/model.width)])return;
+            const auto evidence=transition_evidence(model,p,q,a,b);
+            if(evidence.known && evidence.excess<=config.conflict_threshold)return;
+            if(out.forced_native_border_conflicts.size()>=8192)
+                throw std::length_error("Forced native border review ledger work budget exceeded");
+            model.forced_native_border.insert((std::uint64_t(std::min(p,q))<<32)|std::max(p,q));
+            out.forced_native_border_conflicts.push_back({p,q,first.original,second.original,
+                original_at(first.original,p),original_at(second.original,q),evidence.known,evidence.excess,evidence.cross_jump});
+        });
+    }
     std::vector<std::uint8_t> labels(model.domains.size(), 255), ambiguous;
     for (std::size_t p = 0; p < labels.size(); ++p)
         if (model.domains[p]) {
@@ -1819,9 +2274,25 @@ SeriesComposition compose_series(std::span<const RgbImage> images, const SeriesP
             ++reference;
         if (reference == model.layers.size())
             throw std::logic_error("Convex repair lost original reference source");
-        for (std::size_t attempt = 0; !optimized && attempt < config.maximum_convex_handoffs; ++attempt) {
-            if (!propose_convex_handoff(model, out, reference, config.conflict_threshold))
+        std::vector<JointHandoffAttempt> joint_history;
+        for (std::size_t work = 0; !optimized && work < config.maximum_convex_handoffs;) {
+            const auto changed =
+                propose_joint_handoff(model, out, labels, reference, config.conflict_threshold,
+                                      config.maximum_convex_handoffs, joint_history, retained_limits);
+            if (changed) {
+                ++work;
+                optimized = coarse_cut(model, config, labels, ambiguous, out, partition);
+                // All affected edges of the retained raster assignment were
+                // checked jointly. Other causal cores may still need repair;
+                // final acceptance still requires the COMPLETE atlas audit.
+                if (optimized || work == config.maximum_convex_handoffs)
+                    break;
+                continue;
+            }
+            if (!propose_convex_handoff(model, out, reference, config.conflict_threshold,
+                                        config.maximum_convex_handoffs))
                 break;
+            ++work;
             optimized = coarse_cut(model, config, labels, ambiguous, out, partition);
         }
     }
@@ -1832,12 +2303,14 @@ SeriesComposition compose_series(std::span<const RgbImage> images, const SeriesP
         out.graph_converged = true;
     if (optimized && !config.convex_handoff_repair)
         optimized = refine_cut(model, config, config.refine_radius, ambiguous, labels, out);
-    auto audit = audit_seams(model, labels, config.conflict_threshold);
+    auto audit = audit_seams(model, labels, config.conflict_threshold,false);
     if (optimized && out.graph_converged && audit.conflicting.empty() && !audit.unknown &&
         relative_quality_enabled(config)) {
         repair_source_quality(model, config, labels, out);
-        audit = audit_seams(model, labels, config.conflict_threshold);
+        audit = audit_seams(model, labels, config.conflict_threshold,false);
     }
+    out.review_atlas_optimized=optimized && out.graph_converged && audit.conflicting.empty() && !audit.unknown;
+    audit=audit_seams(model,labels,config.conflict_threshold); // Includes EVERY retained raw conflict.
     out.seam_edges = audit.seams;
     out.subpixel_seams = audit.subpixel_seams;
     out.conflicting_seam_edges = audit.conflicting.size();
@@ -1873,12 +2346,17 @@ SeriesComposition compose_series(std::span<const RgbImage> images, const SeriesP
             }
     });
     out.final_energy = model.energy(labels);
-    out.seam_supported = optimized && out.graph_converged && audit.conflicting.empty() && !audit.unknown;
+    out.seam_supported = optimized && out.graph_converged && audit.conflicting.empty() && !audit.unknown && out.forced_native_border_conflicts.empty();
     if (out.seam_supported)
-        out.status = config.convex_handoff_repair ? "supported_coarse_convex_review"
+        out.status = !out.coverage_gaps.empty() ? "supported_planar_components_with_estimated_gaps"
+                     : config.convex_handoff_repair
+                         ? (out.original_colours_for_review ? "supported_coarse_convex_review"
+                                                            : "supported_calibrated_convex_composition")
                      : out.surface.kind == SeriesSurfaceKind::planar
                          ? "supported_planar_multiframe_composition"
                          : "supported_cylindrical_multiframe_composition";
+    else if(out.review_atlas_optimized && !out.forced_native_border_conflicts.empty())
+        out.status="review_optimized_with_forced_native_border_conflicts";
     else if (optimized)
         out.status = audit.unknown ? "refused_unknown_seam_observations" : "refused_conflicting_seam";
     out.coverage = std::move(preview.coverage);
@@ -1892,12 +2370,22 @@ SeriesComposition compose_series(std::span<const RgbImage> images, const SeriesP
             out.seam_overlay.pixels[3 * p + 1] = 40;
             out.seam_overlay.pixels[3 * p + 2] = 245;
         }
+    for(const auto&join:out.forced_native_border_conflicts)for(auto p:{join.first,join.second}) {
+        if(out.review_risk.empty())throw std::logic_error("Forced source border review omitted its mandatory risk map");
+        out.review_risk[p]|=128;
+        out.seam_overlay.pixels[3*p]=255;out.seam_overlay.pixels[3*p+1]=80;out.seam_overlay.pixels[3*p+2]=20;
+    }
     out.completed = true;
     return out;
 }
+bool series_panorama_permitted(const SeriesComposition&result) {
+    return !(result.original_colours_for_review || result.native_geometry_review ||
+        (!result.source_meshes.empty() && (!result.native_geometry_checked || !result.native_geometry_supported)) || !result.completed || !result.seam_supported ||
+        !result.graph_converged || result.conflicting_seam_edges || result.unknown_seam_edges ||
+        !result.coverage_gaps.empty() || !result.forced_native_border_conflicts.empty());
+}
 const RgbImage &renderable_series_panorama(const SeriesComposition &result) {
-    if (result.original_colours_for_review || !result.completed || !result.seam_supported ||
-        !result.graph_converged || result.conflicting_seam_edges || result.unknown_seam_edges)
+    if (!series_panorama_permitted(result))
         throw std::logic_error("Refused series composition cannot publish a panorama");
     return result.panorama;
 }

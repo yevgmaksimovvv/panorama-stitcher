@@ -3,6 +3,7 @@
 #include "pair_support.hpp"
 #include "panorama/codecs.hpp"
 #include "panorama/resampling.hpp"
+#include "reference_deformed_geometry.hpp"
 #include "reference_low_band.hpp"
 #include "series_cli.hpp"
 #include "sha256.hpp"
@@ -269,6 +270,56 @@ Oracle verify(const fs::path &root, const std::vector<RgbImage> &images, bool ac
     const auto channel_rows = table(folder / "channels.csv", 16);
     const auto observations = table(folder / "observations.csv", 17);
     const auto models = table(folder / "sampling-models.csv", 10);
+    const auto fields = verification::reference_deformation::read(folder, images.size());
+    const auto metadata = read(folder / "metrics.json");
+    const bool has_correspondence_policy = metadata.find("\"correspondence_policy\"") != std::string::npos;
+    const bool qualified = has_correspondence_policy &&
+                           verification::json_root_flag(metadata, "native_correspondences_required");
+    require(has_correspondence_policy || !fs::exists(folder / "correspondence-geometry.csv"),
+            "Legacy photometry metadata cannot hide a correspondence cohort");
+    std::vector<std::vector<std::uint8_t>> geometry_masks(edges.size()), geometry_seen(edges.size());
+    Table correspondence_rows;
+    std::vector<std::array<bool, 3>> mixed_geometry(edges.size());
+    std::vector<std::vector<bool>> verified_any(edges.size());
+    std::vector<std::vector<std::array<std::size_t, 3>>> correspondence_index(edges.size());
+    for (std::size_t e = 0; e < edges.size(); ++e) {
+        const auto count = integer(edges[e][9]);
+        geometry_masks[e].assign(count, qualified ? 0 : 7);
+        geometry_seen[e].assign(count, 0);
+        verified_any[e].assign(count, false);
+        correspondence_index[e].resize(count);
+    }
+    if (qualified) {
+        correspondence_rows = table(folder / "correspondence-geometry.csv", 16);
+        require(correspondence_rows.size() == observations.size(),
+                "Native colour cohorts lost measured channel attempts");
+        for (std::size_t i = 0; i < correspondence_rows.size(); ++i) {
+            const auto &r = correspondence_rows[i];
+            const auto e = integer(r[0]), k = integer(r[1]), c = integer(r[2]);
+            require(e < edges.size() && k < geometry_masks[e].size() && c < 3 &&
+                        !(geometry_seen[e][k] & (1U << c)),
+                    "Duplicate or invalid colour correspondence row");
+            verified_any[e][k] =
+                verified_any[e][k] || (integer(r[9]) && number(r[10]) >= 0 && number(r[10]) <= .35L &&
+                                       number(r[14]) >= 0 && number(r[14]) <= 2);
+            require(!integer(r[9]) || integer(r[8]), "A native match lacks an observable search footprint");
+            geometry_seen[e][k] |= std::uint8_t(1U << c);
+            correspondence_index[e][k][c] = i;
+        }
+        for (const auto &r : correspondence_rows) {
+            const auto e = integer(r[0]), k = integer(r[1]), c = integer(r[2]);
+            const bool contrary =
+                (number(r[10]) >= 0 && number(r[10]) > .35L) || (integer(r[9]) && number(r[14]) > 2);
+            mixed_geometry[e][c] |= contrary && integer(r[6]) && !integer(r[5]) && !verified_any[e][k];
+        }
+        for (const auto &r : correspondence_rows) {
+            const auto e = integer(r[0]), k = integer(r[1]), c = integer(r[2]);
+            const bool expected = !mixed_geometry[e][c] || verified_any[e][k];
+            require(bool(integer(r[7])) == expected,
+                    "Exported calibration cohort changed the pre-fit geometry decision");
+            geometry_masks[e][k] |= std::uint8_t(expected ? (1U << c) : 0);
+        }
+    }
     std::vector<Matrix> geometry(edges.size());
     std::vector<bool> defined(edges.size());
     for (const auto &row : models) {
@@ -283,6 +334,15 @@ Oracle verify(const fs::path &root, const std::vector<RgbImage> &images, bool ac
         const auto e = integer(row[0]);
         const auto c = integer(row[7]);
         require(e < edges.size() && c < 3 && defined[e], "Observation has no geometry");
+        const auto k = integer(row[1]);
+        require(k < geometry_masks[e].size(), "Photometric observation lost its original index");
+        if (qualified) {
+            require(geometry_seen[e][k] == 7, "Calibration cohort omitted a colour channel");
+            const auto &r = correspondence_rows[correspondence_index[e][k][c]];
+            require(integer(r[3]) == integer(row[5]) && integer(r[4]) == integer(row[6]) &&
+                        integer(r[5]) == integer(row[2]) && integer(r[6]) == integer(row[16]),
+                    "Calibration cohort changed coordinates, holdout phase or clipping");
+        }
         const auto source = integer(edges[e][2]);
         const auto target = integer(edges[e][3]);
         require(source < images.size() && target < images.size(), "Unknown observation frame");
@@ -291,7 +351,22 @@ Oracle verify(const fs::path &root, const std::vector<RgbImage> &images, bool ac
         require(x >= 3 && y >= 3 && (x - 3) / 32 == x / 32 && (x + 3) / 32 == x / 32 && (y - 3) / 32 == y / 32 &&
                     (y + 3) / 32 == y / 32 && integer(row[2]) == std::size_t((x / 32 + y / 32) % 4 == 0),
                 "Normal photometry observation crossed its fixed validation block");
-        const auto centre = project(geometry[e], {(long double)x, (long double)y});
+        const auto map_point = [&](Point p) {
+            const auto q = verification::reference_deformation::forward(fields[target], images[target].width,
+                                                                        images[target].height, p);
+            return verification::reference_deformation::inverse(
+                fields[source], images[source].width, images[source].height, project(geometry[e], q));
+        };
+        const auto centre = map_point({(long double)x, (long double)y});
+        if (qualified) {
+            const auto &native = correspondence_rows[correspondence_index[e][k][c]];
+            if (number(native[10]) >= 0) {
+                const auto distance = verification::reference_deformation::patch_distance(
+                    images[target], images[source], {(long double)x, (long double)y}, c, map_point);
+                require(distance && std::abs(*distance - number(native[10])) < 2e-6L,
+                        "Native colour-cohort distance differs from independent original-RGB patch sums");
+            }
+        }
         require(std::abs(centre[0] - number(row[3])) < 1e-7 && std::abs(centre[1] - number(row[4])) < 1e-7,
                 "CSV source coordinate differs from independent projective arithmetic");
         long double a = 0, b = 0;
@@ -299,7 +374,7 @@ Oracle verify(const fs::path &root, const std::vector<RgbImage> &images, bool ac
         for (int dy = -3; dy <= 3; ++dy)
             for (int dx = -3; dx <= 3; ++dx) {
                 const Point p{(long double)x + dx, (long double)y + dy};
-                const auto source_value = sample(images[source], project(geometry[e], p), true)[c];
+                const auto source_value = sample(images[source], map_point(p), true)[c];
                 const auto target_value = sample(images[target], p, true)[c];
                 channel_valid &=
                     source_value >= .01L && source_value <= .99L && target_value >= .01L && target_value <= .99L;
@@ -349,7 +424,8 @@ Oracle verify(const fs::path &root, const std::vector<RgbImage> &images, bool ac
     require(channel_rows.size() == edges.size() * 3, "Channel evidence was lost");
     std::vector<std::array<std::vector<long double>, 3>> residuals(edges.size());
     for (const auto &row : observations)
-        if (integer(row[2]) && integer(row[16])) {
+        if (integer(row[2]) && integer(row[16]) &&
+            (geometry_masks[integer(row[0])][integer(row[1])] & (1U << integer(row[7])))) {
             const auto e = integer(row[0]);
             if (!integer(edges[e][4]))
                 continue;
@@ -392,7 +468,9 @@ Oracle verify(const fs::path &root, const std::vector<RgbImage> &images, bool ac
     const auto rgb = read_rgb8(folder / "after-colour-checkerboard.png");
     const auto index = read_rgb8(folder / "source-index.png");
     const auto coverage = read_rgb8(folder / "coverage.png");
-    const auto pose_rows = table(root / "diagnostic-poses.csv", 10);
+    const auto pose_rows = table(fs::exists(folder / "sampling-poses.csv") ? folder / "sampling-poses.csv"
+                                                                           : root / "diagnostic-poses.csv",
+                                 10);
     std::vector<Matrix> inverses;
     for (const auto &row : pose_rows) {
         Matrix h;
@@ -411,7 +489,10 @@ Oracle verify(const fs::path &root, const std::vector<RgbImage> &images, bool ac
             if (source == 255)
                 continue;
             require(source < images.size(), "Preview uses unknown frame");
-            const auto original = sample(images[source], project(inverses[source], {ox + x, oy + y}), false);
+            const auto position = verification::reference_deformation::inverse(
+                fields[source], images[source].width, images[source].height,
+                project(inverses[source], {ox + x, oy + y}));
+            const auto original = sample(images[source], position, false);
             for (std::size_t c = 0; c < 3; ++c) {
                 const auto expected = encode(maps[source].gain[c] * original[c] + maps[source].bias[c]);
                 result.max_rgb_error = std::max(result.max_rgb_error, std::abs(expected - int(rgb.pixels[3 * i + c])));
@@ -738,6 +819,24 @@ Oracle verify_composition(const fs::path &root, const std::vector<RgbImage> &ima
 } // namespace
 int main(int argc, char **argv) {
     try {
+        if (argc == 3 && std::string_view(argv[1]) == "--verify-photometry") {
+            const fs::path root(argv[2]);
+            std::vector<RgbImage> images;
+            for (std::size_t i = 0; i < 15; ++i) {
+                const auto file = root / ("F" + std::to_string(i) + ".png");
+                if (!fs::exists(file))
+                    break;
+                images.push_back(read_rgb8(file));
+            }
+            require(images.size() >= 5, "Photometry verification lost original frames");
+            const bool accepted =
+                verification::json_root_flag(read(root / "photometry/metrics.json"), "photometry_supported");
+            const auto result = verify(root, images, accepted);
+            std::cout << "Independent patch mean channels " << result.mean_channels << " maximum mean error "
+                      << double(result.max_mean_error) << " RGB channels " << result.rgb_channels
+                      << " maximum code error " << result.max_rgb_error << '\n';
+            return 0;
+        }
         if (argc == 3 && std::string_view(argv[1]) == "--self-test-framing") {
             framing_verifier_self_test(argv[2]);
             return 0;

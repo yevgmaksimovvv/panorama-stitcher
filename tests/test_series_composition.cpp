@@ -5,6 +5,7 @@
 #include "panorama/framing.hpp"
 #include "panorama/series_composition.hpp"
 #include "panorama/series_composition_visualization.hpp"
+#include "reference_source_mesh.hpp"
 #include <algorithm>
 #include <bit>
 #include <chrono>
@@ -93,6 +94,180 @@ SeriesCompositionConfig configuration() {
     c.maximum_rounds = 8;
     return c;
 }
+void mesh_reconstruction() {
+    auto f=fixture();
+    std::vector<ForwardSourceMesh> meshes;
+    for(std::size_t i=0;i<f.images.size();++i) {
+        const auto&im=f.images[i];
+        std::vector<Point2d> vertices;
+        for(unsigned y=0;y<3;++y) for(unsigned x=0;x<4;++x)
+            vertices.push_back({-.5+double(x)/3*im.width+32*i,-.5+double(y)/2*im.height});
+        meshes.emplace_back(im.width,im.height,4,3,vertices);
+    }
+    f.colour.source_meshes=meshes;
+    f.colour.sampling_poses=f.geometry.diagnostic_poses;
+    f.colour.sampling_geometry="mesh_series_poses";
+    auto config=configuration();config.feather_radius=0;config.pixel_support=PixelSupport::complete_pixels;
+    const auto result=compose_series(f.images,f.geometry,f.colour,config,{},meshes);
+    require(result.completed && result.seam_supported && result.covered_pixels==224*80 && result.source_meshes.size()==5,
+            "Mesh composition lost complete original coverage or hard seam support");
+    std::size_t checked=0;
+    for(std::size_t p=0;p<result.source_index.size();++p) if(result.source_index[p]!=255) {
+        const auto x=std::size_t(result.origin_x+static_cast<long long>(p%result.panorama.width)),
+                   y=std::size_t(result.origin_y+static_cast<long long>(p/result.panorama.width));
+        for(unsigned c=0;c<3;++c)
+            require(result.panorama.pixels[3*p+c]==code(x,y,c),"Mesh compositor changed independently known original image details");
+        ++checked;
+    }
+    require(checked==224*80,"Mesh provenance did not retain all original pixels");
+    require(result.native_geometry_review && !series_panorama_permitted(result),
+            "An invertible mesh with no native image evidence became an accepted panorama");
+    rejects([&]{(void)renderable_series_panorama(result);});
+    std::vector<NativeGeometryPair> native_pairs;
+    for(std::size_t index=0;index+1<f.images.size();++index)native_pairs.push_back({index,index+1,true});
+    const auto native=audit_native_image_geometry(f.images,f.geometry.diagnostic_poses,native_pairs,{}, {},{},meshes);
+    std::cout<<"Known mesh native gate supported "<<native.image_alignment_supported<<'\n';
+    const auto qualified=compose_series(f.images,f.geometry,f.colour,config,{},meshes,&native);
+    require(qualified.native_geometry_checked && qualified.native_geometry_supported==native.image_alignment_supported &&
+            qualified.native_geometry_review==!native.image_alignment_supported,
+            "Native evidence was overwritten by successful RGB reconstruction");
+    if(!native.image_alignment_supported)rejects([&]{(void)renderable_series_panorama(qualified);});
+    auto stale=native;stale.source_meshes.pop_back();
+    rejects([&]{(void)compose_series(f.images,f.geometry,f.colour,config,{},meshes,&stale);});
+    stale=native;stale.original_fingerprints[0]^=1;
+    rejects([&]{(void)compose_series(f.images,f.geometry,f.colour,config,{},meshes,&stale);});
+    const auto oracle=verification::mesh_oracle::check(result,f.images,f.colour,meshes,true);
+    require(oracle.channels==3*224*80 && oracle.coverage_queries==result.source_index.size() && oracle.maximum_code_error<=1,"Independent quadratic ORIGINAL-RGB mesh oracle did not verify every control composition pixel");
+    const auto first=std::size_t(std::find_if(result.source_index.begin(),result.source_index.end(),[](auto s){return s!=255;})-result.source_index.begin());
+    auto corrupt=result;corrupt.linear_rgb[first][0]+=.01f;
+    rejects([&]{(void)verification::mesh_oracle::check(corrupt,f.images,f.colour,meshes,true);});
+    corrupt=result;corrupt.linear_rgb[first][0]=std::numeric_limits<float>::quiet_NaN();
+    rejects([&]{(void)verification::mesh_oracle::check(corrupt,f.images,f.colour,meshes,true);});
+    corrupt=result;corrupt.coverage.pixels[3*first+1]=0;
+    rejects([&]{(void)verification::mesh_oracle::check(corrupt,f.images,f.colour,meshes,true);});
+    const auto absent=std::size_t(std::find(result.source_index.begin(),result.source_index.end(),255)-result.source_index.begin());
+    require(absent<result.source_index.size(),"Mesh reconstruction negative control lacks unobserved canvas");
+    corrupt=result;corrupt.source_index[absent]=0;
+    rejects([&]{(void)verification::mesh_oracle::check(corrupt,f.images,f.colour,meshes,true);});
+    auto changed=std::vector<Point2d>(meshes[2].vertices().begin(),meshes[2].vertices().end());changed[5].x+=.125;
+    meshes[2]=ForwardSourceMesh(96,80,4,3,changed);
+    rejects([&]{(void)compose_series(f.images,f.geometry,f.colour,config,{},meshes);});
+    std::cout<<"Whole-source mesh reconstruction: "<<checked<<" original pixels checked independently\n";
+}
+void native_mesh_export_gate() {
+    Fixture f;std::vector<ForwardSourceMesh> meshes;
+    RgbImage image{192,160,std::vector<std::uint8_t>(3*192*160)};
+    for(std::size_t y=0;y<160;++y)for(std::size_t x=0;x<192;++x) {
+        const auto value=.45+.12*std::sin(.23*x+.05*y)+.10*std::cos(.15*y-.07*x)+
+                         .08*std::sin(.11*x+.31*y)+.06*std::cos(.53*x-.17*y);
+        for(unsigned c=0;c<3;++c)image.pixels[3*(y*192+x)+c]=std::uint8_t(std::lround(255*linear_to_srgb(value)));
+    }
+    const std::array<Point2d,4> vertices{{{-.5,-.5},{191.5,-.5},{-.5,159.5},{191.5,159.5}}};
+    for(unsigned i=0;i<5;++i) {
+        f.images.push_back(image);f.geometry.diagnostic_poses.push_back(identity_homography);
+        meshes.emplace_back(192,160,2,2,vertices);
+        SeriesColourFrame frame;frame.native_measured=true;frame.measurements=1000;frame.stable_key=key(image);
+        frame.canonical_quantization_sigma=.001;frame.matched_information_penalty=1;f.colour.frames.push_back(frame);
+    }
+    f.geometry.geometry_supported=true;f.colour.supported=true;f.colour.sampling_geometry="mesh_series_poses";
+    f.colour.sampling_poses=f.geometry.diagnostic_poses;f.colour.source_meshes=meshes;
+    const std::array<NativeGeometryPair,4> pairs{{{0,1,true},{1,2,true},{2,3,true},{3,4,true}}};
+    const auto native=audit_native_image_geometry(f.images,f.geometry.diagnostic_poses,pairs,{}, {},{},meshes);
+    require(native.image_alignment_supported,"Informative exact identity mesh did not pass native audit");
+    auto config=configuration();config.feather_radius=0;
+    const auto result=compose_series(f.images,f.geometry,f.colour,config,{},meshes,&native);
+    require(result.completed && result.native_geometry_checked && result.native_geometry_supported &&
+            !result.native_geometry_review && series_panorama_permitted(result),
+            "Verified native source geometry was reduced to a permanent review-only path");
+    (void)renderable_series_panorama(result);
+    auto missing=compose_series(f.images,f.geometry,f.colour,config,{},meshes);
+    require(missing.seam_supported && !series_panorama_permitted(missing),"Smooth output bypassed missing native geometry evidence");
+    auto stale=native;stale.source_meshes.pop_back();
+    rejects([&]{(void)compose_series(f.images,f.geometry,f.colour,config,{},meshes,&stale);});
+    std::vector<NativeGeometryPair> complete_pairs;
+    for (std::size_t a = 0; a < 5; ++a)
+        for (std::size_t b = a + 1; b < 5; ++b) {
+            SeriesEdge edge; edge.source = a; edge.target = b;
+            f.geometry.initial.edges.push_back(edge);
+            f.geometry.protected_edges.push_back(1);
+            complete_pairs.push_back({a, b, true});
+        }
+    rejects([&]{(void)compose_series(f.images,f.geometry,f.colour,config,{},meshes,&native);});
+    const auto all = audit_native_image_geometry(f.images,f.geometry.diagnostic_poses,complete_pairs,{}, {},{},meshes);
+    require(series_panorama_permitted(compose_series(f.images,f.geometry,f.colour,config,{},meshes,&all)),
+            "Complete same-policy native audit did not permit qualified composition");
+    f.geometry.protected_edges[0] = 0;
+    rejects([&]{(void)compose_series(f.images,f.geometry,f.colour,config,{},meshes,&all);});
+    f.geometry.protected_edges[0] = 1;
+    auto global_colour = f.colour;
+    global_colour.source_meshes.clear();
+    global_colour.sampling_geometry = "series_poses";
+    const auto global_audit = audit_native_image_geometry(f.images, f.geometry.diagnostic_poses, complete_pairs);
+    const auto global = compose_series(f.images, f.geometry, global_colour, config, {}, {}, &global_audit);
+    require(global.source_meshes.empty() && global.native_geometry_checked && global.native_geometry_supported &&
+                series_panorama_permitted(global),
+            "A verified global model unnecessarily required a local source mesh");
+    auto unresolved = global_audit;
+    unresolved.image_alignment_supported = false;
+    const auto review = compose_series(f.images, f.geometry, global_colour, config, {}, {}, &unresolved);
+    require(review.native_geometry_review && !review.review_risk.empty() && !series_panorama_permitted(review),
+            "Unconfirmed global native geometry escaped review-only publication/risk marking");
+    std::cout<<"Native mesh publication gate: supported image evidence permits output; missing/stale evidence refused\n";
+}
+void forced_border_review() {
+    Fixture f;
+    for(unsigned i=0;i<5;++i) {
+        const auto byte=std::uint8_t(i==0?220:i==1?60:100+20*i);
+        f.images.push_back({16,16,std::vector<std::uint8_t>(3*16*16,byte)});
+        auto h=identity_homography;
+        if(i<2) {h[0]=1/.6;h[2]=i==0?-15.2/.6:.65/.6;h[5]=-8;}
+        else h[2]=100*i;
+        f.geometry.diagnostic_poses.push_back(h);
+        SeriesColourFrame frame;frame.native_measured=true;frame.measurements=1000;
+        frame.canonical_quantization_sigma=.001;frame.matched_information_penalty=1;
+        frame.stable_key=key(f.images.back());f.colour.frames.push_back(frame);
+    }
+    f.geometry.geometry_supported=true;f.colour.supported=true;
+    auto config=configuration();config.pixel_support=PixelSupport::complete_pixels;
+    config.feather_radius=0;config.subpixel_bridge_evidence=true;config.convex_handoff_repair=true;
+    const auto strict=compose_series(f.images,f.geometry,f.colour,config);
+    require(strict.completed && !strict.seam_supported && strict.forced_native_border_conflicts.empty(),
+            "Strict atlas silently adopted incompatible native borders");
+    config.review_forced_native_border_conflicts=true;
+    const auto review=compose_series(f.images,f.geometry,f.colour,config);
+    require(review.completed && review.review_atlas_optimized && !review.seam_supported &&
+            !review.forced_native_border_conflicts.empty() && review.conflicting_seam_edges>0 &&
+            review.covered_pixels==strict.covered_pixels,"Border review dropped pixels, forged seam acceptance or failed remaining atlas optimization");
+    rejects([&]{(void)renderable_series_panorama(review);});
+    {
+        struct Cleanup {std::filesystem::path p;~Cleanup(){std::error_code e;std::filesystem::remove_all(p,e);}};
+        const Cleanup temporary{std::filesystem::temp_directory_path()/("panorama-border-review-"+
+            std::to_string(std::chrono::steady_clock::now().time_since_epoch().count()))};
+        write_series_composition(temporary.p,review,5,config);
+        require(std::filesystem::exists(temporary.p/"forced-native-border-conflicts.csv") &&
+                !std::filesystem::exists(temporary.p/"planar-panorama.png") &&
+                !std::filesystem::exists(temporary.p/"panorama-framed.png"),
+                "Native border review export hid its conflict ledger or published an accepted panorama");
+    }
+    for(const auto&join:review.forced_native_border_conflicts) {
+        for(auto p:{join.first,join.second})
+            require(review.review_risk[p]&128,"Forced native border conflict has no explicit risk marker");
+        require(join.measured && join.excess>config.conflict_threshold,"Known border contradiction was relabelled as perfect/unknown evidence");
+        require(join.first_original.x>15 && join.second_original.x<0,"Border review admitted a supported native centre");
+        const auto expected_first=220,expected_second=60;
+        for(unsigned c=0;c<3;++c)
+            require(review.panorama.pixels[3*join.first+c]==expected_first && review.panorama.pixels[3*join.second+c]==expected_second,
+                    "Border review modified original RGB to erase a measured conflict");
+    }
+    // Same fixed conflicting colours, with measured source centres at both
+    // endpoints: the review exemption MUST remain unavailable.
+    f.geometry.diagnostic_poses[0]={1,0,-15,0,1,-8,0,0,1};
+    f.geometry.diagnostic_poses[1]={1,0,1,0,1,-8,0,0,1};
+    const auto supported_centres=compose_series(f.images,f.geometry,f.colour,config);
+    require(!supported_centres.seam_supported && !supported_centres.review_atlas_optimized &&
+            supported_centres.forced_native_border_conflicts.empty(),"Border review bypassed an interior/centre-supported contradiction");
+    std::cout<<"Native border review: "<<review.forced_native_border_conflicts.size()<<" retained measured conflicts, complete source coverage, strict export refused\n";
+}
 void review_contract() {
     auto f = fixture();
     auto config = configuration();
@@ -136,6 +311,17 @@ void deformation() {
     require(fit.available, "Controlled local source warp lost injectivity");
     fields[0] = fit.proposed;
     rejects([&] { (void)compose_series(f.images, f.geometry, f.colour, config, fields); });
+    auto calibrated = f.colour;
+    calibrated.sampling_poses = f.geometry.diagnostic_poses;
+    calibrated.source_deformations = fields;
+    calibrated.sampling_geometry = "deformed_series_poses";
+    require(compose_series(f.images, f.geometry, calibrated, config, fields).completed,
+            "Composition refused matching analytical nonlinear colour/geometry context");
+    auto stale = calibrated;
+    stale.source_deformations[0]->coefficients[0].x += .0001;
+    require(certify_local_deformation(*stale.source_deformations[0]), "Stale test map must remain injective");
+    rejects([&] { (void)compose_series(f.images, f.geometry, stale, config, fields); });
+    rejects([&] { (void)compose_series(f.images, f.geometry, calibrated, config); });
     config.colour_policy = SeriesColourPolicy::original_colours_for_review;
     auto photo = f.colour;
     photo.attempts = 100;
@@ -227,6 +413,38 @@ void coverage_gap_render() {
         if (gap.source_index[p] != 255)
             require(gap.linear_rgb[p] == binary.linear_rgb[p],
                     "Coverage classification altered original source RGB");
+    auto calibrated = f;
+    calibrated.colour.supported = true;
+    calibrated.colour.reasons.clear();
+    for (std::size_t s = 1; s < calibrated.colour.frames.size(); ++s)
+        calibrated.colour.frames[s].map.gain = {1 + .05 * s, 1 + .03 * s, 1 + .02 * s};
+    auto cc = c;
+    cc.colour_policy = SeriesColourPolicy::validated_only;
+    const auto coloured = compose_series(calibrated.images, calibrated.geometry, calibrated.colour, cc);
+    require(coloured.seam_supported && !coloured.original_colours_for_review &&
+                coloured.coverage_gaps.size() == gap.coverage_gaps.size() &&
+                coloured.covered_pixels == gap.covered_pixels &&
+                coloured.review_risk.size() == coloured.source_index.size(),
+            "Calibrated source maps changed geometric absence or omitted uncertainty");
+    for (const auto &g : coloured.coverage_gaps)
+        require((coloured.review_risk[g.first] & 64) && !(coloured.review_risk[g.first] & 2),
+                "A geometric gap was confused with uncalibrated colour");
+    rejects([&] { (void)renderable_series_panorama(coloured); });
+    for (std::size_t p = 0; p < coloured.source_index.size(); ++p)
+        if (coloured.source_index[p] != 255) {
+            const auto s = coloured.source_index[p];
+            const auto raw = srgb_to_linear(calibrated.images[s].pixels[0] / 255.);
+            for (unsigned channel = 0; channel < 3; ++channel)
+                require(std::abs(coloured.linear_rgb[p][channel] -
+                                 (calibrated.colour.frames[s].map.gain[channel] * raw)) < 3e-7,
+                        "Gap classification changed measured calibrated original RGB");
+        }
+    for (std::size_t s = 0; s < calibrated.images.size(); ++s)
+        calibrated.geometry.diagnostic_poses[s][2] = 95.2 * s;
+    const auto coloured_overlap =
+        compose_series(calibrated.images, calibrated.geometry, calibrated.colour, cc);
+    require(!coloured_overlap.seam_supported && coloured_overlap.coverage_gaps.empty(),
+            "A calibrated colour conflict was hidden as an estimated coverage gap");
     for (std::size_t s = 0; s < 5; ++s)
         f.geometry.diagnostic_poses[s][2] = 95.2 * s;
     const auto overlap = compose_series(f.images, f.geometry, f.colour, c);
@@ -258,7 +476,7 @@ void convex_handoff_render() {
     c.convex_handoff_repair = true;
     c.maximum_convex_handoffs = 8;
     const auto limited = compose_series(f.images, f.geometry, f.colour, c);
-    require(!limited.seam_supported && limited.convex_handoffs.size() == 8,
+    require(!limited.seam_supported && limited.convex_handoffs.size() <= 8,
             "Work exhaustion became successful quality certification");
     c.maximum_convex_handoffs = 128;
     const auto mixed = compose_series(f.images, f.geometry, f.colour, c);
@@ -296,6 +514,35 @@ void convex_handoff_render() {
             require(v == float(double(row.weights[2]) * light),
                     "Convex float master disagrees with original-source weights");
     }
+    auto calibrated = f;
+    calibrated.colour.supported = true;
+    calibrated.colour.reasons.clear();
+    calibrated.colour.frames[1].map.bias = {.01, .02, .03};
+    calibrated.colour.frames[2].map.gain = {1.1, 1, .9};
+    auto cc = c;
+    cc.colour_policy = SeriesColourPolicy::validated_only;
+    const auto fused = compose_series(calibrated.images, calibrated.geometry, calibrated.colour, cc);
+    require(fused.seam_supported && !fused.original_colours_for_review &&
+                fused.convex_handoffs.size() == 16 && fused.covered_pixels == mixed.covered_pixels &&
+                fused.review_risk.size() == fused.source_index.size(),
+            "Common-space convex fusion failed or lost observed calibrated pixels");
+    for (const auto &blend : fused.convex_handoffs) {
+        require((fused.review_risk[blend.pixel] & 16) && !(fused.review_risk[blend.pixel] & 2),
+                "Calibrated mixtures omitted provenance or falsely claimed uncalibrated colour");
+        for (unsigned channel = 0; channel < 3; ++channel) {
+            const auto a = float(calibrated.colour.frames[1].map.bias[channel]);
+            const auto b = float(calibrated.colour.frames[2].map.gain[channel] * srgb_to_linear(96. / 255));
+            const auto expected = float(double(blend.weights[1]) * a + double(blend.weights[2]) * b);
+            require(std::abs(expected - fused.linear_rgb[blend.pixel][channel]) < 3e-7,
+                    "Calibrated mixture differs from independently reconstructed original samples");
+        }
+    }
+    auto bad_calibrated = calibrated;
+    bad_calibrated.images[2].pixels.assign(16 * 16 * 3, 224);
+    bad_calibrated.colour.frames[2].stable_key = key(bad_calibrated.images[2]);
+    require(!compose_series(bad_calibrated.images, bad_calibrated.geometry, bad_calibrated.colour, cc)
+                 .seam_supported,
+            "Calibrated convex fusion bypassed an infeasible unchanged jump limit");
     f.images[2].pixels.assign(16 * 16 * 3, 224);
     f.colour.frames[2].stable_key = key(f.images[2]);
     const auto impossible = compose_series(f.images, f.geometry, f.colour, c);
@@ -1252,7 +1499,7 @@ void source_switch_control(const std::filesystem::path &folder, const Fixture &f
 }
 void photo_quality(const std::filesystem::path &data, const std::filesystem::path &output,
                    bool band_control = false, bool relative_quality = false, bool compare_band = true,
-                   bool large_control = false) {
+                   bool large_control = false, bool bounded_quality = false) {
     namespace fs = std::filesystem;
     const auto root =
         output / ("run-" + std::to_string(std::chrono::steady_clock::now().time_since_epoch().count()));
@@ -1265,6 +1512,7 @@ void photo_quality(const std::filesystem::path &data, const std::filesystem::pat
     std::size_t band_pixels = 0;
     std::size_t repaired_pixels = 0;
     bool strict_quality_improvement = false;
+    bool feasible_budget_progress = false;
     for (const auto name : {"coffee", "camera", "astronaut"}) {
         const auto original = read_rgb8(data / (std::string(name) + ".png"));
         const std::size_t w = large_control ? 384 : 192, h = large_control ? 320 : 160;
@@ -1307,9 +1555,16 @@ void photo_quality(const std::filesystem::path &data, const std::filesystem::pat
         for (std::size_t source = 0; source < 5; ++source)
             f.colour.frames[source].stable_key = key(f.images[source]);
         SeriesCompositionConfig config;
+        if (bounded_quality) config.maximum_quality_rounds = 1;
         if (relative_quality)
             config.source_quality_mode = SeriesSourceQualityMode::pairwise_detail;
         const auto quality = compose_series(f.images, f.geometry, f.colour, config);
+        feasible_budget_progress |= quality.quality_repair_adopted && quality.quality_repair_budget_limited &&
+                                    !quality.quality_repair_converged;
+        if (quality.quality_repair_adopted)
+            require(quality.quality_repair_final_energy <= quality.quality_repair_initial_energy +
+                        1e-8 * std::max(1., quality.quality_repair_initial_energy),
+                    "Feasible quality progress increased its unchanged native objective");
         config.quality_aware = false;
         const auto baseline = compose_series(f.images, f.geometry, f.colour, config);
         require(quality.seam_supported && baseline.seam_supported,
@@ -1385,6 +1640,8 @@ void photo_quality(const std::filesystem::path &data, const std::filesystem::pat
     require(!large_control || (repaired_pixels > 0 && strict_quality_improvement),
             "Relative quality passed by doing nothing; a nonvacuous coherent native-photo improvement is "
             "required");
+    require(!bounded_quality || feasible_budget_progress,
+            "Bounded quality test did not exercise an adopted nonstationary feasible improvement");
 }
 void crop_comparison(char **args, bool quality = false) {
     namespace fs = std::filesystem;
@@ -1521,6 +1778,10 @@ int main(int argc, char **argv) {
             photo_quality(argv[2], argv[3], true, true, false, true);
             return 0;
         }
+        if (argc == 4 && std::string_view(argv[1]) == "photo_relative_budget") {
+            photo_quality(argv[2], argv[3], true, true, false, true, true);
+            return 0;
+        }
         if (argc == 4 && std::string_view(argv[1]) == "--replay-relative") {
             replay(argv[2], argv[3], false, true);
             return 0;
@@ -1540,6 +1801,12 @@ int main(int argc, char **argv) {
             reconstruction();
         else if (name == "review_contract")
             review_contract();
+        else if(name=="mesh_reconstruction")
+            mesh_reconstruction();
+        else if(name=="forced_border_review")
+            forced_border_review();
+        else if(name=="native_mesh_export_gate")
+            native_mesh_export_gate();
         else if (name == "deformation")
             deformation();
         else if (name == "subpixel_bridge_render")

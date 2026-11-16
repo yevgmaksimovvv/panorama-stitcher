@@ -11,7 +11,7 @@
       "name": "asan",
       "inherits": "debug",
       "binaryDir": "${sourceDir}/build/asan",
-      "cacheVariables": {"PANORAMA_ENABLE_SANITIZERS": "ON"}
+      "cacheVariables": {"PANORAMA_ENABLE_SANITIZERS": "ON", "CMAKE_CXX_FLAGS_DEBUG": "-g -O1"}
     },
     {
       "name": "release",

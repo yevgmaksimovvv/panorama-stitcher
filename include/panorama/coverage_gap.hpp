@@ -1,14 +1,21 @@
 #pragma once
 #include "panorama/local_deformation.hpp"
+#include "panorama/inverse_mesh.hpp"
 namespace panorama {
 struct CoverageGapView {
     Homography chart_to_source;
     std::size_t width = 0, height = 0;
     const LocalDeformation *deformation = nullptr; // Borrowed for this measurement only.
+    const ForwardSourceMesh *mesh = nullptr;
 };
 struct CoverageGapSourceProof {
     double min_u = 0, max_u = 0, min_v = 0, max_v = 0;
     std::size_t outside_side = 0; // 0:left, 1:right, 2:top, 3:bottom.
+    // A mesh has no invented inverse outside its actual acquired domain.
+    // Instead an enclosing support half-plane proves the entire interval
+    // absent: minimum_projection > separating_plane.upper_bound.
+    std::optional<MeshSupportPlane> separating_plane;
+    double minimum_projection=0,maximum_projection=0;
 };
 struct CoverageGapProof {
     bool proved = false;

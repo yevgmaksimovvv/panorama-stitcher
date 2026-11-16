@@ -1,0 +1,33 @@
+{
+  "publication_date": "2026-11-16",
+  "parent_commit": "fdfdb6b8470b64add6b6154e9053d91c8f5fb365",
+  "full_release_build": {
+    "command": "cmake --build --preset release -j 2",
+    "exit_code": 0,
+    "log_sha256": "2c654f161ef9cbf07027a5ce23eabd4156e519bb8e2acbefc6697516cb78da9f"
+  },
+  "focused_tests": {
+    "passed": 43,
+    "total": 43,
+    "seconds": 31.41,
+    "exit_code": 0,
+    "scope": "camera model/bundle/initialization, native camera domains, native geometry/guard/oracle controls, RGB control and series CLI",
+    "log_sha256": "6636c508155e1d1e816aef06dbfc9d818b6e180051ad5ef34144d98353fae75f"
+  },
+  "full_repository_suite_claimed": false,
+  "independently_captured_successful_360_panorama_claimed": false,
+  "algorithm_development_status": "paused",
+  "source_sha256": {
+    "CMakeLists.txt": "8bdd02924d99ecb1d78b2263bca40f21bc190fafae4479ce193b1afbcf12791f",
+    "src/rotation_camera.cpp": "34bfb55ad073c93f26965abeab00b7af8bc689f3d15228c5926e05f00d697f62",
+    "src/rotation_camera_bundle.cpp": "dac3bb02d46e24ec055759be76e25c0cea73db4a9e44b1280086acd2c94b1d08",
+    "src/rotation_camera_initialization.cpp": "3607962cee8a5f04cc4be64cf0571e9ee8adc8a7e99366ca3e314df9a56c5b8c",
+    "src/rotation_camera_validation.cpp": "7a749a3f35d65d87481f62fd85fb1cc13651b72a3aa5e1a9f1ef902b5c6e5042",
+    "src/rotation_camera_io.cpp": "b6b6ee688145d0fefe00638af33275df74557874a350d3b33d13f283fd1aeb45",
+    "src/native_image_geometry.cpp": "1be043074b001a291042ffedac3b3968c221e19e34b24f8870f66f866962e2e0",
+    "src/series_cli.cpp": "fe8b4be8c726579a44edba4634286a494fa8ffda630dfb39540839b9ee7af740",
+    "src/series_visualization.cpp": "407af819e5b940b0bc950c7af25c11c94cdf8f356a046dfbe0346c3e7244c586",
+    "tests/test_rotation_camera_pipeline.cpp": "48070e18e89f1c1f649f12d4c1b350be314eaabc56175edebef7e008279883d6",
+    "tests/test_native_camera_domain.cpp": "2cb80000693f0182fbba761fc5a5fea41430fede1f30ceb1e9ca1ffe506a00d1"
+  }
+}

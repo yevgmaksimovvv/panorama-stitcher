@@ -39,7 +39,7 @@ struct NmsConfig {
 };
 struct NmsResult {
     FloatImage candidates;
-    FloatImage local_maxima;      // Before top-N cap; every tie uses smallest (y,x).
+    FloatImage local_maxima;      // Binary mask before top-N cap; response values live in HarrisMaps.
     std::vector<Keypoint> points; // Response descending, then (y,x) ascending.
     std::size_t candidate_count = 0;
     std::size_t local_maximum_count = 0;

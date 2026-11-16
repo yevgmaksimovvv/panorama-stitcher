@@ -5,6 +5,7 @@ struct RotationFocalConfig {
     double minimum_ratio = .05, maximum_ratio = 20, minimum_profile_curvature = 1e-6;
     double maximum_orthogonality_error = .02;
     std::size_t grid_samples = 81, refinement_steps = 48;
+    bool operator==(const RotationFocalConfig &) const = default;
 };
 struct RotationFocalFit {
     bool available = false, rotation_compatible = false;

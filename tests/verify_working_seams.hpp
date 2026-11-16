@@ -23,9 +23,8 @@ bool independent_gap_interval(const Oracle &o, std::size_t source, std::size_t p
         const auto t = (a + b) / 2, z = d + t * sd;
         const P target{((nx + t * sx) / z + .5L) / im.width, ((ny + t * sy) / z + .5L) / im.height};
         const auto centre = o.fields[source].inverse(target);
-        long double lip = 0;
-        for (auto c : o.fields[source].coefficients)
-            lip += std::hypot(c[0], c[1]) * (2.109375L / o.fields[source].radius);
+        const auto lip = o.fields[source].analytic_bound();
+        require(lip < 1, "Independent gap proof has no inverse Lipschitz certificate");
         const auto denominator = std::min(std::abs(da), std::abs(db));
         const auto speed = std::hypot((sx * d - nx * sd) / im.width, (sy * d - ny * sd) / im.height) /
                            (denominator * denominator);

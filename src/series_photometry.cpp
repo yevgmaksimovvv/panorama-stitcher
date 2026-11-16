@@ -1,3 +1,4 @@
+#include "panorama/detail/colour_correspondences.hpp"
 #include "panorama/series_photometry.hpp"
 #include <algorithm>
 #include <cmath>
@@ -52,8 +53,25 @@ bool finite_pose(const Homography &h, const RgbImage &image) {
 }
 void observe(SeriesColourEdge &edge, const LinearImage &source, const LinearImage &target,
              const Homography &target_to_source, std::size_t step, std::size_t radius,
-             const std::array<float, 256> &quantization, bool joint_rgb_clipping) {
+             const std::array<float, 256> &quantization, bool joint_rgb_clipping,
+             const LocalDeformation *source_field, const LocalDeformation *target_field,
+             const ForwardSourceMesh *source_mesh,const ForwardSourceMesh *target_mesh,
+             std::size_t previous_step = 0) {
     edge.grid_step = step;
+    const auto mapped_point = [&](Point2d native_target) -> std::optional<Point2d> {
+        if(source_mesh && target_mesh) return map_source_mesh_pair(*target_mesh,*source_mesh,native_target);
+        if (!source_field && !target_field)
+            return project(target_to_source, native_target); // Preserve legacy samples exactly.
+        const auto prepared =
+            deform_image_coordinate(target_field, target.width, target.height, native_target);
+        const auto mapped = project(target_to_source, prepared);
+        if (!mapped)
+            throw std::runtime_error("Deformed photometry crosses a projective pole");
+        const auto original = undeform_image_coordinate(source_field, source.width, source.height, *mapped);
+        if (!original)
+            throw std::runtime_error("Deformed photometry inverse exhausted; evidence is unknown");
+        return original;
+    };
     const auto coordinate = [step](std::size_t start, std::size_t extent) {
         if (step < 32)
             return start; // Preserve the ordinary fine-grid observation cohort.
@@ -67,11 +85,13 @@ void observe(SeriesColourEdge &edge, const LinearImage &source, const LinearImag
     };
     for (std::size_t row = 0; row < target.height; row += step)
         for (std::size_t column = 0; column < target.width; column += step) {
+            if (previous_step && row % previous_step == 0 && column % previous_step == 0)
+                continue; // Already observed on the coarser nested grid.
             const auto x = coordinate(column, target.width);
             const auto y = coordinate(row, target.height);
             const bool validation = (x / 32 + y / 32) % 4 == 0;
             SeriesColourAttempt attempt{{double(x), double(y)}, validation, "outside_source"};
-            const auto p = project(target_to_source, attempt.target);
+            const auto p = mapped_point(attempt.target);
             const auto raw = p ? sample(source, *p) : std::nullopt;
             if (!raw) {
                 edge.attempts.push_back(attempt);
@@ -93,7 +113,7 @@ void observe(SeriesColourEdge &edge, const LinearImage &source, const LinearImag
             std::array<bool, 3> valid{true, true, true};
             for (std::size_t yy = y - radius; yy <= y + radius && measured; ++yy)
                 for (std::size_t xx = x - radius; xx <= x + radius; ++xx) {
-                    const auto q = project(target_to_source, {double(xx), double(yy)});
+                    const auto q = mapped_point({double(xx), double(yy)});
                     const auto colour = q ? sample(source, *q) : std::nullopt;
                     if (!colour) {
                         measured = false;
@@ -248,12 +268,31 @@ void validate_series_photometry_config(const SeriesPhotometryConfig &c) {
 }
 SeriesPhotometry estimate_series_photometry(std::span<const RgbImage> images,
                                             const SeriesPipelineResult &geometry,
-                                            const SeriesPhotometryConfig &config) {
+                                            const SeriesPhotometryConfig &config,
+                                            std::span<const std::optional<LocalDeformation>> deformations,
+                                            std::span<const ForwardSourceMesh> meshes) {
     validate_series_photometry_config(config);
     const auto n = images.size();
     if (n < 5 || n > 15 || geometry.initial.frames.size() != n ||
         geometry.initial.edges.size() != n * (n - 1) / 2)
         throw std::invalid_argument("Series photometry requires complete matching 5..15-frame geometry");
+    if (!deformations.empty() && deformations.size() != n)
+        throw std::invalid_argument("Photometry deformation slots differ from original images");
+    const bool deformed =
+        std::any_of(deformations.begin(), deformations.end(), [](const auto &d) { return d.has_value(); });
+    if(!meshes.empty()) {
+        if(meshes.size()!=n || deformed || config.sampling_geometry!=SeriesPhotometryGeometry::series_poses)
+            throw std::invalid_argument("Photometry mesh slots/policy differ");
+        for(std::size_t f=0;f<n;++f)
+            if(!meshes[f].certificate().injective || meshes[f].width()!=images[f].width || meshes[f].height()!=images[f].height)
+                throw std::invalid_argument("Photometry mesh has no matching whole-source certificate");
+    }
+    if (deformed && config.sampling_geometry != SeriesPhotometryGeometry::series_poses)
+        throw std::invalid_argument(
+            "Global-chart deformations cannot modify independently fitted direct-pair geometry");
+    for (const auto &d : deformations)
+        if (d)
+            (void)local_displacement(*d, {.5, .5});
     std::size_t total = 0;
     for (std::size_t i = 0; i < n; ++i) {
         const auto area = checked_area(images[i].width, images[i].height);
@@ -264,9 +303,22 @@ SeriesPhotometry estimate_series_photometry(std::span<const RgbImage> images,
         total += area;
     }
     SeriesPhotometry out;
-    out.sampling_geometry =
-        config.sampling_geometry == SeriesPhotometryGeometry::series_poses ? "series_poses" : "direct_pairs";
+    out.sampling_geometry = !meshes.empty()? "mesh_series_poses":deformed ? "deformed_series_poses"
+                            : config.sampling_geometry == SeriesPhotometryGeometry::series_poses
+                                ? "series_poses"
+                                : "direct_pairs";
+    if (deformed)
+        out.source_deformations.assign(deformations.begin(), deformations.end());
+    out.source_meshes.assign(meshes.begin(),meshes.end());
     out.clipping_policy = config.joint_rgb_clipping ? "rgb_joint" : "per_channel";
+    out.correspondence_policy =
+        config.require_native_correspondences ? "native_adaptive_geometry" : "fixed_warp_overlap";
+    out.correspondence_descriptor = !config.require_native_correspondences ? "none"
+        : config.match_colour_window_means ? "colour_window_means_v1" : "pixel_values";
+    out.correspondence_window_radius = config.require_native_correspondences && config.match_colour_window_means
+        ? config.patch_radius : 0;
+    out.cohort_selection = !config.require_native_correspondences ? "none"
+        : config.training_colour_consistency ? "training_colour_consistency_v2" : "geometry_only_v1";
     out.frames.resize(n);
     if (!geometry.geometry_supported || !geometry.initial.graph.accepted) {
         out.status = "refused_geometry_not_supported";
@@ -276,6 +328,7 @@ SeriesPhotometry estimate_series_photometry(std::span<const RgbImage> images,
     if (geometry.diagnostic_poses.size() != n ||
         geometry.protected_edges.size() != geometry.initial.edges.size())
         throw std::invalid_argument("Malformed supported geometry supplied to photometry");
+    out.sampling_poses = geometry.diagnostic_poses;
     std::vector<Homography> inverse;
     std::vector<LinearImage> linear;
     std::array<float, 256> lut, quantization;
@@ -373,13 +426,82 @@ SeriesPhotometry estimate_series_photometry(std::span<const RgbImage> images,
             throw std::invalid_argument("Invalid relative photometry pose");
         edge.sampling_model = transform;
         observe(edge, linear[edge.source], target, *transform, step, config.patch_radius, quantization,
-                config.joint_rgb_clipping);
+                config.joint_rgb_clipping,
+                deformed && deformations[edge.source] ? &*deformations[edge.source] : nullptr,
+                deformed && deformations[edge.target] ? &*deformations[edge.target] : nullptr,
+                meshes.empty()?nullptr:&meshes[edge.source],meshes.empty()?nullptr:&meshes[edge.target]);
+        if (config.refine_sparse_training) {
+            const auto required = config.require_native_correspondences && config.training_colour_consistency
+                ? std::max((4 * config.fit.minimum_training + 2) / 3, 4 * config.fit.minimum_validation)
+                : config.fit.minimum_training;
+            while (step > 4 && step < 32 && step % 2 == 0) {
+                std::array<std::size_t, 3> training{};
+                for (const auto &point : edge.observations)
+                    if (!point.validation)
+                        for (std::size_t c = 0; c < 3; ++c)
+                            training[c] += bool(point.valid_channels & (1U << c));
+                const auto finer = step / 2;
+                const auto work = ((target.width + finer - 1) / finer) * ((target.height + finer - 1) / finer);
+                if (*std::min_element(training.begin(), training.end()) >= required || work > allowance)
+                    break;
+                observe(edge, linear[edge.source], target, *transform, finer, config.patch_radius, quantization,
+                    config.joint_rgb_clipping,
+                    deformed && deformations[edge.source] ? &*deformations[edge.source] : nullptr,
+                    deformed && deformations[edge.target] ? &*deformations[edge.target] : nullptr,
+                    meshes.empty()?nullptr:&meshes[edge.source], meshes.empty()?nullptr:&meshes[edge.target], step);
+                step = finer;
+                if (std::find(out.warnings.begin(), out.warnings.end(), "sampling_grid_refined_for_sparse_training") == out.warnings.end())
+                    out.warnings.push_back("sampling_grid_refined_for_sparse_training");
+            }
+        }
         out.attempts += edge.attempts.size();
+        if (config.require_native_correspondences) {
+            std::vector<Point2d> queries;
+            for (auto &point : edge.observations) {
+                queries.push_back(point.target);
+                point.geometry_channels = 0;
+            }
+            NativeImageGeometryConfig gates;
+            if (config.match_colour_window_means) {
+                gates.sampling = NativePatchSampling::common_footprint;
+                gates.descriptor = NativePatchDescriptor::colour_window_means;
+                gates.colour_window_radius = config.patch_radius;
+            }
+            for (std::size_t channel = 0; channel < 3; ++channel) {
+                auto &evidence = edge.correspondence_geometry[channel];
+                for (std::size_t start = 0; start < queries.size(); start += 4096) {
+                    const auto cohort=std::span<const Point2d>(queries).subspan(start,std::min<std::size_t>(4096,queries.size()-start));
+                    auto measured = meshes.empty()?measure_native_pair_points(
+                        images[edge.target], images[edge.source], *transform,
+                        cohort,
+                        gates, deformed && deformations[edge.target] ? &*deformations[edge.target] : nullptr,
+                        deformed && deformations[edge.source] ? &*deformations[edge.source] : nullptr,
+                        channel):measure_native_mapped_points(images[edge.target],images[edge.source],cohort,
+                            [&](Point2d p){return map_source_mesh_pair(meshes[edge.target],meshes[edge.source],p);},
+                            [&](Point2d p){return map_source_mesh_pair(meshes[edge.source],meshes[edge.target],p);},gates,channel,
+                            config.match_colour_window_means ? transform : std::nullopt);
+                    for (std::size_t j = 0; j < measured.size(); ++j) {
+                        auto &p = measured[j];
+                        p.cell = start + j;
+                        p.source = edge.target;
+                        p.target = edge.source;
+                    }
+                    evidence.insert(evidence.end(), measured.begin(), measured.end());
+                }
+            }
+            std::array<bool, 3> complete_colour{};
+            if (config.training_colour_consistency) {
+                edge.training_colour_proposals = detail::training_colour_consistency(edge, config.fit);
+                for (std::size_t channel = 0; channel < 3; ++channel)
+                    complete_colour[channel] = edge.training_colour_proposals[channel].supported;
+            }
+            detail::qualify_native_colour_cohort(edge, complete_colour);
+        }
         edge.eligible = true;
         for (std::size_t channel = 0; channel < 3; ++channel) {
             std::vector<radiometry::Sample> samples, raw;
             for (const auto &point : edge.observations) {
-                const bool valid = point.valid_channels & (1U << channel);
+                const bool valid = point.valid_channels & point.geometry_channels & (1U << channel);
                 samples.push_back({valid ? point.source_mean[channel] : 0,
                                    valid ? point.target_mean[channel] : 0, point.validation});
                 raw.push_back({valid ? point.source_raw[channel] : 0, valid ? point.target_raw[channel] : 0,
@@ -446,7 +568,8 @@ SeriesPhotometry estimate_series_photometry(std::span<const RgbImage> images,
                     canonical[edge.target].gain[channel];
                 std::vector<double> errors;
                 for (const auto &point : edge.observations)
-                    if (point.validation && (point.valid_channels & (1U << channel))) {
+                    if (point.validation &&
+                        (point.valid_channels & point.geometry_channels & (1U << channel))) {
                         double error =
                             std::abs(gain * point.source_mean[channel] + bias - point.target_mean[channel]);
                         if (!fit.fitted_source_to_target)
@@ -462,7 +585,8 @@ SeriesPhotometry estimate_series_photometry(std::span<const RgbImage> images,
                 double variance_a = 0, variance_b = 0;
                 std::size_t native_count = 0;
                 for (const auto &point : edge.observations)
-                    if (!point.validation && (point.valid_channels & (1U << channel))) {
+                    if (!point.validation &&
+                        (point.valid_channels & point.geometry_channels & (1U << channel))) {
                         variance_a += double(point.source_native_quantization[channel]) *
                                       point.source_native_quantization[channel];
                         variance_b += double(point.target_native_quantization[channel]) *
@@ -490,8 +614,11 @@ SeriesPhotometry estimate_series_photometry(std::span<const RgbImage> images,
             const double snr_b = native_b > 0 ? range_b / native_b : -1;
             a.minimum_evidence_snr = a.measurements ? std::min(a.minimum_evidence_snr, snr_a) : snr_a;
             b.minimum_evidence_snr = b.measurements ? std::min(b.minimum_evidence_snr, snr_b) : snr_b;
-            a.measurements += edge.observations.size();
-            b.measurements += edge.observations.size();
+            const auto count =
+                std::count_if(edge.observations.begin(), edge.observations.end(),
+                              [](const auto &p) { return bool(p.valid_channels & p.geometry_channels); });
+            a.measurements += count;
+            b.measurements += count;
             if (!edge.joint_validated)
                 reason(out, "joint_maps_fail_individual_edge_holdout");
         }
@@ -597,6 +724,52 @@ SeriesPhotometry estimate_series_photometry(std::span<const RgbImage> images,
         out.warnings.push_back("direct_pair_colour_calibration_does_not_certify_final_global_overlap");
     return out;
 }
+bool series_photometry_geometry_matches(const SeriesPhotometry &result, std::span<const Homography> poses,
+                                        std::span<const std::optional<LocalDeformation>> deformations,
+                                        std::span<const ForwardSourceMesh> meshes) {
+    if (!deformations.empty() && deformations.size() != poses.size())
+        return false;
+    const auto active = [](const auto &fields) {
+        return std::any_of(fields.begin(), fields.end(), [](const auto &d) { return d.has_value(); });
+    };
+    // Analytical fixtures may supply known maps without measured observations.
+    // They must not authorize an unmeasured nonlinear calibration.
+    if(meshes.size()!=result.source_meshes.size()) return false;
+    for(std::size_t f=0;f<meshes.size();++f)
+        if(!same_source_mesh(meshes[f],result.source_meshes[f])) return false;
+    if (result.sampling_poses.empty())
+        return result.source_deformations.empty() && !active(deformations) && meshes.empty();
+    if ((result.sampling_geometry != "series_poses" && result.sampling_geometry != "deformed_series_poses" && result.sampling_geometry!="mesh_series_poses") ||
+        result.sampling_poses.size() != poses.size() || result.frames.size() != poses.size() ||
+        (!result.source_deformations.empty() && result.source_deformations.size() != poses.size()))
+        return false;
+    for (std::size_t i = 0; i < poses.size(); ++i) {
+        for (std::size_t k = 0; k < 9; ++k)
+            if (!std::isfinite(poses[i][k]) || poses[i][k] != result.sampling_poses[i][k])
+                return false;
+        const auto *a = result.source_deformations.empty() || !result.source_deformations[i]
+                            ? nullptr
+                            : &*result.source_deformations[i];
+        const auto *b = deformations.empty() || !deformations[i] ? nullptr : &*deformations[i];
+        if (bool(a) != bool(b))
+            return false;
+        if (!a)
+            continue;
+        try {
+            (void)local_displacement(*a, {.5, .5});
+            (void)local_displacement(*b, {.5, .5});
+        } catch (const std::exception &) {
+            return false;
+        }
+        if (a->radius != b->radius || a->centres.size() != b->centres.size())
+            return false;
+        for (std::size_t k = 0; k < a->centres.size(); ++k)
+            if (a->centres[k].x != b->centres[k].x || a->centres[k].y != b->centres[k].y ||
+                a->coefficients[k].x != b->coefficients[k].x || a->coefficients[k].y != b->coefficients[k].y)
+                return false;
+    }
+    return true;
+}
 std::vector<SeriesColourMap> supported_series_colour_maps(const SeriesPhotometry &result) {
     if (!result.supported || !result.reasons.empty() || result.frames.size() < 5 ||
         result.frames.size() > 15 || result.reference >= result.frames.size())
@@ -621,7 +794,9 @@ std::vector<SeriesColourMap> series_render_colour_maps(const SeriesPhotometry &r
     if (policy == SeriesColourPolicy::validated_only)
         return supported_series_colour_maps(result);
     if (policy != SeriesColourPolicy::original_colours_for_review || result.frames.size() < 5 ||
-        result.frames.size() > 15 || result.sampling_geometry != "series_poses" || !result.attempts)
+        result.frames.size() > 15 ||
+        (result.sampling_geometry != "series_poses" && result.sampling_geometry != "deformed_series_poses") ||
+        !result.attempts)
         throw std::logic_error("Original-colour review needs complete active photometric measurements");
     for (const auto &frame : result.frames)
         if (!frame.native_measured)

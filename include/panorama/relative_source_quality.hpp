@@ -20,6 +20,11 @@ struct RelativeSourceQuality {
 };
 // Registered original samples and their already measured noise fields only.
 // Same .97 shape gate and noise-debiased blur comparison as pair composition.
+// A source-change vote additionally needs an explanatory degradation model:
+// positive blur improves on identity, or measured noise explains disagreement.
+// Proxy losses alone do not prove a better source (notably for ringing/JPEG).
+// Three or more comparable views also rank shared high-frequency covariance:
+// uncorroborated detail is not rewarded merely for being sharp.
 // No target panorama, validation image, reference pose or training labels.
 RelativeSourceQuality compare_registered_sources(std::span<const RegisteredQualitySource> sources,
                                                  const SourceQualityWindow &window = {},

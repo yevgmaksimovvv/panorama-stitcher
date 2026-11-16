@@ -1,0 +1,64 @@
+{
+  "published_snapshot": "2026-11-16",
+  "all_figures_generated_by_own_cpp": true,
+  "pretrained_algorithms_or_weights_used": false,
+  "independently_captured_positive_360_series_demonstrated": false,
+  "raw_datasets_builds_and_weights_included": false,
+  "publication_of_verified_final_panorama_claimed": false,
+  "figures": [
+    {
+      "file": "camera-recovery.png",
+      "source_artifact": "artifacts/point3-hypothesis-20261116/verified-photo-control/recovery.png",
+      "bytes": 1120422,
+      "sha256": "443e4744ee6d88dfe07bc1a62f6a62db91fb8306d0694b07a30da4cca203d30a"
+    },
+    {
+      "file": "camera-check.png",
+      "source_artifact": "artifacts/point3-hypothesis-20261116/verified-photo-control/multistart-review/initialization-review.png",
+      "bytes": 98551,
+      "sha256": "0e4a21d1552b90deb4b0149091872ae34b362c4c6ae465b09ff2ee592e2ec5b7"
+    },
+    {
+      "file": "graf-area.png",
+      "source_artifact": "artifacts/point2-coverage-20261116/graf-reference-verified/comparison.png",
+      "bytes": 841539,
+      "sha256": "53fd194ce4380dd743403336f5f42641aa854da3b6b7e23d5cc5d1f9f0be89e8"
+    },
+    {
+      "file": "graf-unproved.png",
+      "source_artifact": "artifacts/point2-coverage-20261116/graf-reference-verified/unproved-transitions.png",
+      "bytes": 90131,
+      "sha256": "a21f394a4cbb6a84caed35b13dcfcadad8ab3b98e4e6522d660856a8e6fae3a4"
+    },
+    {
+      "file": "bark-area.png",
+      "source_artifact": "artifacts/point2-coverage-20261116/bark-reference-verified/comparison.png",
+      "bytes": 1237846,
+      "sha256": "cdd11c6484a6b96b892239f985e41654bac5be1ba14e4645fe717a30df6b5f60"
+    },
+    {
+      "file": "budapest-refused.png",
+      "source_artifact": "artifacts/point3-hypothesis-20261116/budapest/review/initialization-review.png",
+      "bytes": 90306,
+      "sha256": "c5622791583a2fbd50c0e95c3f9fca800a47e2931c4d9e8e391a72ce3e2df24c"
+    },
+    {
+      "file": "melbourne-inputs.png",
+      "source_artifact": "artifacts/point3-hypothesis-20261116/melbourne-verified/overview.png",
+      "bytes": 1351892,
+      "sha256": "661052867182aa1cc76905347c87371e856d49ba22e937462f2a6aece949aaa3"
+    },
+    {
+      "file": "synthetic-ring.png",
+      "source_artifact": "artifacts/point3-camera-domain-20261116/verified-ring/camera-review.png",
+      "bytes": 698348,
+      "sha256": "e6eb8494a43bf26d6655f26f36350a31b248aed6e6d2e20f9b5bf89a818f8a11"
+    }
+  ],
+  "source_attributions": {
+    "astronaut": "data/real/manifest.json",
+    "graf_and_bark": "data/pairs/manifest.json and data/series/manifest.json",
+    "melbourne": "Terry Duell, April 2008; https://hugin.sourceforge.io/tutorials/multi-row/en.shtml; seven available supplied JPEG images, p988.jpg returned HTTP 403 before estimation",
+    "synthetic_ring": "Own C++ analytic radiance control and known camera poses; not real photographs"
+  }
+}

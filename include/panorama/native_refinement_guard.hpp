@@ -13,6 +13,12 @@ struct NativeFrozenPair {
 };
 struct NativeRefinementGuard {
     bool nonregressing = false, material_gain = false;
+    // Geometry-only protection of EVERY baseline target, including targets
+    // which the after search cannot re-observe. This is NOT after-image
+    // confirmation; callers must independently require the absolute after
+    // audit and complete source domains when using this separate decision.
+    bool frozen_targets_nonregressing = false;
+    std::size_t newly_exceeded_frozen_points = 0;
     std::size_t missing_eligible = 0, missing_matches = 0, regressed_pairs = 0;
     std::vector<NativeFrozenPoint> points;
     std::vector<NativeFrozenPair> pairs;

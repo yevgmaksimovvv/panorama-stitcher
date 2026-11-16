@@ -9,6 +9,35 @@ void require(bool value, const char *message) {
         throw std::runtime_error(message);
 }
 void controls() {
+    const auto mesh_at=[](double offset) {
+        std::vector<Point2d> vertices;
+        for(unsigned y=0;y<3;++y)for(unsigned x=0;x<3;++x)vertices.push_back({-.5+8*x+offset,-8.5+8*y});
+        return ForwardSourceMesh(16,16,3,3,vertices);
+    };
+    const auto first_mesh=mesh_at(-15.1),second_mesh=mesh_at(1.1),observing_mesh=mesh_at(0);
+    const std::vector<CoverageGapView> mesh_views{{identity_homography,16,16,nullptr,&first_mesh},
+                                                {identity_homography,16,16,nullptr,&second_mesh}};
+    const auto mesh_gap=prove_coverage_gap({0,0},{1,0},mesh_views);
+    require(mesh_gap.proved && mesh_gap.begin>=.4 && mesh_gap.end<=.6,"Source mesh half-plane proof missed known subpixel gap");
+    for(std::size_t f=0;f<mesh_views.size();++f) {
+        const auto&proof=mesh_gap.sources[f];
+        require(proof.separating_plane && proof.minimum_projection>proof.separating_plane->upper_bound,
+                "Mesh gap source has no complete-interval separating witness");
+        const auto&plane=*proof.separating_plane;
+        for(auto p:mesh_views[f].mesh->vertices())
+            require(static_cast<long double>(plane.normal.x)*p.x+static_cast<long double>(plane.normal.y)*p.y<=plane.upper_bound,
+                    "Mesh support plane does not enclose every acquired bilinear cell vertex");
+        for(unsigned i=0;i<=1000;++i) {
+            const long double t=mesh_gap.begin+(mesh_gap.end-mesh_gap.begin)*i/1000.L;
+            require(plane.normal.x*t>plane.upper_bound,"Independent interval witness includes an acquired mesh footprint");
+        }
+    }
+    auto filled=mesh_views;filled.push_back({identity_homography,16,16,nullptr,&observing_mesh});
+    require(!prove_coverage_gap({0,0},{1,0},filled).proved,"Mesh gap proof ignored a third actual observation");
+    const auto overlap_mesh=mesh_at(.7);
+    auto mesh_overlap=mesh_views;mesh_overlap[1].mesh=&overlap_mesh;
+    require(!prove_coverage_gap({0,0},{1,0},mesh_overlap).proved,"Mesh overlap was manufactured into absent data");
+    require(!prove_coverage_gap({0,0},{1,0},mesh_views,1,20).proved,"Exhausted mesh proof forged a complete empty interval");
     std::vector<CoverageGapView> views{{{1, 0, 15.1, 0, 1, 8, 0, 0, 1}, 16, 16, nullptr},
                                        {{1, 0, -1.1, 0, 1, 8, 0, 0, 1}, 16, 16, nullptr}};
     const auto gap = prove_coverage_gap({0, 0}, {1, 0}, views);
@@ -49,6 +78,19 @@ void controls() {
         const auto original = target - coefficient * (lo + hi) / 2;
         require(original >= 1 && t - 1.1 < -.5,
                 "Independent nonlinear inverse refuted the geometric gap certificate");
+    }
+    LocalDeformation shear{.25,0,{},{{.45,.5},{.55,.5}},{{.08,0},{.08,0}}};
+    require(certify_local_deformation(shear) && shear.lipschitz_bound>=1,
+            "Noncontraction coverage control lost its global certificate");
+    views[0].deformation=&shear;
+    const auto regular_gap=prove_coverage_gap({0,0},{1,0},views);
+    require(regular_gap.proved && regular_gap.end>regular_gap.begin,
+            "A regular noncontraction broke the inverse interval gap proof");
+    for(unsigned k=0;k<=1000;++k) {
+        const auto t=regular_gap.begin+(regular_gap.end-regular_gap.begin)*k/1000;
+        // Both rays are outside the compact supports, hence their inverses
+        // are independently EXACT identity. No absence is inferred by sampling.
+        require(t+15.1>=15.5 && t-1.1<-.5,"Regular gap proof included an acquired pixel");
     }
 }
 } // namespace

@@ -234,6 +234,82 @@ std::optional<Homography> model(std::span<const Homography> poses, const SeriesE
     const auto inverse = invert_homography(poses[edge.target]);
     return inverse ? multiply_homographies(*inverse, poses[edge.source]) : std::nullopt;
 }
+void write_pair_attempts(const std::filesystem::path &path, const SeriesAlignment &alignment) {
+    std::ofstream out(path);
+    const auto csv = [&](std::string_view text) {
+        out << '"';
+        for (char c : text) {
+            if (c == '"')
+                out << '"';
+            out << c;
+        }
+        out << '"';
+    };
+    const auto reasons = [&](std::span<const std::string_view> values) {
+        std::string joined;
+        for (auto value : values) {
+            if (!joined.empty())
+                joined += '|';
+            joined += value;
+        }
+        csv(joined);
+    };
+    out << std::setprecision(17)
+        << "edge,source,target,attempt,selected,strategy,decision,left_groups,right_groups,left_descriptors,"
+           "right_descriptors,left_rejected,right_rejected,descriptor_matches,stages,final_stage,candidate_"
+           "available,final_matches,inliers,inlier_ratio,hull_source,hull_target,p95,support_drift,corner_"
+           "drift,secondary_inliers,geometry_accepted,alignment_accepted,reliability_gates_passed,"
+           "reliability,"
+           "adaptive_accepted,geometry_reasons,alignment_reasons,reliability_reasons,adaptive_reasons,"
+           "minimum_stddev,maximum_detections,descriptor_kind,maximum_corner_drift_limit,minimum_hull_limit,"
+           "inlier_threshold\n";
+    if (alignment.pairs.size() != alignment.edges.size())
+        throw std::invalid_argument("Series pair-attempt evidence dimensions differ");
+    for (std::size_t e = 0; e < alignment.pairs.size(); ++e) {
+        const auto &pair = alignment.pairs[e];
+        const auto &edge = alignment.edges[e];
+        for (std::size_t i = 0; i < pair.attempts.size(); ++i) {
+            const auto &attempt = pair.attempts[i];
+            const auto &a = attempt.alignment;
+            if (a.final_stage >= a.stages.size())
+                throw std::invalid_argument("Series pair attempt lost its selected stage");
+            const auto &stage = a.stages[a.final_stage];
+            const auto &g = stage.geometry;
+            out << e << ',' << edge.source << ',' << edge.target << ',' << i << ','
+                << (i == pair.selected_attempt) << ',';
+            csv(attempt.strategy);
+            out << ',';
+            csv(attempt.decision);
+            out << ',' << a.left.groups.size() << ',' << a.right.groups.size() << ','
+                << a.left.descriptors.size() << ',' << a.right.descriptors.size() << ','
+                << a.left.rejected.size() << ',' << a.right.rejected.size() << ','
+                << a.descriptor_matches.matches.size() << ',' << a.stages.size() << ',' << a.final_stage
+                << ',' << bool(g.candidate) << ',' << stage.matches.size() << ',' << g.inlier_count << ','
+                << g.inlier_ratio << ',' << g.hull_fraction_left << ',' << g.hull_fraction_right << ','
+                << (g.candidate ? g.p95_error : -1) << ',' << (g.candidate ? g.support_drift_p95 : -1) << ','
+                << (g.candidate ? g.corner_drift_p95 : -1) << ',' << g.secondary_inliers << ',' << g.accepted
+                << ',' << a.accepted << ',' << attempt.reliability.mandatory_gates_passed << ',';
+            csv(reliability_name(attempt.reliability.level));
+            out << ',' << pair.accepted << ',';
+            reasons(g.rejection_reasons);
+            out << ',';
+            reasons(a.rejection_reasons);
+            out << ',';
+            reasons(attempt.reliability.reasons);
+            out << ',';
+            reasons(pair.rejection_reasons);
+            out << ',' << attempt.config.features.minimum_stddev << ','
+                << attempt.config.features.maximum_detections << ','
+                << (attempt.config.features.descriptor == OrientedDescriptor::gradient_histogram
+                        ? "gradient_histogram_4x4x8"
+                        : "normalized_intensity_patch")
+                << ',' << attempt.config.maximum_corner_drift << ','
+                << attempt.config.geometry.minimum_hull_fraction << ','
+                << attempt.config.geometry.inlier_threshold << '\n';
+        }
+    }
+    finish(out);
+}
 } // namespace
 void write_series_geometry(const std::filesystem::path &output, std::span<const RgbImage> images,
                            std::span<const std::string_view> names, const SeriesPipelineResult &run,
@@ -251,6 +327,7 @@ void write_series_geometry(const std::filesystem::path &output, std::span<const 
         if (edge.source >= n || edge.target >= n || edge.source == edge.target || edge.claims.size() > 3000)
             throw std::invalid_argument("Invalid diagnostic series edge");
     std::filesystem::create_directories(output / "pairs");
+    write_pair_attempts(output / "pair-attempts.csv", run.initial);
     SeriesCanvasPreview preview;
     preview.status = "geometry_not_supported";
     if (run.geometry_supported && run.diagnostic_poses.size() == n)
@@ -289,6 +366,8 @@ void write_series_geometry(const std::filesystem::path &output, std::span<const 
          << ",\"pairs\":" << run.initial.edges.size()
          << ",\"pair_model_samples\":" << run.initial.total_model_samples
          << ",\"maximum_refinement_attempts\":" << config.maximum_refinement_attempts
+         << ",\"initial_feature_descriptor\":\""
+         << (config.pairs.base.features.descriptor == OrientedDescriptor::gradient_histogram ? "gradient_histogram_4x4x8_v1" : "normalized_intensity_patch_v1") << '"'
          << ",\"grid_rounds\":" << config.grid_rounds
          << ",\"experimental_direct_enabled\":" << (config.enable_experimental_direct ? "true" : "false")
          << ",\"geometry_inlier_threshold_px\":" << config.graph.inlier_threshold

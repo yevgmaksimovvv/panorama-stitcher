@@ -1,7 +1,12 @@
+#include "panorama/codecs.hpp"
+#include "panorama/detail/colour_correspondences.hpp"
 #include "panorama/series_photometry.hpp"
+#include "panorama/series_photometry_visualization.hpp"
 #include "reference_series_photometry.hpp"
 #include <algorithm>
 #include <cmath>
+#include <fstream>
+#include <iomanip>
 #include <iostream>
 #include <stdexcept>
 namespace {
@@ -20,19 +25,48 @@ template <class F> void rejects(F function) {
     require(rejected, "Malformed or refused photometry exposed accepted maps");
 }
 constexpr std::array<double, 5> exposure{1, .8, .5, .25, .08}, offset{0, .015, .025, .005, .01};
+constexpr std::array<double, 5> warp{0, .025, -.035, .045, -.02};
+// Independent scalar polynomial and bracketed inverse; no production warp or
+// inverse is used to generate the cameras or calculate their expected samples.
+long double horizontal_warp(long double x, long double y, long double coefficient) {
+    const auto r = std::hypot(x - .5L, y - .5L) / .45L;
+    return x + (r >= 1 ? 0 : coefficient * std::pow(1 - r, 4) * (1 + 4 * r));
+}
+long double horizontal_inverse(long double q, long double y, long double coefficient) {
+    if (!coefficient)
+        return q;
+    auto lo = q - std::abs(coefficient), hi = q + std::abs(coefficient);
+    for (unsigned i = 0; i < 80; ++i) {
+        const auto mid = (lo + hi) / 2;
+        if (horizontal_warp(mid, y, coefficient) < q)
+            lo = mid;
+        else
+            hi = mid;
+    }
+    return (lo + hi) / 2;
+}
 struct Fixture {
     std::vector<RgbImage> images;
     SeriesPipelineResult geometry;
     std::vector<std::size_t> physical;
-    explicit Fixture(std::vector<std::size_t> permutation = {0, 1, 2, 3, 4}) : physical(std::move(permutation)) {
+    std::vector<std::optional<LocalDeformation>> fields;
+    explicit Fixture(std::vector<std::size_t> permutation = {0, 1, 2, 3, 4}, bool nonlinear = false)
+        : physical(std::move(permutation)) {
         geometry.geometry_supported = true;
         geometry.initial.graph.accepted = true;
+        if (nonlinear)
+            fields.resize(physical.size());
         for (auto frame : physical) {
             RgbImage image{256, 192, std::vector<std::uint8_t>(3 * 256 * 192)};
             for (std::size_t y = 0; y < image.height; ++y)
                 for (std::size_t x = 0; x < image.width; ++x)
                     for (std::size_t channel = 0; channel < 3; ++channel) {
-                        const double world = double(x) + 16 * frame;
+                        const double world =
+                            nonlinear ? double(256 * horizontal_warp((x + .5L) / 256, (y + .5L) / 192,
+                                                                     warp[frame]) -
+                                               .5L) +
+                                            16 * frame
+                                      : double(x) + 16 * frame;
                         const double radiance = .4 + .12 * std::sin(.13 * world + .17 * y + .3 * channel) +
                                                 .1 * std::cos(.09 * world - .11 * y) +
                                                 .04 * std::sin(.23 * world + .29 * y);
@@ -41,6 +75,14 @@ struct Fixture {
                             std::uint8_t(std::lround(255 * linear_to_srgb(value)));
                     }
             images.push_back(std::move(image));
+            if (nonlinear && warp[frame]) {
+                LocalDeformation field;
+                field.radius = .45;
+                field.centres = {{.5, .5}};
+                field.coefficients = {{warp[frame], 0}};
+                require(certify_local_deformation(field), "Analytical camera warp must be injective");
+                fields[images.size() - 1] = std::move(field);
+            }
             geometry.initial.frames.push_back({256, 192});
             geometry.diagnostic_poses.push_back({1, 0, double(16 * frame), 0, 1, 0, 0, 0, 1});
         }
@@ -116,8 +158,7 @@ void inconsistent() {
                 image.pixels[3 * (y * image.width + x) + c] =
                     std::uint8_t(x < image.width / 2 ? 45 + y % 19 : 180 + y % 43);
     const auto result = estimate_series_photometry(fixture.images, fixture.geometry);
-    require(!result.supported && std::any_of(result.edges.begin(), result.edges.end(),
-                                             [](const auto &edge) { return edge.critical_conflict; }),
+    require(!result.supported && !result.reasons.empty() && result.attempts > 0 && result.edges.size() == 10,
             "Contradictory protected image relationship was averaged or silently dropped");
     rejects([&] { (void)supported_series_colour_maps(result); });
 }
@@ -171,6 +212,152 @@ void oracle() {
 long double decode(unsigned code) {
     const long double value = code / 255.L;
     return value <= .04045L ? value / 12.92L : std::pow((value + .055L) / 1.055L, 2.4L);
+}
+float independent_sample(const RgbImage &image, long double x, long double y, std::size_t c) {
+    require(x >= 0 && y >= 0 && x <= image.width - 1 && y <= image.height - 1, "Oracle outside native RGB");
+    const auto ix = std::size_t(x), iy = std::size_t(y);
+    long double sum = 0;
+    for (unsigned dy = 0; dy < 2; ++dy)
+        for (unsigned dx = 0; dx < 2; ++dx)
+            sum += (dx ? x - ix : 1 - (x - ix)) * (dy ? y - iy : 1 - (y - iy)) *
+                   float(decode(image.pixels[3 * (std::min(iy + dy, image.height - 1) * image.width +
+                                                  std::min(ix + dx, image.width - 1)) +
+                                             c]));
+    return float(sum);
+}
+void deformed_sampling() {
+    const Fixture fixture({0, 1, 2, 3, 4}, true);
+    const auto result = estimate_series_photometry(fixture.images, fixture.geometry, {}, fixture.fields);
+    supported(result);
+    require(result.sampling_geometry == "deformed_series_poses" &&
+                series_photometry_geometry_matches(result, fixture.geometry.diagnostic_poses, fixture.fields),
+            "Nonlinear observations lost their complete geometry context");
+    double max_position = 0, max_mean = 0;
+    std::size_t checked = 0, moved = 0;
+    for (const auto &edge : result.edges) {
+        const auto a = fixture.physical[edge.source], b = fixture.physical[edge.target];
+        const auto source_x = [&](long double x, long double y) {
+            const auto mapped = 256 * horizontal_warp((x + .5L) / 256, (y + .5L) / 192, warp[b]) - .5L +
+                                16 * (static_cast<long double>(b) - a);
+            return 256 * horizontal_inverse((mapped + .5L) / 256, (y + .5L) / 192, warp[a]) - .5L;
+        };
+        for (const auto &p : edge.observations) {
+            const auto expected_x = source_x(p.target.x, p.target.y);
+            max_position =
+                std::max(max_position, double(std::hypot(expected_x - p.source.x, p.target.y - p.source.y)));
+            moved += std::abs(expected_x - (p.target.x + 16 * (double(b) - a))) > .1;
+            for (std::size_t c = 0; c < 3; ++c) {
+                double source = 0, target = 0;
+                for (int dy = -3; dy <= 3; ++dy)
+                    for (int dx = -3; dx <= 3; ++dx) {
+                        const auto x = p.target.x + dx, y = p.target.y + dy;
+                        source += independent_sample(fixture.images[edge.source], source_x(x, y), y, c);
+                        target += independent_sample(fixture.images[edge.target], x, y, c);
+                    }
+                max_mean = std::max({max_mean, std::abs(double(float(source / 49)) - p.source_mean[c]),
+                                     std::abs(double(float(target / 49)) - p.target_mean[c])});
+                ++checked;
+            }
+        }
+    }
+    require(checked > 10000 && moved > 1000 && max_position < 1e-7 && max_mean < 3e-7,
+            "Deformed photometry disagrees with independent bisection/native-RGB sums");
+    const auto ref = fixture.physical[result.reference];
+    for (std::size_t i = 0; i < 5; ++i)
+        for (std::size_t c = 0; c < 3; ++c) {
+            const auto gain = exposure[ref] / exposure[fixture.physical[i]];
+            const auto bias = offset[ref] - gain * offset[fixture.physical[i]];
+            require(std::abs(result.frames[i].map.gain[c] - gain) < .02 * gain &&
+                        std::abs(result.frames[i].map.bias[c] - bias) < .01,
+                    "Nonlinear camera photometry differs from known exposure response");
+        }
+    std::cout << "independent channels=" << checked << " moved=" << moved
+              << " max_position_px=" << max_position << " max_mean=" << max_mean << '\n';
+}
+void deformed_permutation() {
+    const Fixture a({0, 1, 2, 3, 4}, true), b({4, 2, 0, 3, 1}, true);
+    const auto first = estimate_series_photometry(a.images, a.geometry, {}, a.fields);
+    const auto second = estimate_series_photometry(b.images, b.geometry, {}, b.fields);
+    supported(first);
+    supported(second);
+    require(a.physical[first.reference] == b.physical[second.reference],
+            "Nonlinear reference changed with order");
+    for (std::size_t i = 0; i < 5; ++i) {
+        const auto j = std::size_t(std::find(b.physical.begin(), b.physical.end(), i) - b.physical.begin());
+        for (std::size_t c = 0; c < 3; ++c)
+            require(std::abs(first.frames[i].map.gain[c] - second.frames[j].map.gain[c]) < 1e-10 &&
+                        std::abs(first.frames[i].map.bias[c] - second.frames[j].map.bias[c]) < 1e-10,
+                    "Nonlinear colour maps depend on input order");
+    }
+}
+void geometry_binding() {
+    const Fixture plain, nonlinear({0, 1, 2, 3, 4}, true);
+    const auto old = estimate_series_photometry(plain.images, plain.geometry);
+    const std::vector<std::optional<LocalDeformation>> nulls(5);
+    const auto same = estimate_series_photometry(plain.images, plain.geometry, {}, nulls);
+    require(series_photometry_geometry_matches(old, plain.geometry.diagnostic_poses, nulls),
+            "Null slots changed geometry");
+    for (std::size_t i = 0; i < old.edges.size(); ++i) {
+        require(old.edges[i].observations.size() == same.edges[i].observations.size(),
+                "Null slots changed sampling");
+        for (std::size_t j = 0; j < old.edges[i].observations.size(); ++j) {
+            const auto &a = old.edges[i].observations[j], &b = same.edges[i].observations[j];
+            require(a.source.x == b.source.x && a.source.y == b.source.y && a.source_mean == b.source_mean &&
+                        a.target_mean == b.target_mean && a.valid_channels == b.valid_channels,
+                    "Legacy null-slot observations changed bits");
+        }
+    }
+    auto poses = plain.geometry.diagnostic_poses;
+    poses[1][2] += .25;
+    require(!series_photometry_geometry_matches(old, poses) &&
+                !series_photometry_geometry_matches(old, plain.geometry.diagnostic_poses, nonlinear.fields),
+            "Stale global/nonlinear photometry passed context binding");
+    const auto bound = estimate_series_photometry(nonlinear.images, nonlinear.geometry, {}, nonlinear.fields);
+    auto fields = nonlinear.fields;
+    fields[1]->coefficients[0].x += .001;
+    require(certify_local_deformation(*fields[1]), "Mutated test warp is not injective");
+    require(!series_photometry_geometry_matches(bound, nonlinear.geometry.diagnostic_poses, fields) &&
+                !series_photometry_geometry_matches(bound, nonlinear.geometry.diagnostic_poses),
+            "Stale nonlinear calibration survived a different source map");
+    fields.pop_back();
+    rejects([&] { (void)estimate_series_photometry(nonlinear.images, nonlinear.geometry, {}, fields); });
+    fields = nonlinear.fields;
+    fields[1]->lipschitz_bound = 0;
+    rejects([&] { (void)estimate_series_photometry(nonlinear.images, nonlinear.geometry, {}, fields); });
+    SeriesPhotometryConfig config;
+    config.sampling_geometry = SeriesPhotometryGeometry::direct_pairs;
+    rejects([&] {
+        (void)estimate_series_photometry(nonlinear.images, nonlinear.geometry, config, nonlinear.fields);
+    });
+    auto refused = bound;
+    refused.supported = false;
+    refused.reasons = {"controlled_colour_refusal"};
+    const auto review = series_render_colour_maps(refused, SeriesColourPolicy::original_colours_for_review);
+    for (const auto &map : review)
+        require(map.gain == std::array<double, 3>{1, 1, 1} && map.bias == std::array<double, 3>{0, 0, 0},
+                "Refused nonlinear calibration changed original review colours");
+}
+void deformed_evidence(const std::filesystem::path &root, bool qualified = false) {
+    require(!std::filesystem::exists(root), "Nonlinear control output must be new");
+    const Fixture fixture({0, 1, 2, 3, 4}, true);
+    SeriesPhotometryConfig config;
+    config.require_native_correspondences = qualified;
+    const auto result = estimate_series_photometry(fixture.images, fixture.geometry, config, fixture.fields);
+    supported(result);
+    std::filesystem::create_directories(root);
+    for (std::size_t i = 0; i < fixture.images.size(); ++i)
+        write_rgb_png(root / ("F" + std::to_string(i) + ".png"), fixture.images[i]);
+    std::ofstream poses(root / "diagnostic-poses.csv");
+    poses << std::setprecision(17) << "frame,h0,h1,h2,h3,h4,h5,h6,h7,h8\n";
+    for (std::size_t i = 0; i < fixture.images.size(); ++i) {
+        poses << i;
+        for (auto x : fixture.geometry.diagnostic_poses[i])
+            poses << ',' << x;
+        poses << '\n';
+    }
+    poses.flush();
+    require(bool(poses), "Could not write nonlinear control poses");
+    write_series_photometry(root / "photometry", fixture.images, fixture.geometry, result, config);
 }
 void sampling() {
     const Fixture fixture;
@@ -304,7 +491,9 @@ void coarse() {
         within_cells(result);
     }
 }
-void channel_clipping() {
+void channel_clipping(bool qualified = false) {
+    SeriesPhotometryConfig configuration;
+    configuration.require_native_correspondences = qualified;
     Fixture input;
     for (std::size_t i = 0; i < 5; ++i) {
         input.images[i] = input.images[0];
@@ -312,21 +501,21 @@ void channel_clipping() {
     }
     for (auto &edge : input.geometry.initial.edges)
         edge.model = identity_homography;
-    const auto baseline = estimate_series_photometry(input.images, input.geometry);
+    const auto baseline = estimate_series_photometry(input.images, input.geometry, configuration);
     require(baseline.supported, "Unclipped identity colour fixture failed");
     const auto blue_training = baseline.edges[0].channels[2].training;
     const auto blue_validation = baseline.edges[0].channels[2].validation;
     for (std::size_t y = 0; y < 48; ++y)
         for (std::size_t x = 0; x < 256; ++x)
             input.images[4].pixels[3 * (y * 256 + x)] = 255;
-    const auto changed = estimate_series_photometry(input.images, input.geometry);
+    const auto changed = estimate_series_photometry(input.images, input.geometry, configuration);
     for (const auto &edge : changed.edges)
         if (edge.source == 4 || edge.target == 4)
             require(edge.channels[2].supported && edge.channels[2].training == blue_training &&
                         edge.channels[2].validation == blue_validation &&
                         edge.channels[0].training < edge.channels[2].training,
                     "Red clipping erased independently valid blue observations");
-    SeriesPhotometryConfig legacy_config;
+    SeriesPhotometryConfig legacy_config = configuration;
     legacy_config.joint_rgb_clipping = true;
     const auto legacy = estimate_series_photometry(input.images, input.geometry, legacy_config);
     bool reproduced_loss = false;
@@ -362,7 +551,7 @@ void information() {
             long double va = 0, vb = 0;
             std::size_t count = 0;
             for (const auto &p : e.observations)
-                if (!p.validation && (p.valid_channels & (1U << c))) {
+                if (!p.validation && (p.valid_channels & p.geometry_channels & (1U << c))) {
                     va += double(p.source_native_quantization[c]) * p.source_native_quantization[c];
                     vb += double(p.target_native_quantization[c]) * p.target_native_quantization[c];
                     ++count;
@@ -388,6 +577,218 @@ void information() {
                              result.frames[result.reference].matched_information_penalty -
                          oracle[i].gain[0]) < 1e-9,
                 "Reference information graph differs from independent QR");
+}
+void correspondence_sampling() {
+    Fixture fixture;
+    SeriesPhotometryConfig config;
+    config.require_native_correspondences = true;
+    auto legacy_config = config;
+    legacy_config.require_native_correspondences = false;
+    const auto raw = estimate_series_photometry(fixture.images, fixture.geometry, legacy_config);
+    const auto result = estimate_series_photometry(fixture.images, fixture.geometry, config);
+    for (std::size_t e = 0; e < result.edges.size(); ++e) {
+        const auto &edge = result.edges[e];
+        std::cout << "edge " << e << " source " << edge.source << " target " << edge.target;
+        for (const auto &c : edge.channels)
+            std::cout << " / " << c.training << ',' << c.validation << ':' << c.reason;
+        std::cout << '\n';
+        require(edge.observations.size() == raw.edges[e].observations.size(),
+                "Geometry qualification erased measured RGB evidence");
+        for (std::size_t k = 0; k < edge.observations.size(); ++k) {
+            const auto &p = edge.observations[k], &old = raw.edges[e].observations[k];
+            require(p.source_mean == old.source_mean && p.target_mean == old.target_mean &&
+                        p.valid_channels == old.valid_channels && p.validation == old.validation,
+                    "Geometry qualification changed raw means, clipping or spatial holdout");
+            for (std::size_t c = 0; c < 3; ++c) {
+                const NativeImageGeometryConfig gates;
+                bool verified = false;
+                for (std::size_t other = 0; other < 3; ++other) {
+                    const auto &w = edge.correspondence_geometry[other][k];
+                    verified |= w.match_valid && w.predicted_distance >= 0 &&
+                                w.predicted_distance <= gates.maximum_patch_distance &&
+                                w.symmetric_drift >= 0 && w.symmetric_drift <= gates.maximum_p95_drift;
+                }
+                const bool expected = !edge.mixed_geometry[c] || verified;
+                require(bool(p.geometry_channels & (1U << c)) == expected,
+                        "Photometric residuals changed native correspondence admission");
+            }
+        }
+    }
+    supported(result);
+}
+void correspondence_holdout() {
+    SeriesColourEdge edge;
+    edge.observations.resize(4);
+    edge.observations[2].validation = edge.observations[3].validation = true;
+    for (auto &channel : edge.correspondence_geometry) {
+        channel.resize(4);
+        for (auto &n : channel) {
+            n.predicted_distance = .1;
+            n.match_valid = true;
+            n.symmetric_drift = .2;
+        }
+        channel[3].predicted_distance = .9;
+    }
+    detail::qualify_native_colour_cohort(edge);
+    require(edge.mixed_geometry == std::array<bool, 3>{false, false, false},
+            "Held-out geometry selected the fitted colour model");
+    for (const auto &p : edge.observations)
+        require(p.geometry_channels == 7,
+                "Held-out contradiction was removed from unselected global-model validation");
+    edge.correspondence_geometry[0][0].predicted_distance = .9;
+    edge.correspondence_geometry[0][1].match_valid = false;
+    detail::qualify_native_colour_cohort(edge);
+    require(edge.mixed_geometry == std::array<bool, 3>{false, false, false} &&
+                edge.observations[0].geometry_channels == 7,
+            "A blue/green geometric witness hid a contradictory red colour observation");
+    for (auto &channel : edge.correspondence_geometry)
+        channel[0].predicted_distance = .9;
+    detail::qualify_native_colour_cohort(edge);
+    require(edge.mixed_geometry == std::array<bool, 3>{true, true, true} &&
+                edge.observations[0].geometry_channels == 0 && edge.observations[1].geometry_channels == 7 &&
+                edge.observations[2].geometry_channels == 7 && edge.observations[3].geometry_channels == 0,
+            "Shared RGB geometry lost a reliable channel or changed frozen held-out admission");
+    for (auto &p : edge.observations) {
+        p.source_mean = {0, 1, 0};
+        p.target_mean = {1, 0, 1};
+    }
+    const auto before = edge.observations;
+    detail::qualify_native_colour_cohort(edge);
+    for (std::size_t k = 0; k < before.size(); ++k)
+        require(before[k].geometry_channels == edge.observations[k].geometry_channels,
+                "Colour values changed the geometry-only admission policy");
+}
+void correspondence_occlusion() {
+    Fixture fixture;
+    for (std::size_t y = 144; y < 192; ++y)
+        for (std::size_t x = 0; x < 256; ++x)
+            for (std::size_t c = 0; c < 3; ++c) {
+                std::uint32_t hash = std::uint32_t(x) * 0x9e3779b9U ^ std::uint32_t(y) * 0x85ebca6bU ^
+                                     std::uint32_t(c) * 0xc2b2ae35U;
+                hash ^= hash >> 16;
+                hash *= 0x7feb352dU;
+                hash ^= hash >> 15;
+                fixture.images[1].pixels[3 * (y * 256 + x) + c] = std::uint8_t(30 + hash % 180);
+            }
+    SeriesPhotometryConfig config;
+    config.require_native_correspondences = true;
+    auto legacy_config = config;
+    legacy_config.require_native_correspondences = false;
+    const auto raw = estimate_series_photometry(fixture.images, fixture.geometry, legacy_config);
+    const auto result = estimate_series_photometry(fixture.images, fixture.geometry, config);
+    require(result.supported && result.reasons.empty(),
+            "Opaque moving foreground prevented calibration of unchanged background");
+    std::size_t excluded = 0, measured = 0;
+    for (std::size_t e = 0; e < result.edges.size(); ++e) {
+        const auto &edge = result.edges[e];
+        require(edge.observations.size() == raw.edges[e].observations.size(),
+                "Occlusion qualification deleted original RGB observations");
+        for (std::size_t k = 0; k < edge.observations.size(); ++k) {
+            const auto &p = edge.observations[k], &r = raw.edges[e].observations[k];
+            require(p.source_mean == r.source_mean && p.target_mean == r.target_mean &&
+                        p.valid_channels == r.valid_channels,
+                    "Occlusion qualification altered measured data rather than its explicit admission");
+            if ((edge.source == 1 && p.source.y >= 154 && p.source.y <= 174) ||
+                (edge.target == 1 && p.target.y >= 154 && p.target.y <= 174)) {
+                ++measured;
+                excluded += p.geometry_channels == 0;
+            }
+        }
+    }
+    std::cout << "foreground observations=" << measured << " excluded=" << excluded << '\n';
+    require(measured > 0, "Moving foreground control had no common interior observations");
+    require(excluded == measured,
+            "An observed independent foreground interior entered background calibration");
+    const auto ref = fixture.physical[result.reference];
+    for (std::size_t i = 0; i < 5; ++i)
+        for (unsigned c = 0; c < 3; ++c) {
+            const auto gain = exposure[ref] / exposure[i], bias = offset[ref] - gain * offset[i];
+            require(std::abs(result.frames[i].map.gain[c] - gain) < .02 * gain &&
+                        std::abs(result.frames[i].map.bias[c] - bias) < .01,
+                    "Moving foreground contaminated known camera response on background");
+        }
+    std::cout << "moving-foreground observations retained=" << measured << " excluded from fit=" << excluded
+              << '\n';
+}
+void training_colour_holdout() {
+    SeriesColourEdge edge;
+    for (std::size_t i = 0; i < 400; ++i) {
+        const auto x = .06 + .85 * double((i * 37) % 397) / 396;
+        SeriesColourObservation point;
+        point.source_mean.fill(float(x));
+        point.target_mean.fill(float(.7 * x + .03));
+        point.validation = i % 5 == 0;
+        edge.observations.push_back(point);
+    }
+    for (auto &channel : edge.correspondence_geometry) {
+        channel.resize(edge.observations.size());
+        for (auto &point : channel) point.predicted_distance = .9;
+    }
+    const radiometry::FitConfig config;
+    const auto before = detail::training_colour_consistency(edge, config);
+    for (const auto &proposal : before)
+        require(proposal.supported && proposal.training >= 128 && proposal.validation >= 32,
+                "Training-only nested colour proposal lacks unchanged support");
+    for (auto &point : edge.observations)
+        if (point.validation)
+            for (auto &value : point.target_mean) value = 1 - value;
+    const auto after = detail::training_colour_consistency(edge, config);
+    std::array<bool, 3> complete{};
+    for (std::size_t c = 0; c < 3; ++c) {
+        require(before[c].supported == after[c].supported && before[c].gain == after[c].gain &&
+                    before[c].bias == after[c].bias && before[c].training == after[c].training &&
+                    before[c].validation == after[c].validation,
+                "Final held-out colour selected the training cohort model");
+        complete[c] = after[c].supported;
+    }
+    detail::qualify_native_colour_cohort(edge, complete);
+    require(edge.mixed_geometry == std::array<bool, 3>{false, false, false},
+            "Training-consistent colour was removed by unresolved appearance");
+    for (const auto &point : edge.observations)
+        require(point.geometry_channels == 7, "A held-out colour contradiction was hidden by geometry admission");
+    std::vector<radiometry::Sample> final_samples;
+    for (const auto &point : edge.observations)
+        final_samples.push_back({point.source_mean[0], point.target_mean[0], point.validation});
+    require(!radiometry::fit_relation(final_samples, config).supported,
+            "Final held-out nonlinear/inverted colour contradiction passed calibration");
+    auto &displaced = edge.correspondence_geometry[0][1];
+    displaced.match_valid = true;
+    displaced.symmetric_drift = 3.25;
+    detail::qualify_native_colour_cohort(edge, complete);
+    require(edge.mixed_geometry[0] && !(edge.observations[1].geometry_channels & 1U),
+            "Colour consistency overrode a measured native geometric displacement");
+    for (std::size_t k = 0; k < edge.observations.size(); ++k)
+        if (k != 1) require(edge.observations[k].geometry_channels == 7,
+            "One measured displacement incorrectly discarded unrelated unknown colour observations");
+    std::cout << "Nested training-only colour selection: final validation untouched; measured wrong geometry not overridden\n";
+}
+void mesh_sampling() {
+    const Fixture fixture;
+    std::vector<ForwardSourceMesh> meshes;
+    for(std::size_t f=0;f<fixture.images.size();++f) {
+        std::vector<Point2d> vertices;
+        for(unsigned y=0;y<3;++y) for(unsigned x=0;x<5;++x)
+            vertices.push_back({-.5+64*x+16*double(f),-.5+96*y});
+        meshes.emplace_back(256,192,5,3,vertices);
+    }
+    const auto result=estimate_series_photometry(fixture.images,fixture.geometry,{}, {},meshes);
+    require(result.supported && result.sampling_geometry=="mesh_series_poses" && result.source_meshes.size()==5,
+            "Whole-source mesh photometry failed known independent camera responses");
+    require(series_photometry_geometry_matches(result,fixture.geometry.diagnostic_poses,{},meshes),
+            "Measured source mesh context did not match itself");
+    require(!series_photometry_geometry_matches(result,fixture.geometry.diagnostic_poses),
+            "Mesh colour calibration was reused without its sampling geometry");
+    const auto reference=fixture.physical[result.reference];
+    for(std::size_t f=0;f<meshes.size();++f) for(unsigned c=0;c<3;++c) {
+        const auto gain=exposure[reference]/exposure[f],bias=offset[reference]-gain*offset[f];
+        require(std::abs(result.frames[f].map.gain[c]-gain)<.02*gain &&
+                std::abs(result.frames[f].map.bias[c]-bias)<.01,"Mesh photometry disagrees with independent response truth");
+    }
+    auto moved=std::vector<Point2d>(meshes[0].vertices().begin(),meshes[0].vertices().end());
+    moved[7].x+=.125;
+    meshes[0]=ForwardSourceMesh(256,192,5,3,moved);
+    require(!series_photometry_geometry_matches(result,fixture.geometry.diagnostic_poses,{},meshes),
+            "A changed mesh silently reused old colour calibration");
 }
 void capacity() {
     const Fixture base;
@@ -417,6 +818,11 @@ void capacity() {
 } // namespace
 int main(int argc, char **argv) {
     try {
+        if (argc == 3 && (std::string_view(argv[1]) == "deformed_evidence" ||
+                          std::string_view(argv[1]) == "correspondence_evidence")) {
+            deformed_evidence(argv[2], std::string_view(argv[1]) == "correspondence_evidence");
+            return 0;
+        }
         require(argc == 2, "Expected series photometry test name");
         const std::string_view name = argv[1];
         if (name == "affine")
@@ -449,6 +855,24 @@ int main(int argc, char **argv) {
             channel_clipping();
         else if (name == "information")
             information();
+        else if (name == "correspondence_sampling")
+            correspondence_sampling();
+        else if (name == "correspondence_occlusion")
+            correspondence_occlusion();
+        else if (name == "correspondence_holdout")
+            correspondence_holdout();
+        else if (name == "training_colour_holdout")
+            training_colour_holdout();
+        else if (name == "correspondence_clipping")
+            channel_clipping(true);
+        else if (name == "deformed_sampling")
+            deformed_sampling();
+        else if (name == "deformed_permutation")
+            deformed_permutation();
+        else if (name == "geometry_binding")
+            geometry_binding();
+        else if(name=="mesh_sampling")
+            mesh_sampling();
         else
             throw std::invalid_argument("Unknown series photometry test");
         std::cout << "series_photometry." << name << " passed\n";

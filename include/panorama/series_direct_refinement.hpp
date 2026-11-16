@@ -3,6 +3,9 @@
 namespace panorama {
 enum class DirectSampling { point, matched_footprint, gradient_field };
 struct SeriesDirectConfig {
+    // At least this many patches in BOTH directions on a connected supporting
+    // graph. Other edges retain all available patches, without equalizing a
+    // sparse edge's weight to that of a fully supported pair.
     std::size_t columns = 17, rows = 13, maximum_samples = 50000, minimum_per_direction = 8;
     // Native callers opt into larger bounded storage; working defaults stay.
     std::size_t maximum_image_pixels = 8'000'000, maximum_total_pixels = 32'000'000;
@@ -33,7 +36,35 @@ struct SeriesDirectRefinement {
     std::size_t rejected_low_contrast_steps = 0, rejected_patch_bounds_steps = 0,
                 rejected_footprint_steps = 0;
 };
+void validate_series_direct_config(const SeriesDirectConfig &config);
 SeriesDirectRefinement refine_series_direct(std::span<const RgbImage> images,
+                                            std::span<const SeriesEdge> edges,
+                                            std::span<const std::uint8_t> eligible,
+                                            std::span<const Homography> initial, std::size_t reference = 0,
+                                            const SeriesDirectConfig &config = {});
+// Unsmoothed LINEAR luminance, avoiding RGB8 quantization in fitting pyramids.
+// Same objective, selection, budgets and proposal-only contract as RGB input.
+SeriesDirectRefinement refine_series_direct_luminance(std::span<const FloatImage> images,
+                                            std::span<const SeriesEdge> edges,
+                                            std::span<const std::uint8_t> eligible,
+                                            std::span<const Homography> initial, std::size_t reference = 0,
+                                            const SeriesDirectConfig &config = {});
+struct SeriesDirectPyramidLevel {
+    double scale = 1;
+    SeriesDirectRefinement refinement;
+    std::vector<Homography> native_proposed;
+};
+struct SeriesDirectPyramid {
+    bool improved_fit = false;
+    std::vector<Homography> initial, proposed;
+    std::vector<SeriesDirectPyramidLevel> levels;
+};
+// Fixed 4,2,1 fitting schedule. Each pixel centre is lifted by
+// native=(level+.5)*scale-.5, including nondivisible image dimensions.
+// Every scale has its OWN frozen fitting support/objective; costs across
+// scales are not comparable. No validation or published H selects a scale.
+// Reference gauge is identity. The final ORIGINAL-pixel audit remains required.
+SeriesDirectPyramid refine_series_direct_pyramid(std::span<const RgbImage> images,
                                             std::span<const SeriesEdge> edges,
                                             std::span<const std::uint8_t> eligible,
                                             std::span<const Homography> initial, std::size_t reference = 0,

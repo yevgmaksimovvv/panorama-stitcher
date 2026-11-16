@@ -15,28 +15,72 @@ using namespace verification::native_io;
 RgbImage read_original(const fs::path &path) {
     return path.extension() == ".ppm" ? verification::read_ppm(path) : read_rgb8(path, 32'000'000);
 }
+std::vector<std::optional<LocalDeformation>> read_fields(const fs::path &root, std::size_t count) {
+    const auto frames = csv(root / "deformation-frames.csv", 6),
+               controls = csv(root / "deformation-coefficients.csv", 6);
+    require(frames.size() == count, "Native deformation source slots differ");
+    std::vector<std::optional<LocalDeformation>> fields(count);
+    for (const auto &r : controls)
+        require(index(r[0]) < count, "Native deformation has an unknown source");
+    for (std::size_t i = 0; i < count; ++i) {
+        require(index(frames[i][0]) == i, "Native deformation sources were reordered");
+        LocalDeformation d;
+        d.radius = number(frames[i][2]);
+        d.lipschitz_bound = number(frames[i][3]);
+        d.displacement_bound = {number(frames[i][4]), number(frames[i][5])};
+        for (const auto &r : controls)
+            if (index(r[0]) == i) {
+                require(index(r[1]) == d.centres.size(), "Native deformation controls were reordered");
+                d.centres.push_back({number(r[2]), number(r[3])});
+                d.coefficients.push_back({number(r[4]), number(r[5])});
+            }
+        require(d.centres.size() == index(frames[i][1]), "Native deformation lost a control");
+        if (!d.centres.empty()) {
+            (void)local_displacement(d, {.5, .5});
+            fields[i] = std::move(d);
+        }
+    }
+    return fields;
+}
 } // namespace
 int main(int argc, char **argv) {
     try {
+        std::optional<std::size_t> channel;
+        if (argc >= 4 && std::string_view(argv[argc - 2]) == "--channel") {
+            channel = index(argv[argc - 1]);
+            require(*channel < 3, "Native audit channel must be 0, 1 or 2");
+            argc -= 2;
+        }
         require(argc >= 4, "Usage: panorama_probe_native_image_geometry --frozen NATIVE_RUN NEW_OUTPUT "
-                           "[--bias FRAME DX DY] | --series NEW_OUTPUT ORIGINAL1 ... ORIGINAL5");
-        const bool frozen = std::string_view(argv[1]) == "--frozen";
+                           "[--bias FRAME DX DY] | --deformed-working FROZEN_RUN FIELD_CONTEXT NEW_OUTPUT "
+                           "| --reference-evaluation FROZEN_RUN REFERENCE_MANIFEST NEW_OUTPUT "
+                           "| --series NEW_OUTPUT ORIGINAL1 ... ORIGINAL5");
+        const bool deformed = std::string_view(argv[1]) == "--deformed-working";
+        const bool reference_evaluation = std::string_view(argv[1]) == "--reference-evaluation";
+        const bool context = deformed || reference_evaluation;
+        const bool frozen = std::string_view(argv[1]) == "--frozen" || context;
         require(frozen || std::string_view(argv[1]) == "--series",
                 "Unknown native image geometry input mode");
-        const auto root = fs::weakly_canonical(argv[frozen ? 3 : 2]);
+        require(!context || argc == 5, "Bad contextual native geometry argument count");
+        const auto root = fs::weakly_canonical(argv[context ? 4 : frozen ? 3 : 2]);
         require(!fs::exists(root), "Native image geometry output already exists");
         verification::require_evidence_space(root, 1ULL * 1024 * 1024 * 1024);
         std::vector<RgbImage> originals;
         std::vector<Homography> poses;
         std::vector<std::string> paths, hashes;
         std::vector<std::uint8_t> required;
+        std::vector<std::optional<LocalDeformation>> fields;
+        std::vector<std::string> reference_paths, reference_hashes;
+        bool candidate_poses_loaded=false;
         std::optional<SeriesPipelineResult> cold;
         std::vector<RgbImage> working;
         SeriesPipelineConfig pipeline_config;
         if (frozen) {
-            require(argc == 4 || argc == 8, "Bad frozen native geometry argument count");
+            require(context || argc == 4 || argc == 8, "Bad frozen native geometry argument count");
             const auto input = fs::canonical(argv[2]);
-            const auto inputs = csv(input / "inputs.csv", 3), models = csv(input / "native/poses.csv", 10),
+            const auto inputs = csv(input / "inputs.csv", 3),
+                       models =
+                           csv(input / (context ? "working/diagnostic-poses.csv" : "native/poses.csv"), 10),
                        edges = csv(input / "working/edges.csv", 12);
             require(inputs.size() >= 5 && inputs.size() <= 15 && models.size() == inputs.size(),
                     "Frozen native geometry source arrays differ");
@@ -48,6 +92,12 @@ int main(int argc, char **argv) {
                 paths.push_back(inputs[i][1]);
                 hashes.push_back(inputs[i][2]);
                 originals.push_back(read_original(paths.back()));
+                if (context) {
+                    const auto work = read_rgb8(input / "working" / ("F" + std::to_string(i) + ".png"));
+                    require(work.width == originals.back().width && work.height == originals.back().height &&
+                                work.pixels == originals.back().pixels,
+                            "Working maps cannot be called native without identical original grids and RGB");
+                }
                 Homography h;
                 for (std::size_t k = 0; k < 9; ++k)
                     h[k] = number(models[i][k + 1]);
@@ -61,7 +111,43 @@ int main(int argc, char **argv) {
                     std::swap(a, b);
                 required[a * originals.size() + b] = index(e[5]) != 0;
             }
-            if (argc == 8) {
+            if (deformed) {
+                const auto field_context=fs::canonical(argv[3]);
+                fields = read_fields(field_context, originals.size());
+                if(fs::exists(field_context/"training-inputs.csv"))
+                    require(csv(field_context/"training-inputs.csv",3)==inputs,"Candidate native original binding differs");
+                if(fs::exists(field_context/"candidate-poses.csv")) {
+                    const auto candidate=csv(field_context/"candidate-poses.csv",10);
+                    require(candidate.size()==poses.size(),"Candidate native pose slots differ");
+                    for(std::size_t f=0;f<candidate.size();++f) {
+                        require(index(candidate[f][0])==f,"Candidate native pose order changed");
+                        Homography h{};for(unsigned k=0;k<9;++k)h[k]=number(candidate[f][k+1]);
+                        require(bool(invert_homography(h)),"Candidate native pose is singular");poses[f]=h;
+                    }
+                    candidate_poses_loaded=true;
+                }
+            }
+            if (reference_evaluation) {
+                const auto manifest = fs::canonical(argv[3]);
+                const auto rows = csv(manifest, 2);
+                require(rows.size() == originals.size(), "Evaluation reference source slots differ");
+                for (std::size_t i = 0; i < rows.size(); ++i) {
+                    require(index(rows[i][0]) == i, "Evaluation references were reordered");
+                    poses[i] = identity_homography;
+                    reference_paths.push_back("identity");
+                    reference_hashes.push_back("identity");
+                    if (rows[i][1] == "identity")
+                        continue;
+                    const auto file = fs::canonical(manifest.parent_path() / rows[i][1]);
+                    const auto reference_to_original = verification::read_reference_homography(file);
+                    const auto pose = invert_homography(reference_to_original);
+                    require(bool(pose), "Singular evaluation reference");
+                    poses[i] = *pose;
+                    reference_paths.back() = file.string();
+                    reference_hashes.back() = verification::file_sha256(file);
+                }
+            }
+            if (!context && argc == 8) {
                 require(std::string_view(argv[4]) == "--bias", "Unknown native geometry perturbation");
                 const auto frame = index(argv[5]);
                 const auto dx = number(argv[6]), dy = number(argv[7]);
@@ -113,11 +199,25 @@ int main(int argc, char **argv) {
             for (std::size_t j = i + 1; j < originals.size(); ++j)
                 pairs.push_back({i, j, required[i * originals.size() + j] != 0});
         NativeImageGeometryConfig config;
-        const auto audit =
-            audit_native_image_geometry(originals, poses, pairs, config, [&](auto done, auto total) {
+        config.channel = channel;
+        const auto audit = audit_native_image_geometry(
+            originals, poses, pairs, config,
+            [&](auto done, auto total) {
                 std::cout << "native geometry pair " << done << '/' << total << std::endl;
-            });
-        write_native_image_geometry(root, originals, poses, audit, config);
+            },
+            fields);
+        write_native_image_geometry(root, originals, poses, audit, config, !reference_evaluation && !channel);
+        if (reference_evaluation) {
+            std::ofstream manifest(root / "evaluation-reference-sha256.csv");
+            manifest << "frame,path,sha256\n";
+            for (std::size_t i = 0; i < reference_paths.size(); ++i) {
+                require(reference_paths[i] == "identity" ||
+                            verification::file_sha256(reference_paths[i]) == reference_hashes[i],
+                        "Evaluation reference changed during audit");
+                manifest << i << ',' << quote(reference_paths[i]) << ',' << reference_hashes[i] << '\n';
+            }
+            finish(manifest);
+        }
         std::ofstream inputs(root / "inputs.csv");
         inputs << "frame,original_path,sha256\n";
         for (std::size_t i = 0; i < paths.size(); ++i) {
@@ -133,12 +233,16 @@ int main(int argc, char **argv) {
             write_series_geometry(root / "working", working, labels, *cold, pipeline_config);
         }
         std::ofstream source(root / "input-mode.json");
-        source
-            << "{\"cold_rgb_alignment\":" << (!frozen ? "true" : "false")
-            << ",\"working_geometry_supported\":"
-            << (cold ? (cold->geometry_supported ? "true" : "false") : "null")
-            << ",\"known_pose_bias_control\":" << (frozen && argc == 8 ? "true" : "false")
-            << ",\"reference_geometry_loaded\":false,\"originals_unchanged\":true,\"training_run\":false}\n";
+        source << "{\"cold_rgb_alignment\":" << (!frozen ? "true" : "false")
+               << ",\"working_geometry_supported\":"
+               << (cold ? (cold->geometry_supported ? "true" : "false") : "null")
+               << ",\"known_pose_bias_control\":" << (frozen && argc == 8 ? "true" : "false")
+               << ",\"reference_geometry_loaded\":" << (reference_evaluation ? "true" : "false")
+               << ",\"evaluation_only\":" << (reference_evaluation ? "true" : "false")
+               << ",\"candidate_poses_loaded\":" << (candidate_poses_loaded?"true":"false")
+               << ",\"originals_unchanged\":true,\"training_run\":false,"
+                  "\"field_context_measured_without_refitting\":"
+               << (deformed ? "true" : "false") << "}\n";
         finish(source);
         for (const auto &p : audit.pairs)
             if (p.required || p.assessable)

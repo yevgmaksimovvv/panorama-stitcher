@@ -1,6 +1,7 @@
 #include "panorama/detail/direct_patch.hpp"
 #include "panorama/series_direct_refinement.hpp"
 #include "reference_direct_patch.hpp"
+#include "panorama/codecs.hpp"
 #include <algorithm>
 #include <cmath>
 #include <iostream>
@@ -190,6 +191,73 @@ void convergence() {
         truth(r, .02);
     }
 }
+void luminance_equivalence() {
+    const Fixture f(true);
+    std::vector<FloatImage> images;
+    for (const auto &im : f.images) images.push_back(to_grayscale(im));
+    const auto rgb = refine_series_direct(f.images, f.edges, f.eligible, f.poses, 0, f.config);
+    const auto linear = refine_series_direct_luminance(images, f.edges, f.eligible, f.poses, 0, f.config);
+    require(rgb.fit.proposed == linear.fit.proposed && rgb.fit.initial_cost == linear.fit.initial_cost &&
+                rgb.fit.final_cost == linear.fit.final_cost && rgb.initial_normal == linear.initial_normal &&
+                rgb.initial_gradient == linear.initial_gradient,
+            "Unquantized luminance entry changed the legacy RGB objective or arithmetic");
+    images[1].pixels()[12] = -1;
+    rejects([&]{(void)refine_series_direct_luminance(images,f.edges,f.eligible,f.poses,0,f.config);});
+}
+void pyramid_real(const char *path) {
+    const auto photo=read_rgb8(path);
+    constexpr std::size_t width=353,height=273;
+    constexpr std::array<int,3> dx{0,11,23},dy{0,7,13};
+    require(photo.width>=width+23&&photo.height>=height+13,"Direct pyramid photograph too small");
+    std::vector<RgbImage> images;std::vector<Homography> poses;std::vector<SeriesEdge> edges;std::vector<std::uint8_t> eligible;
+    for(std::size_t f=0;f<3;++f){
+        RgbImage image{width,height,std::vector<std::uint8_t>(3*width*height)};
+        for(std::size_t y=0;y<height;++y)std::copy_n(photo.pixels.begin()+std::ptrdiff_t(3*((y+dy[f])*photo.width+dx[f])),3*width,image.pixels.begin()+std::ptrdiff_t(3*y*width));
+        images.push_back(std::move(image));poses.push_back({1,0,dx[f]+.9*f,0,1,dy[f]-.6*f,0,0,1});
+    }
+    for(std::size_t a=0;a<3;++a)for(std::size_t b=a+1;b<3;++b){SeriesEdge e;e.source=a;e.target=b;e.mandatory_pair_gates_passed=true;edges.push_back(e);eligible.push_back(1);}
+    SeriesDirectConfig config;config.sampling=DirectSampling::matched_footprint;
+    const auto result=refine_series_direct_pyramid(images,edges,eligible,poses,0,config);
+    require(result.improved_fit&&result.levels.size()==3&&result.proposed.size()==3&&result.proposed[0]==identity_homography,
+            "Real-photo direct pyramid failed to return a complete nonvacuous native proposal");
+    long double maximum=0;
+    for(std::size_t f=0;f<3;++f)for(unsigned y=0;y<=12;++y)for(unsigned x=0;x<=16;++x){
+        const long double px=-.5L+static_cast<long double>(width)*x/16,py=-.5L+static_cast<long double>(height)*y/12;
+        const auto &h=result.proposed[f];const auto z=h[6]*px+h[7]*py+h[8];
+        const auto ex=(h[0]*px+h[1]*py+h[2])/z-px-dx[f],ey=(h[3]*px+h[4]*py+h[5])/z-py-dy[f];
+        maximum=std::max(maximum,std::hypot(ex,ey));
+    }
+    for(const auto &level:result.levels){
+        double cost=level.refinement.fit.initial_cost;
+        for(const auto &step:level.refinement.fit.steps)if(step.accepted){require(step.cost<cost,"Pyramid level accepted a nondecreasing fitting step");cost=step.cost;}
+    }
+    std::cout<<"Odd-dimension real-photo pyramid: 4,2,1 / 663 independent native source positions / max "<<double(maximum)<<" px\n";
+    require(maximum<.25,"Pyramid lift or direct fit failed independent original-pixel accuracy");
+}
+void pyramid_support_graph() {
+    std::vector<RgbImage> images;std::vector<Homography> poses;std::vector<SeriesEdge> edges;
+    for(std::size_t f=0;f<3;++f){
+        RgbImage image{800,400,std::vector<std::uint8_t>(3*800*400)};
+        for(std::size_t y=0;y<400;++y)for(std::size_t x=0;x<800;++x){
+            const double xx=x+365*f;
+            const auto value=std::uint8_t(128+37*std::sin(.05*xx+.07*y)+29*std::cos(.11*xx-.04*y)+22*std::sin(.17*xx+.08*y));
+            for(unsigned c=0;c<3;++c)image.pixels[3*(y*800+x)+c]=value;
+        }
+        images.push_back(std::move(image));poses.push_back({1,0,365.*f,0,1,0,0,0,1});
+    }
+    for(std::size_t a=0;a<3;++a)for(std::size_t b=a+1;b<3;++b){SeriesEdge e;e.source=a;e.target=b;e.mandatory_pair_gates_passed=true;edges.push_back(e);}
+    const std::vector<std::uint8_t> eligible(3,1);SeriesDirectConfig config;config.maximum_iterations=0;
+    const auto result=refine_series_direct_pyramid(images,edges,eligible,poses,0,config);
+    const auto &coarse=result.levels.front().refinement;
+    require(coarse.fit.initial_cost>=0&&coarse.fit.matches>0&&coarse.selected_per_direction[2]==0&&coarse.selected_per_direction[3]==0,
+            "A missing long-range coarse overlap discarded an otherwise connected photometric graph");
+    require(coarse.samples.size()==6*config.columns*config.rows,"Weak-edge attempts disappeared from pyramid diagnostics");
+    const std::vector<std::uint8_t> disconnected{1,0,0};
+    const auto refused=refine_series_direct_pyramid(images,edges,disconnected,poses,0,config);
+    require(refused.levels.front().refinement.fit.initial_cost<0&&!refused.improved_fit,
+            "Disconnected camera gained support from damping or empty photometric constraints");
+    std::cout<<"Connected coarse support retained all cameras and zero-support long-range attempts\n";
+}
 void gradient(bool angular = false) {
     Fixture f(true);
     // Derivatives of bilinear interpolation are not unique AT integer knots.
@@ -331,7 +399,7 @@ void gradient_field_convergence() {
 } // namespace
 int main(int argc, char **argv) {
     try {
-        require(argc == 2, "Expected direct test name");
+        require(argc == 2 || (argc == 3 && std::string_view(argv[1]) == "pyramid_real"), "Expected direct test name [real photograph]");
         const std::string_view n = argv[1];
         if (n == "patch_oracle")
             patch_oracle();
@@ -341,6 +409,12 @@ int main(int argc, char **argv) {
             exact();
         else if (n == "convergence")
             convergence();
+        else if (n == "luminance_equivalence")
+            luminance_equivalence();
+        else if (n == "pyramid_real")
+            pyramid_real(argv[2]);
+        else if (n == "pyramid_support_graph")
+            pyramid_support_graph();
         else if (n == "gradient")
             gradient();
         else if (n == "invalid_budget")

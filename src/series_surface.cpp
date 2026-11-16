@@ -5,6 +5,17 @@
 #include <stdexcept>
 
 namespace panorama {
+SeriesSurfaceBounds source_mesh_surface_bounds(const ForwardSourceMesh &mesh) {
+    if(!mesh.certificate().injective || mesh.vertices().empty())
+        throw std::invalid_argument("Cannot bound an uncertified source mesh");
+    const auto first=mesh.vertices().front();
+    SeriesSurfaceBounds out{first.x,first.y,first.x,first.y};
+    for(auto p:mesh.vertices()) {
+        out.min_x=std::min(out.min_x,p.x);out.max_x=std::max(out.max_x,p.x);
+        out.min_y=std::min(out.min_y,p.y);out.max_y=std::max(out.max_y,p.y);
+    }
+    return out;
+}
 void validate_series_surface(const SeriesSurface &s) {
     if ((s.kind != SeriesSurfaceKind::planar && s.kind != SeriesSurfaceKind::cylindrical) ||
         !std::isfinite(s.principal.x) || !std::isfinite(s.principal.y) || !std::isfinite(s.focal) ||

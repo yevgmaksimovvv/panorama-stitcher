@@ -1,0 +1,255 @@
+#include "panorama/codecs.hpp"
+#include "panorama/native_image_geometry_io.hpp"
+#include "panorama/series_mesh_registration.hpp"
+#include "panorama/series_visualization.hpp"
+#include "panorama/series_photometry_visualization.hpp"
+#include "panorama/series_composition_visualization.hpp"
+#include <stb_image_write.h>
+#include <algorithm>
+#include <chrono>
+#include <cmath>
+#include <filesystem>
+#include <fstream>
+#include <iomanip>
+#include <iostream>
+#include <stdexcept>
+using namespace panorama;
+namespace fs = std::filesystem;
+void require(bool value, const char *message) { if (!value) throw std::runtime_error(message); }
+struct Capture { int x, y, quality; };
+constexpr std::array<Capture, 5> captures{{{16, 0, 70}, {0, 0, 0}, {32, 0, 10}, {8, 8, 95}, {24, 8, 40}}};
+double quantile(std::vector<double> values, double fraction) {
+    require(!values.empty(), "Empty independent geometry sample");
+    std::sort(values.begin(), values.end());
+    return values[std::size_t(fraction * (values.size() - 1))];
+}
+int main(int argc, char **argv) {
+    try {
+        require(argc == 3 || (argc == 4 && (std::string_view(argv[3]) == "--quality-only" ||
+                    std::string_view(argv[3]) == "--expect-colour-refusal")),
+                "Expected real photograph and evidence root [--quality-only|--expect-colour-refusal]");
+        const bool quality_only = argc == 4 && std::string_view(argv[3]) == "--quality-only";
+        const bool expect_refusal = argc == 4 && std::string_view(argv[3]) == "--expect-colour-refusal";
+        const auto photo = read_rgb8(argv[1]);
+        require(photo.width >= 352 && photo.height >= 272, "Mixed-quality real photograph too small");
+        const auto root = fs::path(argv[2]) / ("run-" + std::to_string(std::chrono::steady_clock::now().time_since_epoch().count()));
+        fs::create_directories(root / "input");
+        constexpr std::size_t width = 320, height = 256;
+        const auto base_x = (photo.width - 352) / 2, base_y = (photo.height - 272) / 2;
+        std::vector<RgbImage> images;
+        std::vector<std::string> names;
+        std::ofstream manifest(root / "input-qualities.csv");
+        manifest << "slot,crop_x,crop_y,jpeg_quality,oracle_annotation_only\n";
+        for (std::size_t f = 0; f < captures.size(); ++f) {
+            const auto c = captures[f];
+            RgbImage image{width, height, std::vector<std::uint8_t>(3 * width * height)};
+            for (std::size_t y = 0; y < height; ++y)
+                std::copy_n(photo.pixels.begin() + std::ptrdiff_t(3 * ((base_y + c.y + y) * photo.width + base_x + c.x)),
+                            3 * width, image.pixels.begin() + std::ptrdiff_t(3 * y * width));
+            const auto path = root / "input" / ("F" + std::to_string(f) + (c.quality ? ".jpg" : ".png"));
+            if (c.quality) {
+                require(stbi_write_jpg(path.string().c_str(), int(width), int(height), 3, image.pixels.data(), c.quality),
+                        "Cannot encode controlled JPEG input");
+                image = read_rgb8(path);
+            } else write_rgb_png(path, image);
+            names.push_back(fs::absolute(path).string());
+            images.push_back(std::move(image));
+            manifest << f << ',' << c.x << ',' << c.y << ',' << c.quality << ",true\n";
+        }
+        manifest.close();
+        std::vector<std::string_view> name_views;
+        for (const auto &name : names) name_views.push_back(name);
+        SeriesPipelineConfig initial_config;
+        initial_config.maximum_refinement_attempts = 0;
+        const auto callback = [](const SeriesPipelineProgress &p) {
+            std::cout << p.phase << ' ' << p.completed << '/' << p.total << ' ' << p.status << std::endl;
+        };
+        const auto initial = [&] {
+            if (!quality_only) return align_series(images, initial_config, callback);
+            SeriesPipelineResult known;
+            known.geometry_supported = known.initial.graph.accepted = true;
+            known.initial.graph.reference = 3;
+            known.status = "analytical_geometry_source_quality_component_control";
+            for (std::size_t f = 0; f < captures.size(); ++f) {
+                known.initial.frames.push_back({width, height});
+                auto h = identity_homography;
+                h[2] = captures[f].x - captures[3].x;
+                h[5] = captures[f].y - captures[3].y;
+                known.diagnostic_poses.push_back(h);
+            }
+            for (std::size_t a = 0; a < captures.size(); ++a)
+                for (std::size_t b = a + 1; b < captures.size(); ++b) {
+                    SeriesEdge edge; edge.source = a; edge.target = b;
+                    known.initial.edges.push_back(edge);
+                    known.protected_edges.push_back(1);
+                }
+            return known;
+        }();
+        const SeriesMeshRegistrationConfig native_config;
+        const auto native = [&] {
+            if (!quality_only) return register_series_source_meshes(images, initial, native_config, callback);
+            SeriesMeshRegistration known;
+            known.geometry_supported = true;
+            known.status = "known_geometry_component_control_not_image_derived";
+            return known;
+        }();
+        auto geometry = initial;
+        geometry.geometry_supported = native.geometry_supported;
+        geometry.status = native.status;
+        if (native.geometry_supported) geometry.rejection_reasons.clear();
+        else geometry.rejection_reasons.push_back(native.status);
+        if (native.audit.processing_completed) geometry.diagnostic_poses = native.audit.original_poses;
+        const auto meshes = native.uses_source_mesh ? std::span<const ForwardSourceMesh>(native.construction.meshes)
+                                                    : std::span<const ForwardSourceMesh>{};
+        const SeriesPhotometryConfig photo_config;
+        const auto colour = [&] {
+            if (!quality_only) return estimate_series_photometry(images, geometry, photo_config, {}, meshes);
+            SeriesPhotometry identity;
+            identity.supported = true;
+            identity.reference = identity.canonical_anchor = 3;
+            identity.status = "known_identity_colour_component_control_not_estimated";
+            for (const auto &image : images) {
+                SeriesColourFrame f;
+                f.native_measured = true;
+                f.measurements = width * height;
+                f.stable_key = rgb8_fingerprint(image);
+                f.canonical_quantization_sigma = .001;
+                f.matched_information_penalty = 1;
+                identity.frames.push_back(f);
+            }
+            return identity;
+        }();
+        SeriesCompositionConfig config;
+        config.projection = SeriesProjectionMode::planar;
+        config.pixel_support = PixelSupport::complete_pixels;
+        const auto quality = compose_series(images, geometry, colour, config, {}, meshes,
+                                             native.audit.processing_completed ? &native.audit : nullptr);
+        fs::create_directories(root / "result");
+        if (!quality_only) write_series_geometry(root / "result", images, name_views, initial, initial_config);
+        if (native.audit.processing_completed)
+            write_native_image_geometry(root / "result/native-geometry", images, native.audit.original_poses,
+                                         native.audit, native_config.audit);
+        if (!quality_only) write_series_photometry(root / "result/photometry", images, geometry, colour, photo_config);
+        write_series_composition(root / "result/composition", quality, images.size(), config);
+        std::ofstream state(root / "state.json");
+        state << std::boolalpha << "{\"known_geometry_identity_colour_component_only\":" << quality_only
+              << ",\"initial_geometry_supported\":" << initial.geometry_supported
+              << ",\"initial_graph_accepted\":" << initial.initial.graph.accepted
+              << ",\"native_geometry_supported\":" << native.geometry_supported
+              << ",\"native_status\":\"" << native.status << "\",\"colour_supported\":" << colour.supported
+              << ",\"colour_status\":\"" << colour.status << "\",\"composition_status\":\"" << quality.status
+              << "\",\"candidate_written\":" << series_panorama_permitted(quality) << "}\n";
+        state.close();
+        std::cout << "Mixed-quality pipeline " << root << ": " << native.status << ", " << colour.status
+                  << ", " << quality.status << std::endl;
+        require(native.geometry_supported, "Ordinary mixed-quality geometry was refused");
+        const auto reference = initial.initial.graph.reference;
+        std::ofstream geometry_oracle(root / "geometry-oracle.csv");
+        geometry_oracle << std::setprecision(17) << "slot,quality,samples,median_native_px,p95_native_px,maximum_native_px\n";
+        for (std::size_t f = 0; f < images.size(); ++f) {
+            std::vector<double> errors;
+            for (unsigned y = 0; y <= 20; ++y)
+                for (unsigned x = 0; x <= 20; ++x) {
+                    const Point2d p{-.5 + 16. * x, -.5 + 12.8 * y};
+                    const auto q = meshes.empty() ? project(geometry.diagnostic_poses[f], p) : meshes[f].original_to_reference(p);
+                    require(q.has_value(), "Mixed-quality source geometry lost its original domain");
+                    errors.push_back(std::hypot(q->x - p.x - captures[f].x + captures[reference].x,
+                                               q->y - p.y - captures[f].y + captures[reference].y));
+                }
+            const auto median = quantile(errors, .5), p95 = quantile(errors, .95);
+            geometry_oracle << f << ',' << captures[f].quality << ',' << errors.size() << ',' << median << ',' << p95
+                            << ',' << *std::max_element(errors.begin(), errors.end()) << '\n';
+            require(median <= native_config.audit.maximum_median_drift && p95 <= native_config.audit.maximum_p95_drift,
+                    "Mixed-quality geometry failed independent original-coordinate accuracy gates");
+        }
+        geometry_oracle.close();
+        if (expect_refusal) {
+            require(!colour.supported && !series_panorama_permitted(quality) &&
+                        !fs::exists(root / "result/composition/planar-panorama.png"),
+                    "Contradictory held-out colour was published as a supported panorama");
+            std::size_t witnesses = 0;
+            std::ofstream proof(root / "negative-colour-witness.csv");
+            proof << std::setprecision(17) << "edge,source,target,channel,training,validation,p95_source,p95_target,p95_limit,reason\n";
+            for (std::size_t e = 0; e < colour.edges.size(); ++e)
+                for (std::size_t c = 0; c < 3; ++c) {
+                    const auto &edge = colour.edges[e];
+                    const auto &fit = edge.channels[c];
+                    if (fit.reason != "contradictory_validation_residual") continue;
+                    require(fit.candidate_available && fit.training >= photo_config.fit.minimum_training &&
+                                fit.validation >= photo_config.fit.minimum_validation,
+                            "Negative colour control passed through missing observations instead of a measured contradiction");
+                    ++witnesses;
+                    proof << e << ',' << edge.source << ',' << edge.target << ',' << c << ',' << fit.training
+                          << ',' << fit.validation << ',' << fit.validation_p95_source << ',' << fit.validation_p95_target
+                          << ',' << fit.validation_p95_limit << ',' << fit.reason << '\n';
+                }
+            require(witnesses > 0, "Negative control has no measured held-out colour contradiction");
+            auto review_config = config;
+            review_config.colour_policy = SeriesColourPolicy::original_colours_for_review;
+            const auto review = compose_series(images, geometry, colour, review_config, {}, meshes, &native.audit);
+            require(!series_panorama_permitted(review), "Original-colour review bypassed strict publication");
+            write_series_composition(root / "result/colour-refusal-review", review, images.size(), review_config);
+            std::cout << "Measured colour contradiction retained; original-RGB review status " << review.status << std::endl;
+            return 0;
+        }
+        if (!colour.supported) {
+            auto raw_config = photo_config;
+            raw_config.require_native_correspondences = false;
+            const auto raw_colour = estimate_series_photometry(images, geometry, raw_config, {}, meshes);
+            write_series_photometry(root / "result/fixed-overlap-colour-ablation", images, geometry, raw_colour, raw_config);
+            std::cout << "Fixed-overlap colour ablation: " << raw_colour.status << std::endl;
+        }
+        require(colour.supported && series_panorama_permitted(quality),
+                "Ordinary mixed-quality pipeline did not produce a verified candidate");
+        config.quality_aware = false;
+        const auto disabled = compose_series(images, geometry, colour, config, {}, meshes,
+            native.audit.processing_completed ? &native.audit : nullptr);
+        write_series_composition(root / "result/quality-disabled", disabled, images.size(), config);
+        require(series_panorama_permitted(disabled), "Quality ablation changed strict panorama permission");
+        require(disabled.coverage.pixels == quality.coverage.pixels, "Quality selection changed source coverage");
+        long double a = 0, b = 0, overlap_a = 0, overlap_b = 0;
+        std::size_t samples = 0, overlap_samples = 0, false_observed = 0;
+        std::array<std::size_t, 5> primary_counts{};
+        for (std::size_t y = 0; y < quality.panorama.height; ++y)
+            for (std::size_t x = 0; x < quality.panorama.width; ++x) {
+                const auto p = y * quality.panorama.width + x;
+                if (quality.source_index[p] == 255) continue;
+                const auto wx = quality.origin_x + static_cast<long long>(x), wy = quality.origin_y + static_cast<long long>(y);
+                std::size_t observers = 0;
+                bool clean_available = false;
+                for (const auto &capture : captures) {
+                    const auto xx = wx - capture.x + captures[reference].x, yy = wy - capture.y + captures[reference].y;
+                    if (xx >= 0 && xx < 320 && yy >= 0 && yy < 256) {
+                        ++observers;
+                        clean_available |= capture.quality == 0;
+                    }
+                }
+                if (!observers) { ++false_observed; continue; }
+                const auto px = static_cast<long long>(base_x) + captures[reference].x + wx;
+                const auto py = static_cast<long long>(base_y) + captures[reference].y + wy;
+                require(px >= 0 && py >= 0 && px < static_cast<long long>(photo.width) && py < static_cast<long long>(photo.height),
+                        "Mixed-quality truth lookup left the original real photograph");
+                ++primary_counts[quality.source_index[p]];
+                for (unsigned channel = 0; channel < 3; ++channel) {
+                    const auto truth = srgb_to_linear(photo.pixels[3 * (std::size_t(py) * photo.width + std::size_t(px)) + channel] / 255.);
+                    const auto qa = quality.linear_rgb[p][channel] - truth, qb = disabled.linear_rgb[p][channel] - truth;
+                    a += qa * qa; b += qb * qb; ++samples;
+                    if (observers >= 2 && clean_available) { overlap_a += qa * qa; overlap_b += qb * qb; ++overlap_samples; }
+                }
+            }
+        require(samples && overlap_samples, "Mixed-quality oracle has no measured real-photo overlap");
+        std::ofstream comparison(root / "quality-oracle.csv");
+        comparison << std::setprecision(17) << "quality_linear_mse,disabled_linear_mse,clean_overlap_quality_mse,clean_overlap_disabled_mse,channels,clean_overlap_channels,observed_outside_true_union\n"
+                   << double(a / samples) << ',' << double(b / samples) << ',' << double(overlap_a / overlap_samples)
+                   << ',' << double(overlap_b / overlap_samples) << ',' << samples << ',' << overlap_samples << ',' << false_observed << '\n';
+        comparison.close();
+        std::ofstream owners(root / "primary-quality-counts.csv");
+        owners << "slot,jpeg_quality,primary_pixels\n";
+        for (std::size_t f = 0; f < 5; ++f) owners << f << ',' << captures[f].quality << ',' << primary_counts[f] << '\n';
+        owners.close();
+        std::cout << "Independent mixed-quality linear MSE aware/off: " << double(a / samples) << '/' << double(b / samples)
+                  << "; clean-overlap " << double(overlap_a / overlap_samples) << '/' << double(overlap_b / overlap_samples) << std::endl;
+        require(a <= b + 1e-12L * samples && overlap_a <= overlap_b + 1e-12L * overlap_samples,
+                "Adaptive source quality worsened the real-photo JPEG control versus the explicit ablation");
+    } catch (const std::exception &e) { std::cerr << e.what() << '\n'; return 1; }
+}

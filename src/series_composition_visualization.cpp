@@ -2,6 +2,7 @@
 #include "panorama/codecs.hpp"
 #include "panorama/detail/raster_canvas.hpp"
 #include "panorama/framing.hpp"
+#include "panorama/mesh_io.hpp"
 #include <algorithm>
 #include <cmath>
 #include <fstream>
@@ -21,6 +22,8 @@ void write_series_composition(const std::filesystem::path &output, const SeriesC
     const auto area = r.completed ? checked_area(r.panorama.width, r.panorama.height) : 0;
     if (!r.source_deformations.empty() && r.source_deformations.size() != frames)
         throw std::invalid_argument("Local deformation slots differ from original input frames");
+    if(!r.source_meshes.empty() && r.source_meshes.size()!=frames)
+        throw std::invalid_argument("Source mesh slots differ from original input frames");
     std::size_t deformed_sources = 0;
     for (const auto &d : r.source_deformations)
         if (d) {
@@ -33,6 +36,10 @@ void write_series_composition(const std::filesystem::path &output, const SeriesC
                         r.linear_rgb.size() != area || r.coverage.width != r.panorama.width ||
                         r.coverage.height != r.panorama.height || r.coverage.pixels.size() != 3 * area))
         throw std::invalid_argument("Incomplete original-source/float composition provenance");
+    if(r.completed&&!r.source_poses.empty()){
+        if(r.source_poses.size()!=frames)throw std::invalid_argument("Owned global pose slots differ from source frames");
+        for(const auto &h:r.source_poses)for(auto v:h)if(!std::isfinite(v))throw std::invalid_argument("Nonfinite owned global source pose");
+    }
     double display_min = 0, display_max = 1;
     std::size_t outside_values = 0;
     for (std::size_t p = 0; p < area; ++p) {
@@ -52,8 +59,12 @@ void write_series_composition(const std::filesystem::path &output, const SeriesC
     }
     const auto display_gain = 1 / (display_max - display_min), display_bias = -display_min * display_gain;
     fs::create_directories(output);
-    const bool permitted = !r.original_colours_for_review && r.completed && r.seam_supported &&
-                           r.graph_converged && !r.conflicting_seam_edges && !r.unknown_seam_edges;
+    if(!r.source_meshes.empty()) write_source_meshes(output/"source-mesh",r.source_meshes);
+    if(r.completed&&!r.source_poses.empty()){
+        std::ofstream poses(output/"source-poses.csv");poses<<std::setprecision(17)<<"source,h0,h1,h2,h3,h4,h5,h6,h7,h8\n";
+        for(std::size_t f=0;f<r.source_poses.size();++f){poses<<f;for(auto v:r.source_poses[f])poses<<','<<v;poses<<'\n';}poses.close();if(!poses)throw std::runtime_error("Cannot write owned global source poses");
+    }
+    const bool permitted = series_panorama_permitted(r);
     std::optional<PixelRectangle> frame;
     std::vector<std::size_t> frame_sources(frames);
     if (permitted) {
@@ -83,6 +94,13 @@ void write_series_composition(const std::filesystem::path &output, const SeriesC
     json << std::setprecision(17) << "{\"implementation\":\"own C++20\",\"source_frames\":" << frames
          << ",\"status\":\"" << r.status << "\",\"completed\":" << (r.completed ? "true" : "false")
          << ",\"seam_supported\":" << (r.seam_supported ? "true" : "false")
+         << ",\"review_atlas_optimized\":" << (r.review_atlas_optimized ? "true" : "false")
+         << ",\"forced_native_border_conflicts\":" << r.forced_native_border_conflicts.size()
+         << ",\"source_mesh_slots\":" << r.source_meshes.size()
+         << ",\"owned_global_pose_slots\":"<<r.source_poses.size()
+         << ",\"native_geometry_checked\":"<<(r.native_geometry_checked?"true":"false")
+         << ",\"native_geometry_supported\":"<<(r.native_geometry_supported?"true":"false")
+         << ",\"native_geometry_review\":"<<(r.native_geometry_review?"true":"false")
          << ",\"original_colours_for_review\":" << (r.original_colours_for_review ? "true" : "false")
          << ",\"locally_deformed_sources\":" << deformed_sources << ",\"source_pixel_support\":\""
          << (r.pixel_support == PixelSupport::complete_pixels ? "complete_pixels" : "sample_centres") << '"'
@@ -94,10 +112,10 @@ void write_series_composition(const std::filesystem::path &output, const SeriesC
          << ",\"convex_review_fine_label_optimum_claimed\":false"
          << ",\"proved_estimated_coverage_gap_edges\":" << r.coverage_gaps.size()
          << ",\"coverage_gaps_are_not_certified_joins\":true"
-         << ",\"review_risk_map_required\":" << (r.original_colours_for_review ? "true" : "false")
+         << ",\"review_risk_map_required\":" << (!r.review_risk.empty() ? "true" : "false")
          << ",\"review_risk_bits\":{\"single_view\":1,\"uncalibrated_colour\":2,\"rgb_disagreement\":4,"
             "\"unverified_geometry\":8,\"mixed_observations\":16,\"unverified_detail_ranking\":32,"
-            "\"estimated_coverage_gap\":64}"
+            "\"estimated_coverage_gap\":64,\"forced_native_border_conflict\":128}"
          << ",\"local_geometry_independently_certified\":false"
          << ",\"cross_frame_information_ranking_abstained\":"
          << (r.original_colours_for_review ? "true" : "false")
@@ -176,8 +194,12 @@ void write_series_composition(const std::filesystem::path &output, const SeriesC
          << ",\"source_quality_complete_pixels\":" << r.source_quality_complete_pixels
          << ",\"source_quality_abstained_overlap_pixels\":" << r.source_quality_abstained_overlap_pixels
          << ",\"source_quality_unknown_is_good\":false"
+         << ",\"source_quality_change_policy\":\"shared_detail_multiview_or_explanatory_pair_v3\""
          << ",\"quality_aware_source_choice\":" << (config.quality_aware ? "true" : "false")
          << ",\"quality_repair_adopted\":" << (r.quality_repair_adopted ? "true" : "false")
+         << ",\"quality_repair_converged\":" << (r.quality_repair_converged ? "true" : "false")
+         << ",\"quality_repair_budget_limited\":" << (r.quality_repair_budget_limited ? "true" : "false")
+         << ",\"maximum_quality_rounds\":" << config.maximum_quality_rounds
          << ",\"quality_repair_status\":\"" << r.quality_repair_status << '"'
          << ",\"quality_repair_eligible_pixels\":" << r.quality_repair_eligible_pixels
          << ",\"quality_repair_changed_pixels\":" << r.quality_repair_changed_pixels
@@ -299,23 +321,36 @@ void write_series_composition(const std::filesystem::path &output, const SeriesC
             throw std::runtime_error("Cannot save original convex handoff provenance");
     }
     if (!r.coverage_gaps.empty()) {
-        std::ofstream rows(output / "coverage-gap-proofs.csv");
+        const bool mesh_proofs=!r.source_meshes.empty();
+        std::ofstream rows(output / (mesh_proofs?"coverage-gap-mesh-proofs.csv":"coverage-gap-proofs.csv"));
         rows << std::setprecision(17)
-             << "first,second,begin,end,intervals,source,min_u,max_u,min_v,max_v,outside_side\n";
+             << (mesh_proofs?"first,second,begin,end,intervals,source,normal_x,normal_y,support_upper,minimum_projection,maximum_projection\n":
+                             "first,second,begin,end,intervals,source,min_u,max_u,min_v,max_v,outside_side\n");
         for (const auto &g : r.coverage_gaps)
             for (std::size_t f = 0; f < g.proof.sources.size(); ++f) {
                 const auto &s = g.proof.sources[f];
                 rows << g.first << ',' << g.second << ',' << g.proof.begin << ',' << g.proof.end << ','
-                     << g.proof.intervals << ',' << f << ',' << s.min_u << ',' << s.max_u << ',' << s.min_v
-                     << ',' << s.max_v << ',' << s.outside_side << '\n';
+                     << g.proof.intervals << ',' << f;
+                if(mesh_proofs) {
+                    if(!s.separating_plane)throw std::invalid_argument("Mesh gap export lost its complete separating witness");
+                    const auto&p=*s.separating_plane;
+                    rows<<','<<p.normal.x<<','<<p.normal.y<<','<<p.upper_bound<<','<<s.minimum_projection<<','<<s.maximum_projection<<'\n';
+                } else rows<<','<<s.min_u<<','<<s.max_u<<','<<s.min_v<<','<<s.max_v<<','<<s.outside_side<<'\n';
             }
         rows.close();
         if (!rows)
             throw std::runtime_error("Cannot save all-source interval proof");
     }
-    if (r.original_colours_for_review) {
+    if(!r.forced_native_border_conflicts.empty()) {
+        std::ofstream joins(output/"forced-native-border-conflicts.csv");
+        joins<<std::setprecision(17)<<"first,second,first_source,second_source,ax,ay,bx,by,measured,excess,cross_jump\n";
+        for(const auto&j:r.forced_native_border_conflicts)
+            joins<<j.first<<','<<j.second<<','<<j.first_source<<','<<j.second_source<<','<<j.first_original.x<<','<<j.first_original.y<<','<<j.second_original.x<<','<<j.second_original.y<<','<<j.measured<<','<<j.excess<<','<<j.cross_jump<<'\n';
+        joins.close();if(!joins)throw std::runtime_error("Cannot save immutable native border conflict ledger");
+    }
+    if (r.original_colours_for_review || !r.coverage_gaps.empty() || !r.convex_handoffs.empty() || !r.forced_native_border_conflicts.empty()) {
         if (r.review_risk.size() != area)
-            throw std::invalid_argument("Original-colour review omitted mandatory risk map");
+            throw std::invalid_argument("Source reconstruction omitted its mandatory risk map");
         auto bits = r.panorama, overlay = r.panorama;
         for (std::size_t p = 0; p < area; ++p) {
             for (std::size_t c = 0; c < 3; ++c)
@@ -323,7 +358,8 @@ void write_series_composition(const std::filesystem::path &output, const SeriesC
             if (!r.review_risk[p])
                 continue;
             const std::array<unsigned, 3> colour =
-                (r.review_risk[p] & 64)   ? std::array<unsigned, 3>{255, 0, 255}
+                (r.review_risk[p] & 128)  ? std::array<unsigned, 3>{255, 50, 30}
+                : (r.review_risk[p] & 64) ? std::array<unsigned, 3>{255, 0, 255}
                 : (r.review_risk[p] & 16) ? std::array<unsigned, 3>{0, 230, 255}
                 : (r.review_risk[p] & 4)  ? std::array<unsigned, 3>{255, 120, 0}
                                           : std::array<unsigned, 3>{60, 130, 220};
@@ -491,13 +527,20 @@ void write_series_composition(const std::filesystem::path &output, const SeriesC
     Canvas sheet(1800, 1050);
     sheet.rectangle(0, 0, 1800, 100, ink);
     sheet.text(24, 20, "MULTIFRAME COMPOSITION / OWN C++ / ORIGINAL RGB SOURCES", 3, white);
+    const bool safe_seams = r.seam_supported && !r.conflicting_seam_edges && !r.unknown_seam_edges;
+    const std::string qualification = permitted ? " / SEAM GATES PASS"
+        : !safe_seams ? " / REFUSED SEAM CANDIDATE"
+        : r.native_geometry_review ? " / GEOMETRY REVIEW / SEAM GATES PASS"
+        : r.original_colours_for_review ? " / ORIGINAL COLOUR REVIEW" : " / REFUSED QUALIFICATION";
     sheet.text(24, 66,
                "FRAMES " + std::to_string(frames) + (cylindrical ? " / CYLINDRICAL" : " / PLANAR") +
-                   (permitted ? " / SEAM GATES PASS" : " / REFUSED SEAM CANDIDATE") +
+                   qualification +
                    " / NOT A 360 DEGREE SPHERE",
                2, white);
     sheet.text(24, 124, "BEFORE / COMMON COLOUR CHECKERBOARD", 2);
-    sheet.text(924, 124, permitted ? "PANORAMA / GUARDED SEAMS" : "REFUSED CANDIDATE / DO NOT PUBLISH", 2);
+    sheet.text(924, 124, permitted ? "PANORAMA / GUARDED SEAMS"
+        : safe_seams && r.native_geometry_review ? "REVIEW / GEOMETRY UNCONFIRMED"
+        : "REFUSED CANDIDATE / DO NOT PUBLISH", 2);
     sheet.fit(r.checkerboard, 24, 158, 850, 360, true);
     sheet.fit(r.panorama, 924, 158, 850, 360, true);
     sheet.text(24, 548, "SEAMS / GREEN TESTED / RED CONFLICT / ORANGE UNKNOWN", 2);

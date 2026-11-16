@@ -34,6 +34,8 @@ void validate_image(const FloatImage &image) {
 }
 } // namespace
 void validate_oriented_config(const OrientedConfig &c) {
+    if (c.descriptor != OrientedDescriptor::intensity_patch && c.descriptor != OrientedDescriptor::gradient_histogram)
+        throw std::invalid_argument("Invalid oriented descriptor kind");
     if (c.scales.empty() || c.scales.size() > 4 || c.scales.front() != 1 || c.maximum_detections < 4 ||
         c.maximum_detections > 1000 || c.patch_radius < 4 || c.patch_radius > 32 || !std::isfinite(c.minimum_stddev) ||
         c.minimum_stddev <= 0 || c.minimum_stddev > 0.5 || !std::isfinite(c.grouping_radius) ||
@@ -151,6 +153,7 @@ OrientedFeatures extract_oriented_features(const FloatImage &input, const Orient
     validate_oriented_config(c);
     validate_image(input);
     OrientedFeatures result;
+    result.descriptor = c.descriptor;
     const auto margin = static_cast<std::size_t>(std::ceil(std::sqrt(2.0) * c.patch_radius)) + 3;
     std::size_t total_pixels = 0;
     for (auto s : c.scales) {
@@ -200,9 +203,18 @@ OrientedFeatures extract_oriented_features(const FloatImage &input, const Orient
                 result.rejected.push_back({detection, 0, "no_orientation"});
             for (auto angle : angles) {
                 const auto patch = sample_canonical_patch(smooth, p.x, p.y, angle, c.patch_radius, c.minimum_stddev);
-                if (patch)
-                    result.descriptors.push_back({group, detection, x, y, scale, angle, *patch});
-                else
+                if (patch) {
+                    OrientedPatch descriptor{group, detection, x, y, scale, angle, *patch};
+                    if (c.descriptor == OrientedDescriptor::gradient_histogram) {
+                        const auto gradient = sample_gradient_descriptor(gradients, p.x, p.y, angle, c.patch_radius);
+                        if (!gradient) {
+                            result.rejected.push_back({detection, angle, "unobservable_gradient_descriptor"});
+                            continue;
+                        }
+                        descriptor.gradient = *gradient;
+                    }
+                    result.descriptors.push_back(descriptor);
+                } else
                     result.rejected.push_back({detection, angle, "low_contrast_or_boundary"});
             }
         }
@@ -216,6 +228,10 @@ OrientedFeatures extract_oriented_features(const FloatImage &input, const Orient
 OrientedMatches match_oriented_features(const OrientedFeatures &a, const OrientedFeatures &b,
                                         const MatchConfig &config) {
     validate_match_config(config);
+    if (a.descriptor != b.descriptor ||
+        (a.descriptor != OrientedDescriptor::intensity_patch && a.descriptor != OrientedDescriptor::gradient_histogram))
+        throw std::invalid_argument("Oriented descriptor kinds differ or are invalid");
+    const bool gradient = a.descriptor == OrientedDescriptor::gradient_histogram;
     const auto n = a.groups.size(), m = b.groups.size();
     if (n > 1000 || m > 1000 || a.descriptors.size() > 2000 || b.descriptors.size() > 2000 ||
         (!a.descriptors.empty() && b.descriptors.size() > matching_pair_budget / a.descriptors.size()))
@@ -225,8 +241,9 @@ OrientedMatches match_oriented_features(const OrientedFeatures &a, const Oriente
             if (d.group >= features->groups.size())
                 throw std::invalid_argument("Oriented descriptor group outside set");
             double norm = 0;
-            for (auto v : d.patch.values) {
-                if (!std::isfinite(v))
+            const auto vector = gradient ? std::span<const float>(d.gradient.values) : std::span<const float>(d.patch.values);
+            for (auto v : vector) {
+                if (!std::isfinite(v) || (gradient && v < 0))
                     throw std::invalid_argument("Non-finite oriented vector");
                 norm += static_cast<double>(v) * v;
             }
@@ -244,8 +261,10 @@ OrientedMatches match_oriented_features(const OrientedFeatures &a, const Oriente
             const auto &x = a.descriptors[i];
             const auto &y = b.descriptors[j];
             double square = 0;
-            for (std::size_t k = 0; k < 81; ++k) {
-                const double d = static_cast<double>(x.patch.values[k]) - y.patch.values[k];
+            const auto av = gradient ? std::span<const float>(x.gradient.values) : std::span<const float>(x.patch.values),
+                       bv = gradient ? std::span<const float>(y.gradient.values) : std::span<const float>(y.patch.values);
+            for (std::size_t k = 0; k < av.size(); ++k) {
+                const double d = static_cast<double>(av[k]) - bv[k];
                 square += d * d;
             }
             auto &best = cells[x.group * m + y.group];

@@ -329,6 +329,24 @@ void unknown() {
 }
 void binding() {
     Fixture f;
+    f.photometry.sampling_poses = f.geometry.diagnostic_poses;
+    require(f.run().completed, "Measured identity calibration lost native geometry binding");
+    auto stale = f;
+    stale.geometry.diagnostic_poses[0][2] += .25;
+    rejects([&] { (void)stale.run(); });
+    stale = f;
+    stale.composition.source_deformations.resize(5);
+    require(stale.run().completed, "Empty and all-null nonlinear source slots differ");
+    LocalDeformation field;
+    field.radius = .3;
+    field.centres = {{.5, .5}};
+    field.coefficients = {{.001, 0}};
+    require(certify_local_deformation(field), "Native binding control must be injective");
+    stale.composition.source_deformations[0] = field;
+    rejects([&] { (void)stale.run(); });
+    stale.photometry.source_deformations = stale.composition.source_deformations;
+    stale.photometry.sampling_geometry = "deformed_series_poses";
+    require(stale.run().completed, "Bound analytical nonlinear calibration refused at native render");
     auto mixed = f;
     mixed.composition.convex_handoffs.push_back({});
     require(!mixed.run().completed &&

@@ -1,0 +1,84 @@
+{
+  "source_url": "https://hugin.sourceforge.io/tutorials/multi-row/en.shtml",
+  "author": "Terry Duell",
+  "published": "April 2008",
+  "retrieved_at": "2026-11-16T12:55:04+03:00",
+  "role": "development photographs; not a sealed held-out set; not a 360-degree sequence",
+  "source_description": "Two handheld rows, auto exposure, small camera translation/parallax reported by author",
+  "provider_jpeg_resolution": [
+    600,
+    450
+  ],
+  "our_resizing_performed": false,
+  "published_images": [
+    "p986.jpg",
+    "p987.jpg",
+    "p988.jpg",
+    "p989.jpg",
+    "p990.jpg",
+    "p991.jpg",
+    "p992.jpg",
+    "p993.jpg"
+  ],
+  "available_images": [
+    "p986.jpg",
+    "p987.jpg",
+    "p989.jpg",
+    "p990.jpg",
+    "p991.jpg",
+    "p992.jpg",
+    "p993.jpg"
+  ],
+  "unavailable_before_estimation": [
+    "p988.jpg"
+  ],
+  "unavailable_reason": "HTTP 403 from official public image URL, including bounded retry; no replacement or fabricated image",
+  "input_selection_policy": "All successfully downloaded published originals; missing file declared BEFORE any algorithm outcome",
+  "files": [
+    {
+      "path": "data/series/local/hugin-melbourne-200804/p986.jpg",
+      "url": "https://hugin.sourceforge.io/tutorials/multi-row/p986.jpg",
+      "bytes": 55294,
+      "sha256": "27f4aa39d601b2332ff31afe326376fd338e374fd725ed049731ce779935369b"
+    },
+    {
+      "path": "data/series/local/hugin-melbourne-200804/p987.jpg",
+      "url": "https://hugin.sourceforge.io/tutorials/multi-row/p987.jpg",
+      "bytes": 62319,
+      "sha256": "cb3eb68bd98d0ee9a659b3122a717b1138cc5cbf722907a8265573b608867cb3"
+    },
+    {
+      "path": "data/series/local/hugin-melbourne-200804/p989.jpg",
+      "url": "https://hugin.sourceforge.io/tutorials/multi-row/p989.jpg",
+      "bytes": 95166,
+      "sha256": "1aa0f061c41d44ce70fe3d30383bb3a67a8c50f1ccec6812060bcbae56626937"
+    },
+    {
+      "path": "data/series/local/hugin-melbourne-200804/p990.jpg",
+      "url": "https://hugin.sourceforge.io/tutorials/multi-row/p990.jpg",
+      "bytes": 86725,
+      "sha256": "5fa2faf5a2ff3a042cda69ac453acf689ca505fef5a714c1af40f8ec9050ceb6"
+    },
+    {
+      "path": "data/series/local/hugin-melbourne-200804/p991.jpg",
+      "url": "https://hugin.sourceforge.io/tutorials/multi-row/p991.jpg",
+      "bytes": 92279,
+      "sha256": "392114b9efd788dad82ffa806a69001a500cd82ff29227c75123e69ac9a36de5"
+    },
+    {
+      "path": "data/series/local/hugin-melbourne-200804/p992.jpg",
+      "url": "https://hugin.sourceforge.io/tutorials/multi-row/p992.jpg",
+      "bytes": 96266,
+      "sha256": "356bbd61280491e2daac71d27e129b76f6a5477fb17eb341032a1479e5ada1f1"
+    },
+    {
+      "path": "data/series/local/hugin-melbourne-200804/p993.jpg",
+      "url": "https://hugin.sourceforge.io/tutorials/multi-row/p993.jpg",
+      "bytes": 100093,
+      "sha256": "3a35388be57b79754066df6629f83d2457bd6cdfd4de2e5c44c92f35bda19423"
+    }
+  ],
+  "algorithms_from_Hugin_used": false,
+  "raw_data_in_git": false,
+  "original_camera_sensor_resolution_claimed": false
+}

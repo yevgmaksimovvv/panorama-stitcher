@@ -1,8 +1,11 @@
+#include "json_root_flag.hpp"
 #include "native_probe_io.hpp"
 #include "pair_support.hpp"
+#include "reference_deformed_geometry.hpp"
 #include "sha256.hpp"
 #include <algorithm>
 #include <array>
+#include <chrono>
 #include <iomanip>
 #include <iostream>
 #include <limits>
@@ -20,6 +23,30 @@ using Matrix = std::array<Real, 9>;
 struct Point {
     Real x = 0, y = 0;
 };
+struct Camera {
+    std::size_t width = 0, height = 0;
+    Real fx = 0, fy = 0, cx = 0, cy = 0;
+    Matrix rotation{};
+};
+std::optional<Point> camera_map(const Camera &a, const Camera &b, Point p) {
+    if (p.x < -.5L || p.y < -.5L || p.x > a.width - .5L || p.y > a.height - .5L)
+        return {};
+    const std::array<Real, 3> native{(p.x - a.cx) / a.fx, (p.y - a.cy) / a.fy, 1};
+    std::array<Real, 3> world{}, target{};
+    for (unsigned r = 0; r < 3; ++r)
+        for (unsigned c = 0; c < 3; ++c)
+            world[r] += a.rotation[3 * r + c] * native[c];
+    for (unsigned r = 0; r < 3; ++r)
+        for (unsigned c = 0; c < 3; ++c)
+            target[r] += b.rotation[3 * c + r] * world[c];
+    if (!(target[2] > 0))
+        return {};
+    const Point q{b.fx * target[0] / target[2] + b.cx, b.fy * target[1] / target[2] + b.cy};
+    if (!std::isfinite(q.x) || !std::isfinite(q.y) || q.x < -.5L || q.y < -.5L || q.x > b.width - .5L ||
+        q.y > b.height - .5L)
+        return {};
+    return q;
+}
 Real distance(Point a, Point b = {}) { return std::hypot(a.x - b.x, a.y - b.y); }
 Point projected(const Matrix &m, Point p) {
     const auto z = m[6] * p.x + m[7] * p.y + m[8];
@@ -72,7 +99,7 @@ std::array<Real, 256> table() {
     }
     return lut;
 }
-Real sample(const RgbImage &image, Point p) {
+Real sample(const RgbImage &image, Point p, std::optional<std::size_t> channel = {}) {
     static const auto lut = table();
     require(std::isfinite(p.x) && std::isfinite(p.y) && p.x >= 0 && p.y >= 0 && p.x <= image.width - 1 &&
                 p.y <= image.height - 1,
@@ -84,8 +111,9 @@ Real sample(const RgbImage &image, Point p) {
         for (std::size_t dx = 0; dx < 2; ++dx) {
             const auto q =
                 3 * (std::min(y + dy, image.height - 1) * image.width + std::min(x + dx, image.width - 1));
-            const auto gray = .2126L * lut[image.pixels[q]] + .7152L * lut[image.pixels[q + 1]] +
-                              .0722L * lut[image.pixels[q + 2]];
+            const auto gray = channel ? lut[image.pixels[q + *channel]]
+                                      : .2126L * lut[image.pixels[q]] + .7152L * lut[image.pixels[q + 1]] +
+                                            .0722L * lut[image.pixels[q + 2]];
             value += (dx ? u : 1 - u) * (dy ? v : 1 - v) * gray;
         }
     return value;
@@ -93,17 +121,18 @@ Real sample(const RgbImage &image, Point p) {
 struct PatchCheck {
     Real distance = -1, source_stddev = 0, target_stddev = 0;
 };
-PatchCheck patch_distance(const RgbImage &a, const RgbImage &b, Point centre, const Matrix &h, Point shift,
-                          std::size_t radius) {
+template <class Mapper>
+PatchCheck mapped_patch_distance(const RgbImage &a, const RgbImage &b, Point centre, const Mapper &map,
+                                 Point shift, std::size_t radius, std::optional<std::size_t> channel = {}) {
     std::vector<Real> x, y;
     for (int dy = -int(radius); dy <= int(radius); ++dy)
         for (int dx = -int(radius); dx <= int(radius); ++dx) {
             const Point p{centre.x + dx, centre.y + dy};
-            auto q = projected(h, p);
+            auto q = map(p);
             q.x += shift.x;
             q.y += shift.y;
-            x.push_back(sample(a, p));
-            y.push_back(sample(b, q));
+            x.push_back(sample(a, p, channel));
+            y.push_back(sample(b, q, channel));
         }
     const auto ma = std::accumulate(x.begin(), x.end(), Real{}) / x.size(),
                mb = std::accumulate(y.begin(), y.end(), Real{}) / y.size();
@@ -124,6 +153,10 @@ PatchCheck patch_distance(const RgbImage &a, const RgbImage &b, Point centre, co
     }
     result.distance = std::sqrt(error);
     return result;
+}
+PatchCheck patch_distance(const RgbImage &a, const RgbImage &b, Point centre, const Matrix &h, Point shift,
+                          std::size_t radius) {
+    return mapped_patch_distance(a, b, centre, [&](Point p) { return projected(h, p); }, shift, radius);
 }
 Table observations(const fs::path &path) {
     require(fs::file_size(path) <= 64'000'000, "Independent native observations budget exceeded");
@@ -199,7 +232,15 @@ Real percentile(std::vector<Real> values, Real q) {
     return values[std::size_t(q * (values.size() - 1))];
 }
 void verify(const fs::path &root, const fs::path &output) {
+    require(!fs::exists(root / "source-mesh") && !fs::exists(root / "sampling.csv"),
+            "This legacy point/H/RBF verifier cannot certify mesh/common-footprint observations");
     require(!fs::exists(output), "Independent native verification output already exists");
+    std::ifstream state_file(root / "metrics.json");
+    const std::string state((std::istreambuf_iterator<char>(state_file)), {});
+    const bool camera_mode = state.find("\"source_camera_warp\"") != std::string::npos &&
+                             verification::json_root_flag(state, "source_camera_warp");
+    require(camera_mode == fs::exists(root / "source-cameras.csv"),
+            "Native oracle camera snapshot is missing or contradicts declared source maps");
     const auto config = csv(root / "config.csv", 15), sources = csv(root / "sources.csv", 4),
                inputs = csv(root / "inputs.csv", 3), matrices = csv(root / "poses.csv", 10),
                pairs = csv(root / "pairs.csv", 17), data = observations(root / "observations.csv");
@@ -207,6 +248,21 @@ void verify(const fs::path &root, const fs::path &output) {
                 sources.size() >= 2 && sources.size() <= 15,
             "Independent native source arrays differ");
     const auto &c = config[0];
+    std::size_t inverse_iterations = 64;
+    if (fs::exists(root / "inverse-work.csv")) {
+        const auto work = csv(root / "inverse-work.csv", 1);
+        require(work.size() == 1 && index(work[0][0]) >= 1 && index(work[0][0]) <= 256,
+                "Independent native oracle refused invalid inverse work budget");
+        inverse_iterations = index(work[0][0]);
+    }
+    std::optional<std::size_t> channel;
+    if (fs::exists(root / "appearance.csv")) {
+        const auto appearance = csv(root / "appearance.csv", 2);
+        require(appearance.size() == 1 && appearance[0][0] == "original_rgb_channel" &&
+                    index(appearance[0][1]) < 3,
+                "Independent native oracle refused unknown appearance policy");
+        channel = index(appearance[0][1]);
+    }
     const auto columns = index(c[0]), rows = index(c[1]), radius = index(c[2]), grid = columns * rows;
     require(columns >= 4 && columns <= 32 && rows >= 4 && rows <= 32 && radius >= 3 && radius <= 12 &&
                 data.size() == 2 * grid * pairs.size(),
@@ -221,6 +277,7 @@ void verify(const fs::path &root, const fs::path &output) {
             "Independent native oracle refused loosened configuration");
     std::vector<RgbImage> images;
     std::vector<Matrix> poses;
+    std::vector<Camera> cameras;
     for (std::size_t i = 0; i < sources.size(); ++i) {
         require(index(sources[i][0]) == i && index(inputs[i][0]) == i && index(matrices[i][0]) == i &&
                     verification::file_sha256(inputs[i][1]) == inputs[i][2],
@@ -247,6 +304,60 @@ void verify(const fs::path &root, const fs::path &output) {
             m[k] = number(matrices[i][k + 1]);
         poses.push_back(m);
     }
+    if (camera_mode) {
+        const auto rows = csv(root / "source-cameras.csv", 17);
+        require(rows.size() == images.size(), "Independent camera snapshot slots differ");
+        for (std::size_t f = 0; f < rows.size(); ++f) {
+            const auto &r = rows[f];
+            require(index(r[0]) == f && r[1] == sources[f][3] && index(r[2]) == images[f].width &&
+                        index(r[3]) == images[f].height,
+                    "Independent camera source binding changed");
+            Camera camera;
+            camera.width = index(r[2]);
+            camera.height = index(r[3]);
+            camera.fx = number(r[4]);
+            camera.fy = number(r[5]);
+            camera.cx = number(r[6]);
+            camera.cy = number(r[7]);
+            require(camera.fx > 0 && camera.fy > 0, "Independent camera focal must be positive");
+            for (unsigned j = 0; j < 9; ++j)
+                camera.rotation[j] = number(r[j + 8]);
+            for (unsigned a = 0; a < 3; ++a)
+                for (unsigned b = 0; b < 3; ++b) {
+                    Real dot = 0;
+                    for (unsigned j = 0; j < 3; ++j)
+                        dot += camera.rotation[3 * j + a] * camera.rotation[3 * j + b];
+                    close(dot, a == b ? 1 : 0, 1024 * std::numeric_limits<double>::epsilon(),
+                          "Saved camera orientation is not orthogonal");
+                }
+            const auto &m = camera.rotation;
+            close(m[0] * (m[4] * m[8] - m[5] * m[7]) - m[1] * (m[3] * m[8] - m[5] * m[6]) +
+                      m[2] * (m[3] * m[7] - m[4] * m[6]),
+                  1, 1024 * std::numeric_limits<double>::epsilon(), "Saved camera orientation is not proper");
+            cameras.push_back(camera);
+        }
+    }
+    namespace field_reference = verification::reference_deformation;
+    const auto fields = field_reference::read(root, images.size());
+    require(!camera_mode ||
+                std::none_of(fields.begin(), fields.end(), [](const auto &f) { return f.has_value(); }),
+            "Camera and RBF maps cannot be combined in this oracle");
+    const bool nonlinear =
+        std::any_of(fields.begin(), fields.end(), [](const auto &f) { return f.has_value(); });
+    const auto mapped = [&](std::size_t from, std::size_t to, const Matrix &h, Point p) {
+        if (camera_mode) {
+            const auto q = camera_map(cameras[from], cameras[to], p);
+            require(q.has_value(), "Eligible camera query or patch sample is not physically coobservable");
+            return *q;
+        }
+        if (!fields[from] && !fields[to])
+            return projected(h, p);
+        const auto a =
+            field_reference::forward(fields[from], images[from].width, images[from].height, {p.x, p.y});
+        const auto q = projected(h, {a[0], a[1]});
+        const auto b = field_reference::inverse(fields[to], images[to].width, images[to].height, {q.x, q.y});
+        return Point{b[0], b[1]};
+    };
     Real maximum_cost_error = 0, maximum_coordinate_error = 0;
     std::size_t costs_checked = 0, coordinates_checked = 0, matched_total = 0, rounding_sensitive = 0;
     std::vector<std::vector<bool>> graph(images.size(), std::vector<bool>(images.size()));
@@ -258,7 +369,7 @@ void verify(const fs::path &root, const fs::path &output) {
                 "Invalid native oracle pair");
         if (index(p[3]))
             graph[first][second] = graph[second][first] = true;
-        std::size_t eligible = 0, matched = 0, exceeded = 0, largest = 0;
+        std::size_t eligible = 0, matched = 0, exceeded = 0, largest = 0, unproved = 0;
         std::array<std::size_t, 2> matched_direction{};
         std::array<std::vector<Point>, 2> points;
         std::vector<Real> drifts;
@@ -266,6 +377,8 @@ void verify(const fs::path &root, const fs::path &output) {
             const auto from = reverse ? second : first, to = reverse ? first : second;
             const auto h = product(inverse(poses[to]), poses[from]),
                        back = product(inverse(poses[from]), poses[to]);
+            const auto forward = [&](Point p) { return mapped(from, to, h, p); };
+            const auto backward = [&](Point p) { return mapped(to, from, back, p); };
             std::vector<bool> bad(grid);
             for (std::size_t cell = 0; cell < grid; ++cell) {
                 const auto &o = data[(pair * 2 + reverse) * grid + cell];
@@ -278,21 +391,31 @@ void verify(const fs::path &root, const fs::path &output) {
                                      Real(cell / columns + 1) * (images[from].height - 1) / (rows + 1)};
                 close(distance(source, expected), 0, 1e-8L,
                       "Native grid no longer covers fixed original points");
+                if (o[25] == "native_nonlinear_mapping_unproved") {
+                    require(nonlinear && !index(o[24]), "Unproved nonlinear map became a valid match");
+                    ++unproved;
+                }
                 if (!index(o[23])) {
+                    if (o[25] == "outside_camera_target_support")
+                        require(camera_mode && !camera_map(cameras[from], cameras[to], source),
+                                "Geometric camera absence is not independently confirmed");
                     require(!index(o[24]) && number(o[22]) == -1,
                             "Unobservable native point became zero-error evidence");
                     continue;
                 }
                 ++eligible;
-                const auto projected_source = projected(h, source);
+                const auto projected_source = forward(source);
+                if (camera_mode)
+                    close(distance(projected_source, projected(h, source)), 0, 1e-7L,
+                          "Legacy H chart does not represent the saved camera mapping");
                 const auto coordinate_error = distance(prediction, projected_source);
                 maximum_coordinate_error = std::max(maximum_coordinate_error, coordinate_error);
                 close(coordinate_error, 0, 1e-7L,
                       "Native pose projection disagrees with independent matrix oracle");
                 ++coordinates_checked;
-                const auto check_cost = [&](Real actual, Point centre, const Matrix &model, Point shift,
+                const auto check_cost = [&](Real actual, Point centre, const auto &map, Point shift,
                                             const RgbImage &a, const RgbImage &b) {
-                    const auto patch = patch_distance(a, b, centre, model, shift, radius);
+                    const auto patch = mapped_patch_distance(a, b, centre, map, shift, radius, channel);
                     const auto deviation = std::min(patch.source_stddev, patch.target_stddev);
                     const auto minimum = number(c[6]);
                     // Float32 grayscale cache plus positive bilinear weights:
@@ -313,19 +436,19 @@ void verify(const fs::path &root, const fs::path &output) {
                         ++costs_checked;
                     }
                 };
-                check_cost(number(o[15]), source, h, {}, images[from], images[to]);
+                check_cost(number(o[15]), source, forward, {}, images[from], images[to]);
                 if (number(o[16]) >= 0) {
                     const Point shift{measured.x - prediction.x, measured.y - prediction.y};
                     require(std::abs(shift.x) <= number(c[3]) + 1e-7L &&
                                 std::abs(shift.y) <= number(c[3]) + 1e-7L,
                             "Native match escaped fixed bounded search");
-                    check_cost(number(o[16]), source, h, shift, images[from], images[to]);
+                    check_cost(number(o[16]), source, forward, shift, images[from], images[to]);
                     close(number(o[20]), distance(measured, prediction), 1e-7L,
                           "Native forward drift is wrong");
                 }
                 if (number(o[18]) >= 0) {
-                    const auto predicted_back = projected(back, measured);
-                    check_cost(number(o[18]), measured, back,
+                    const auto predicted_back = backward(measured);
+                    check_cost(number(o[18]), measured, backward,
                                {returned.x - predicted_back.x, returned.y - predicted_back.y}, images[to],
                                images[from]);
                     close(number(o[19]), distance(returned, source), 1e-7L, "Native roundtrip is wrong");
@@ -363,7 +486,7 @@ void verify(const fs::path &root, const fs::path &output) {
                              std::min(matched_direction[0], matched_direction[1]) >= index(c[4]) / 4 &&
                              fraction >= number(c[13]) && median >= 0 && median <= number(c[11]) &&
                              tail >= 0 && tail <= number(c[12]) && std::min(a, b) >= number(c[14]) &&
-                             largest <= index(c[5]);
+                             largest <= index(c[5]) && unproved == 0;
         require(index(p[4]) == assessable && index(p[5]) == pair_ok && index(p[6]) == 2 * grid &&
                     index(p[7]) == eligible && index(p[8]) == matched && index(p[12]) == exceeded &&
                     index(p[13]) == largest,
@@ -390,6 +513,21 @@ void verify(const fs::path &root, const fs::path &output) {
     supported &= connected;
     std::ifstream metrics_file(root / "metrics.json");
     const std::string metrics((std::istreambuf_iterator<char>(metrics_file)), {});
+    const auto inverse_token = "\"maximum_inverse_iterations\":" + std::to_string(inverse_iterations);
+    const auto inverse_position = metrics.find(inverse_token);
+    const bool inverse_value_matches = inverse_position != std::string::npos &&
+                                       inverse_position + inverse_token.size() < metrics.size() &&
+                                       (metrics[inverse_position + inverse_token.size()] == ',' ||
+                                        metrics[inverse_position + inverse_token.size()] == '}');
+    require(inverse_iterations == 64 ? metrics.find("\"maximum_inverse_iterations\":") == std::string::npos
+                                     : inverse_value_matches,
+            "Native oracle inverse work snapshot is missing or disagrees with the declared operator");
+    require(channel
+                ? metrics.find("\"original_rgb_channel\":" + std::to_string(*channel)) != std::string::npos
+                : metrics.find("\"original_rgb_channel\":") == std::string::npos,
+            "Native oracle channel snapshot is missing or disagrees with the declared operator");
+    require((metrics.find("\"nonlinear_fields_applied\":true") != std::string::npos) == nonlinear,
+            "Native oracle field snapshot is missing or disagrees with the declared geometry");
     require(metrics.find(std::string("\"native_image_alignment_supported\":") +
                          (supported ? "true" : "false")) != std::string::npos &&
                 metrics.find(std::string("\"required_graph_connected\":") + (connected ? "true" : "false")) !=
@@ -408,6 +546,9 @@ void verify(const fs::path &root, const fs::path &output) {
          << ",\"maximum_patch_distance_error\":" << double(maximum_cost_error)
          << ",\"maximum_projection_error\":" << double(maximum_coordinate_error)
          << ",\"texture_gate_float_rounding_cases\":" << rounding_sensitive
+         << ",\"nonlinear_fields_independently_checked\":" << (nonlinear ? "true" : "false")
+         << ",\"physical_camera_maps_independently_checked\":" << (camera_mode ? "true" : "false")
+         << ",\"camera_source_snapshots\":" << cameras.size()
          << ",\"aggregate_gates_reconstructed\":true,\"native_image_alignment_supported\":"
          << (supported ? "true" : "false")
          << ",\"native_geometry_certified\":false,\"final_panorama_certified\":false}\n";
@@ -445,14 +586,116 @@ void self_test() {
     require(rejected, "Independent raw patch verifier accepted deliberately false evidence");
     std::cout << "independent native geometry oracle controls passed\n";
 }
+void tamper_controls(const fs::path &source, const fs::path &output) {
+    require(!fs::exists(output), "Native tamper-control summary already exists");
+    require(fs::exists(source / "deformation-frames.csv"), "Tamper controls need actual nonlinear evidence");
+    const auto work = fs::temp_directory_path() /
+                      ("panorama-native-oracle-" +
+                       std::to_string(std::chrono::steady_clock::now().time_since_epoch().count()));
+    require(fs::create_directory(work), "Cannot create isolated native tamper-control directory");
+    const auto copy = [&](const char *name) {
+        fs::copy_file(source / name, work / name, fs::copy_options::overwrite_existing);
+    };
+    try {
+        for (const auto *name :
+             {"config.csv", "sources.csv", "inputs.csv", "poses.csv", "pairs.csv", "observations.csv",
+              "metrics.json", "deformation-frames.csv", "deformation-coefficients.csv"})
+            copy(name);
+        const bool channel_evidence = fs::exists(source / "appearance.csv");
+        if (channel_evidence)
+            copy("appearance.csv");
+        const bool inverse_work_evidence = fs::exists(source / "inverse-work.csv");
+        if (inverse_work_evidence)
+            copy("inverse-work.csv");
+        const auto rejects = [&] {
+            bool refused = false;
+            try {
+                verify(work, work / "check.json");
+            } catch (const std::runtime_error &) {
+                refused = true;
+            }
+            require(refused, "Independent native oracle accepted tampered nonlinear evidence");
+            require(!fs::exists(work / "check.json"), "Rejected native evidence left a success artifact");
+        };
+        if (channel_evidence) {
+            fs::remove(work / "appearance.csv");
+            rejects();
+            copy("appearance.csv");
+        }
+        if (inverse_work_evidence) {
+            fs::remove(work / "inverse-work.csv");
+            rejects();
+            copy("inverse-work.csv");
+        }
+        fs::remove(work / "deformation-frames.csv");
+        fs::remove(work / "deformation-coefficients.csv");
+        rejects();
+        copy("deformation-frames.csv");
+        copy("deformation-coefficients.csv");
+        auto controls = csv(work / "deformation-coefficients.csv", 6);
+        require(!controls.empty(), "Tamper control has no nonlinear coefficient");
+        controls[0][2] = std::to_string(number(controls[0][2]) + .015);
+        {
+            std::ofstream changed(work / "deformation-coefficients.csv");
+            changed << "frame,control,u,v,du,dv\n";
+            for (const auto &r : controls) {
+                for (std::size_t i = 0; i < r.size(); ++i)
+                    changed << (i ? "," : "") << r[i];
+                changed << '\n';
+            }
+            finish(changed);
+        }
+        rejects();
+        copy("deformation-coefficients.csv");
+        auto data = observations(work / "observations.csv");
+        const auto found =
+            std::find_if(data.begin(), data.end(), [](const auto &r) { return index(r[23]) != 0; });
+        require(found != data.end(), "Tamper control has no measured native projection");
+        (*found)[7] = std::to_string(number((*found)[7]) + .25);
+        {
+            std::ifstream original(source / "observations.csv");
+            std::string header;
+            require(bool(std::getline(original, header)), "Tamper control lost observations header");
+            std::ofstream changed(work / "observations.csv");
+            changed << header << '\n';
+            for (const auto &r : data) {
+                for (std::size_t i = 0; i < r.size(); ++i)
+                    changed << (i ? "," : "") << r[i];
+                changed << '\n';
+            }
+            finish(changed);
+        }
+        rejects();
+        copy("observations.csv");
+        verify(work, work / "check.json");
+        std::ofstream json(output);
+        json << "{\"missing_fields_rejected\":true,\"moved_kernel_rejected\":true,"
+                "\"forged_projection_rejected\":true,\"restored_evidence_verified\":true,"
+                "\"original_evidence_modified\":false,\"own_cpp_only\":true,"
+                "\"missing_inverse_work_snapshot_rejected\":"
+             << (inverse_work_evidence ? "true" : "false") << "}\n";
+        finish(json);
+    } catch (...) {
+        fs::remove_all(work);
+        throw;
+    }
+    fs::remove_all(work);
+    std::cout << "native nonlinear oracle: tamper controls refused; restored evidence verified\n";
+}
 } // namespace
 int main(int argc, char **argv) {
     try {
-        require(argc == 2 || (argc == 4 && std::string_view(argv[2]) == "--output"),
-                "Usage: panorama_verify_native_image_geometry AUDIT_DIR [--output NEW_JSON] | --self-test");
-        if (std::string_view(argv[1]) == "--self-test")
+        require(argc == 2 || (argc == 4 && (std::string_view(argv[2]) == "--output" ||
+                                            std::string_view(argv[1]) == "--check-tamper")),
+                "Usage: panorama_verify_native_image_geometry AUDIT_DIR [--output NEW_JSON] | --self-test "
+                "| --check-tamper AUDIT_DIR NEW_JSON");
+        if (std::string_view(argv[1]) == "--self-test") {
+            require(argc == 2, "Bad native oracle self-test argument count");
             self_test();
-        else {
+        } else if (std::string_view(argv[1]) == "--check-tamper") {
+            require(argc == 4, "Bad native oracle tamper-control argument count");
+            tamper_controls(fs::canonical(argv[2]), fs::absolute(argv[3]));
+        } else {
             const auto root = fs::canonical(argv[1]);
             verify(root, argc == 4 ? fs::absolute(argv[3]) : root / "independent-verification.json");
         }

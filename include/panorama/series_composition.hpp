@@ -34,9 +34,16 @@ struct SeriesCompositionConfig {
     SeriesColourPolicy colour_policy = SeriesColourPolicy::validated_only;
     bool subpixel_bridge_evidence = false;
     PixelSupport pixel_support = PixelSupport::sample_centres;
-    bool convex_handoff_repair = false;        // Experimental review only, no post-feathering.
+    bool convex_handoff_repair = false;        // Immutable registered RGB; no post-feathering.
     std::size_t maximum_convex_handoffs = 128; // Work budget, NOT a quality threshold.
     bool prove_coverage_gaps = false;          // Geometry-only no-data edges, not relaxed joined seams.
+    // REVIEW ONLY: optimize the remaining atlas when both uniquely forced
+    // endpoints depend on native half-pixel border reconstruction. Their
+    // measured conflicts stay in the final audit and forbid panorama export.
+    bool review_forced_native_border_conflicts = false;
+    // Quality-fusion work budget; zero inherits maximum_rounds. Retaining a
+    // feasible improving iterate does not claim expansion stationarity.
+    std::size_t maximum_quality_rounds = 0;
 };
 struct SeriesBlendPixel {
     std::size_t pixel = 0;
@@ -58,6 +65,12 @@ struct SeriesAtlasRefinementStep {
     std::size_t attempt = 0, nodes = 0, core_nodes = 0, core_edges = 0, maximum_core_cell_side = 0;
     std::string_view status = "not_processed";
 };
+struct SeriesJointHandoffTrial {
+    std::size_t pixels = 0, existing_pixels = 0, outer_rounds = 0, links = 0, iterations = 0;
+    std::size_t changed_pixels = 0;
+    double maximum_excess = 0;
+    std::string_view status = "not_processed", outer_status = "not_requested";
+};
 struct SeriesSubpixelSeam {
     std::size_t first = 0, second = 0, first_source = 0, second_source = 0;
     SubpixelBridge observation;
@@ -70,6 +83,12 @@ struct SeriesRawSeamSample {
 struct SeriesCoverageGap {
     std::size_t first = 0, second = 0;
     CoverageGapProof proof;
+};
+struct SeriesNativeBorderConflict {
+    std::size_t first=0,second=0,first_source=0,second_source=0;
+    Point2d first_original{},second_original{};
+    bool measured=false;
+    double excess=0,cross_jump=0;
 };
 struct SeriesComposition {
     bool completed = false, seam_supported = false, graph_converged = false;
@@ -117,13 +136,20 @@ struct SeriesComposition {
     std::size_t constraint_atlas_core_nodes = 0, constraint_atlas_core_edges = 0;
     std::vector<SeriesAtlasCoreEdge> atlas_constraint_core;
     std::vector<SeriesAtlasRefinementStep> atlas_refinement_log;
+    std::vector<SeriesJointHandoffTrial> joint_handoff_trials;
     std::vector<std::optional<LocalDeformation>> source_deformations;
+    std::vector<ForwardSourceMesh> source_meshes;
+    bool native_geometry_checked=false,native_geometry_supported=false,native_geometry_review=false;
     std::vector<SeriesSubpixelSeam> subpixel_seams;
     std::vector<SeriesBlendPixel> convex_handoffs; // Separate from transferable feather blends.
     std::vector<SeriesRawSeamSample> raw_seam_samples;
     std::vector<SeriesCoverageGap> coverage_gaps;
+    std::vector<SeriesNativeBorderConflict> forced_native_border_conflicts;
+    bool review_atlas_optimized=false; // Never substitutes for seam_supported.
     std::vector<std::uint8_t> review_risk; // 64 = adjacent proved estimated no-data interval.
     PixelSupport pixel_support = PixelSupport::sample_centres;
+    bool quality_repair_converged = false, quality_repair_budget_limited = false;
+    std::vector<Homography> source_poses; // Owned exact global maps, not inferred from colour parameters.
 };
 void validate_series_composition_config(const SeriesCompositionConfig &config);
 // Full planar union from ORIGINAL RGB, common affine maps, own multi-source
@@ -133,6 +159,9 @@ void validate_series_composition_config(const SeriesCompositionConfig &config);
 SeriesComposition compose_series(std::span<const RgbImage> images, const SeriesPipelineResult &geometry,
                                  const SeriesPhotometry &photometry,
                                  const SeriesCompositionConfig &config = {},
-                                 std::span<const std::optional<LocalDeformation>> deformations = {});
+                                 std::span<const std::optional<LocalDeformation>> deformations = {},
+                                 std::span<const ForwardSourceMesh> meshes = {},
+                                 const NativeImageGeometryAudit *native_geometry = nullptr);
+bool series_panorama_permitted(const SeriesComposition &result);
 const RgbImage &renderable_series_panorama(const SeriesComposition &result);
 } // namespace panorama

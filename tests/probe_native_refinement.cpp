@@ -98,11 +98,12 @@ int main(int argc, char **argv) {
             self_test();
             return 0;
         }
-        require(argc >= 3 && argc <= 6, "Usage: panorama_probe_native_refinement FROZEN_NATIVE_AUDIT "
+        require(argc >= 3 && argc <= 7, "Usage: panorama_probe_native_refinement FROZEN_NATIVE_AUDIT "
                                         "NEW_OUTPUT [--reference FRAME] "
-                                        "[--matched-footprint|--gradient-field|--native-matches]");
+                                        "[--matched-footprint|--gradient-field|--native-matches] [--pyramid]");
         SeriesDirectConfig config;
         bool native_matches = false;
+        bool pyramid = false;
         std::optional<std::size_t> reference_argument;
         for (int argument = 3; argument < argc; ++argument) {
             const std::string_view option(argv[argument]);
@@ -110,6 +111,9 @@ int main(int argc, char **argv) {
                 require(!reference_argument && argument + 1 < argc,
                         "Missing/duplicate native reference argument");
                 reference_argument = index(argv[++argument]);
+            } else if (option == "--pyramid") {
+                require(!pyramid, "Duplicate direct pyramid option");
+                pyramid = true;
             } else if (option == "--matched-footprint") {
                 require(config.sampling == DirectSampling::point && !native_matches,
                         "Duplicate direct sampling argument");
@@ -171,7 +175,9 @@ int main(int argc, char **argv) {
         const auto reference = reference_argument ? *reference_argument : native_reference(poses);
         require(reference < images.size(), "Native reference index outside input frame array");
         SeriesDirectRefinement fitting;
+        std::optional<SeriesDirectPyramid> pyramid_fit;
         std::optional<NativeImageGeometryAudit> fitting_audit;
+        require(!(pyramid && native_matches), "Direct pyramid cannot use point-matching fitting");
         if (native_matches) {
             NativeImageGeometryConfig matching_config;
             matching_config.columns = 17;
@@ -200,6 +206,22 @@ int main(int argc, char **argv) {
             matching_fit.maximum_image_pixels = config.maximum_image_pixels;
             matching_fit.maximum_total_pixels = config.maximum_total_pixels;
             fitting.fit = refine_series_projective(frames, matches, poses, reference, matching_fit);
+        } else if (pyramid) {
+            pyramid_fit = refine_series_direct_pyramid(images, edges, eligible, poses, reference, config);
+            fitting = pyramid_fit->levels.back().refinement;
+            fitting.fit.initial = pyramid_fit->initial;
+            fitting.fit.proposed = pyramid_fit->proposed;
+            fitting.fit.improved_fit = pyramid_fit->improved_fit;
+            fitting.fit.status = pyramid_fit->improved_fit ? "coarse_to_fine_direct_proposal" : "no_coarse_to_fine_direct_improvement";
+            fs::create_directories(root);
+            std::ofstream levels(root / "pyramid-levels.csv");
+            levels << std::setprecision(17) << "scale,matches,initial_level_cost,final_level_cost,accepted_steps,status\n";
+            for (const auto &level : pyramid_fit->levels) {
+                const auto &f = level.refinement.fit;
+                levels << level.scale << ',' << f.matches << ',' << f.initial_cost << ',' << f.final_cost << ',' << f.accepted_steps << ',' << f.status << '\n';
+                std::cout << "Direct pyramid scale " << level.scale << " frozen patches " << f.matches << " cost " << f.initial_cost << " -> " << f.final_cost << std::endl;
+            }
+            finish(levels);
         } else
             fitting = refine_series_direct(images, edges, eligible, poses, reference, config);
         std::cout << fitting.fit.status << " / cost " << fitting.fit.initial_cost << " -> "
@@ -207,8 +229,14 @@ int main(int argc, char **argv) {
         const auto candidate = original_chart(poses, fitting.fit);
         require(candidate.size() == images.size(), "Native refinement dropped an input frame");
         NativeImageGeometryConfig audit_config;
+        if (pyramid) {
+            audit_config.sampling = NativePatchSampling::common_footprint;
+            audit_config.descriptor = NativePatchDescriptor::gaussian_grid;
+            audit_config.query_placement = NativeQueryPlacement::source_harris;
+        }
         const auto before = audit_native_image_geometry(images, poses, pairs, audit_config);
-        const auto after = audit_native_image_geometry(images, candidate, pairs, audit_config);
+        const auto after = audit_native_image_geometry(images, candidate, pairs, audit_config, {}, {}, {},
+            pyramid ? std::span<const Homography>(before.sampling_reference_poses) : std::span<const Homography>{});
         write_native_image_geometry(root / "before", images, poses, before, audit_config);
         write_native_image_geometry(root / "proposal", images, candidate, after, audit_config);
         if (fitting_audit)
@@ -229,7 +257,11 @@ int main(int argc, char **argv) {
         const bool admitted = fitting.fit.improved_fit && after.image_alignment_supported &&
                               frozen.nonregressing && frozen.material_gain;
         json << std::setprecision(17) << "{\"own_cpp_native_fit\":true,\"own_cpp_direct_native_fit\":"
-             << (native_matches ? "false" : "true") << ",\"status\":\"" << fitting.fit.status
+             << (native_matches ? "false" : "true")
+             << ",\"pyramid_fit\":" << (pyramid ? "true" : "false")
+             << ",\"reported_costs_are_last_level_only\":" << (pyramid ? "true" : "false")
+             << ",\"registration_uses_complete_original_images\":true,\"validation_pixels_disjoint\":false"
+             << ",\"status\":\"" << fitting.fit.status
              << "\",\"fitting_cost_before\":" << fitting.fit.initial_cost
              << ",\"fitting_cost_after\":" << fitting.fit.final_cost
              << ",\"fitting_patches\":" << fitting.fit.matches

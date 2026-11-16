@@ -9,7 +9,8 @@ SeriesCanvasPreview preview_series_canvas(std::span<const RgbImage> images, std:
                                           std::size_t maximum_pixels, std::size_t tile_size,
                                           std::span<const radiometry::ColourMap> colour,
                                           const SeriesSurface &surface,
-                                          std::span<const std::optional<LocalDeformation>> deformations, PixelSupport support) {
+                                          std::span<const std::optional<LocalDeformation>> deformations, PixelSupport support,
+                                          std::span<const ForwardSourceMesh> meshes) {
     validate_series_surface(surface);
     if (images.size() < 2 || images.size() > 15 || poses.size() != images.size() || maximum_pixels < 1 ||
         maximum_pixels > 32000000 || tile_size < 1 || tile_size > 256)
@@ -18,6 +19,8 @@ SeriesCanvasPreview preview_series_canvas(std::span<const RgbImage> images, std:
         throw std::invalid_argument("Series preview colour maps do not match frames");
     if (!deformations.empty() && deformations.size() != images.size())
         throw std::invalid_argument("Series preview deformations do not match original source slots");
+    if(!meshes.empty() && (meshes.size()!=images.size() || !deformations.empty() || surface.kind!=SeriesSurfaceKind::planar))
+        throw std::invalid_argument("Series preview meshes require complete planar source slots");
     for (const auto &map : colour)
         for (std::size_t channel = 0; channel < 3; ++channel)
             if (!std::isfinite(map.gain[channel]) || !std::isfinite(map.bias[channel]) ||
@@ -40,8 +43,11 @@ SeriesCanvasPreview preview_series_canvas(std::span<const RgbImage> images, std:
         }
         inverses.push_back(*inverse);
         const auto *deformation = deformations.empty() || !deformations[i] ? nullptr : &*deformations[i];
-        const auto bounds =
-            deformed_series_surface_bounds({image.width, image.height}, poses[i], surface, deformation,8'000'000,support);
+        if(!meshes.empty() && (meshes[i].width()!=image.width || meshes[i].height()!=image.height))
+            throw std::invalid_argument("Series preview mesh original dimensions differ");
+        const auto bounds = meshes.empty()?
+            deformed_series_surface_bounds({image.width, image.height}, poses[i], surface, deformation,8'000'000,support):
+            std::optional<SeriesSurfaceBounds>{source_mesh_surface_bounds(meshes[i])};
         if (!bounds) {
             out.status = "rejected_preview_footprint";
             return out;
@@ -80,7 +86,7 @@ SeriesCanvasPreview preview_series_canvas(std::span<const RgbImage> images, std:
             std::array<Point2d, 15> locations{};
             std::size_t count = 0;
             for (std::size_t i = 0; i < images.size(); ++i) {
-                auto p = project(inverses[i], *reference);
+                auto p = meshes.empty()?project(inverses[i], *reference):source_mesh_original_coordinate(meshes[i],*reference);
                 if (p && !deformations.empty() && deformations[i]) {
                     p = undeform_image_coordinate(&*deformations[i], images[i].width, images[i].height, *p);
                     if (!p)

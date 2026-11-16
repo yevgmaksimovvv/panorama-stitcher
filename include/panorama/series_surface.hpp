@@ -1,5 +1,6 @@
 #pragma once
 #include "panorama/local_deformation.hpp"
+#include "panorama/inverse_mesh.hpp"
 #include "panorama/series_graph.hpp"
 namespace panorama {
 enum class SeriesSurfaceKind { planar, cylindrical };
@@ -11,6 +12,9 @@ struct SeriesSurface {
 struct SeriesSurfaceBounds {
     double min_x = 0, min_y = 0, max_x = 0, max_y = 0;
 };
+// Complete planar bounds: a bilinear cell is a convex combination of its
+// vertices, so no edge-interior/source pixel can escape this enclosure.
+SeriesSurfaceBounds source_mesh_surface_bounds(const ForwardSourceMesh &mesh);
 void validate_series_surface(const SeriesSurface &surface);
 std::optional<Point2d> series_surface_point(const SeriesSurface &surface, Point2d reference);
 std::optional<Point2d> series_reference_point(const SeriesSurface &surface, Point2d projected);

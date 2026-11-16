@@ -1,4 +1,5 @@
 #include "panorama/series_photometry_visualization.hpp"
+#include "panorama/mesh_io.hpp"
 #include "panorama/codecs.hpp"
 #include "panorama/detail/raster_canvas.hpp"
 #include "panorama/series_canvas.hpp"
@@ -38,14 +39,95 @@ void write_series_photometry(const std::filesystem::path &root, std::span<const 
                              const SeriesPhotometryConfig &config) {
     namespace fs = std::filesystem;
     validate_series_photometry_config(config);
+    if (config.require_native_correspondences != (r.correspondence_policy == "native_adaptive_geometry"))
+        throw std::invalid_argument(
+            "Photometry evidence configuration differs from its correspondence policy");
+    if (config.require_native_correspondences &&
+        (r.correspondence_descriptor != (config.match_colour_window_means ? "colour_window_means_v1" : "pixel_values") ||
+         r.correspondence_window_radius != (config.match_colour_window_means ? config.patch_radius : 0)))
+        throw std::invalid_argument("Photometry geometry descriptor differs from its measurement support");
+    if (r.cohort_selection != (!config.require_native_correspondences ? "none"
+        : config.training_colour_consistency ? "training_colour_consistency_v2" : "geometry_only_v1"))
+        throw std::invalid_argument("Photometry colour cohort selection differs from its recorded configuration");
     if (images.size() != r.frames.size() || images.size() < 5 || images.size() > 15 ||
         (fs::exists(root) && (!fs::is_directory(root) || !fs::is_empty(root))))
         throw std::invalid_argument("Series photometry output must match frames and be new or empty");
     for (const auto &image : images)
         if (checked_area(image.width, image.height) > 8000000 || image.pixels.size() != 3 * image.width * image.height)
             throw std::invalid_argument("Invalid photometric evidence RGB buffer");
+    if (!r.sampling_poses.empty() &&
+        !series_photometry_geometry_matches(r, geometry.diagnostic_poses, r.source_deformations,r.source_meshes) &&
+        r.sampling_geometry != "direct_pairs")
+        throw std::invalid_argument("Photometry evidence geometry differs from measured observations");
     const auto maps = r.supported ? supported_series_colour_maps(r) : std::vector<SeriesColourMap>{};
     fs::create_directories(root);
+    if(!r.source_meshes.empty()) write_source_meshes(root/"source-mesh",r.source_meshes);
+    if (r.correspondence_policy == "native_adaptive_geometry") {
+        std::ofstream proposals(root / "training-colour-proposals.csv");
+        proposals << std::setprecision(17) << "edge,channel,supported,inner_training,inner_validation,gain,bias,validation_correlation,median_limit,p95_limit,reason\n";
+        for (std::size_t e = 0; e < r.edges.size(); ++e)
+            for (std::size_t c = 0; c < 3; ++c) {
+                const auto &p = r.edges[e].training_colour_proposals[c];
+                proposals << e << ',' << c << ',' << p.supported << ',' << p.training << ',' << p.validation << ','
+                          << p.gain << ',' << p.bias << ',' << p.validation_correlation << ','
+                          << p.validation_median_limit << ',' << p.validation_p95_limit << ',' << p.reason << '\n';
+            }
+        finish(proposals);
+        std::ofstream evidence(root / "correspondence-geometry.csv");
+        evidence
+            << std::setprecision(17)
+            << "edge,index,channel,tx,ty,validation,clipping_valid,calibration_admitted,eligible,match_valid,"
+               "predicted_distance,best_distance,second_distance,roundtrip,symmetric_drift,status\n";
+        for (std::size_t e = 0; e < r.edges.size(); ++e) {
+            const auto &edge = r.edges[e];
+            for (std::size_t c = 0; c < 3; ++c) {
+                if (edge.correspondence_geometry[c].size() != edge.observations.size())
+                    throw std::invalid_argument("Photometry lost per-channel geometric cohort evidence");
+                for (std::size_t k = 0; k < edge.observations.size(); ++k) {
+                    const auto &n = edge.correspondence_geometry[c][k];
+                    const auto &p = edge.observations[k];
+                    evidence << e << ',' << k << ',' << c << ',' << p.target.x << ',' << p.target.y << ','
+                             << p.validation << ',' << bool(p.valid_channels & (1U << c)) << ','
+                             << bool(p.geometry_channels & (1U << c)) << ',' << n.eligible << ','
+                             << n.match_valid << ',' << n.predicted_distance << ',' << n.best_distance << ','
+                             << n.second_distance << ',' << n.roundtrip << ',' << n.symmetric_drift << ','
+                             << n.status << '\n';
+                }
+            }
+        }
+        finish(evidence);
+    }
+    if (!r.sampling_poses.empty()) {
+        std::ofstream poses(root / "sampling-poses.csv");
+        poses << std::setprecision(17) << "frame,h0,h1,h2,h3,h4,h5,h6,h7,h8\n";
+        for (std::size_t i = 0; i < r.sampling_poses.size(); ++i) {
+            poses << i;
+            for (auto x : r.sampling_poses[i])
+                poses << ',' << x;
+            poses << '\n';
+        }
+        finish(poses);
+    }
+    if (!r.source_deformations.empty()) {
+        std::ofstream fields(root / "deformation-frames.csv"),
+            coefficients(root / "deformation-coefficients.csv");
+        fields << std::setprecision(17) << "frame,controls,radius,lipschitz_bound,extent_u,extent_v\n";
+        coefficients << std::setprecision(17) << "frame,control,u,v,du,dv\n";
+        for (std::size_t i = 0; i < r.source_deformations.size(); ++i) {
+            const auto &d = r.source_deformations[i];
+            if (!d) {
+                fields << i << ",0,0,0,0,0\n";
+                continue;
+            }
+            fields << i << ',' << d->centres.size() << ',' << d->radius << ',' << d->lipschitz_bound << ','
+                   << d->displacement_bound.x << ',' << d->displacement_bound.y << '\n';
+            for (std::size_t k = 0; k < d->centres.size(); ++k)
+                coefficients << i << ',' << k << ',' << d->centres[k].x << ',' << d->centres[k].y << ','
+                             << d->coefficients[k].x << ',' << d->coefficients[k].y << '\n';
+        }
+        finish(fields);
+        finish(coefficients);
+    }
     {
         std::ofstream matched_frames(root / "reference-information-frames.csv"),
             matched_edges(root / "reference-information-edges.csv");
@@ -179,7 +261,8 @@ void write_series_photometry(const std::filesystem::path &root, std::span<const 
     bool checker_written = false, raw_checker_written = false;
     std::string_view preview_status = "unavailable_geometry";
     if (geometry.geometry_supported) {
-        const auto before = preview_series_canvas(images, geometry.diagnostic_poses);
+        const auto before = preview_series_canvas(images, geometry.diagnostic_poses, 8000000, 32, {},
+                                                  SeriesSurface{}, r.source_deformations,PixelSupport::sample_centres,r.source_meshes);
         preview_status = before.status;
         if (before.written) {
             raw_checker_written = true;
@@ -197,7 +280,8 @@ void write_series_photometry(const std::filesystem::path &root, std::span<const 
                     source.pixels[3 * i + c] = before.source_index[i];
             write_rgb_png(root / "source-index.png", source);
             if (r.supported) {
-                const auto after = preview_series_canvas(images, geometry.diagnostic_poses, 8000000, 32, maps);
+                const auto after = preview_series_canvas(images, geometry.diagnostic_poses, 8000000, 32, maps,
+                                                         SeriesSurface{}, r.source_deformations,PixelSupport::sample_centres,r.source_meshes);
                 if (!after.written || before.coverage.pixels != after.coverage.pixels ||
                     before.source_index != after.source_index || before.covered_pixels != after.covered_pixels)
                     throw std::logic_error("Colour correction changed full series geometry or coverage");
@@ -214,8 +298,17 @@ void write_series_photometry(const std::filesystem::path &root, std::span<const 
          << ",\"geometry_supported\":" << (geometry.geometry_supported ? "true" : "false")
          << ",\"frames\":" << images.size() << ",\"status\":\"" << r.status << "\",\"sampling_geometry\":\""
          << r.sampling_geometry << "\",\"clipping_policy\":\"" << r.clipping_policy
-         << "\",\"reference\":" << r.reference << ",\"canonical_anchor\":" << r.canonical_anchor
-         << ",\"attempts\":" << r.attempts << ",\"patch_radius\":" << config.patch_radius
+         << "\",\"correspondence_policy\":\"" << r.correspondence_policy
+         << "\",\"correspondence_descriptor\":\"" << r.correspondence_descriptor
+         << "\",\"correspondence_window_radius\":" << r.correspondence_window_radius
+         << ",\"cohort_selection\":\"" << r.cohort_selection << '"'
+         << ",\"native_correspondences_required\":"
+         << (config.require_native_correspondences ? "true" : "false")
+         << ",\"deformation_slots\":" << r.source_deformations.size()
+         << ",\"source_mesh_slots\":" << r.source_meshes.size()
+         << ",\"sampling_poses\":" << r.sampling_poses.size() << ",\"reference\":" << r.reference
+         << ",\"canonical_anchor\":" << r.canonical_anchor << ",\"attempts\":" << r.attempts
+         << ",\"patch_radius\":" << config.patch_radius
          << ",\"original_rgb_warped_once\":" << (raw_checker_written ? "true" : "false")
          << ",\"rgb8_intermediate_warped\":false,\"corrected_checkerboard_written\":"
          << (checker_written ? "true" : "false") << ",\"preview_status\":\"" << preview_status
@@ -223,6 +316,8 @@ void write_series_photometry(const std::filesystem::path &root, std::span<const 
             "\"spherical_coverage_assessed\":false,\"series_reliability_calibrated\":false,\"reasons\":";
     strings(json, r.reasons);
     json << ",\"configuration\":{\"grid_step\":" << config.grid_step
+         << ",\"refine_sparse_training\":" << (config.refine_sparse_training ? "true" : "false")
+         << ",\"training_colour_consistency\":" << (config.training_colour_consistency ? "true" : "false")
          << ",\"joint_rgb_clipping\":" << (config.joint_rgb_clipping ? "true" : "false")
          << ",\"maximum_samples_per_edge\":" << config.maximum_samples_per_edge
          << ",\"maximum_total_attempts\":" << config.maximum_total_attempts
