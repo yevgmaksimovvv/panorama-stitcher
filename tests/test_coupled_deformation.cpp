@@ -1,4 +1,5 @@
 #include "panorama/coupled_deformation.hpp"
+#include "panorama/projective_local_refinement.hpp"
 #include "reference_kernel_bound.hpp"
 #include <algorithm>
 #include <cmath>
@@ -55,7 +56,18 @@ Point displacement(const LocalDeformation *d, Point p) {
     return out;
 }
 Point raw(const CoupledDeformationFrame &frame, const LocalDeformation *truth, Point world) {
-    const auto mapped = project(inverse(matrix(frame.pose)), world);
+    auto mapped = project(inverse(matrix(frame.pose)), world);
+    if(frame.division_coefficient!=0) {
+        const long double cx=(frame.width-1)/2.L,cy=(frame.height-1)/2.L;
+        const auto dx=mapped[0]-cx,dy=mapped[1]-cy,norm=std::hypot(dx,dy),
+            r2=((long double)frame.width*frame.width+(long double)frame.height*frame.height)/4;
+        if(norm>0) {
+            long double low=0,high=std::sqrt(r2/std::abs(frame.division_coefficient));
+            require(frame.division_coefficient<0||norm<high/2,"Independent lens inverse has no monotone branch");
+            for(unsigned k=0;k<100;++k){const auto r=(low+high)/2;if(r/(1+frame.division_coefficient*r*r/r2)<norm)low=r;else high=r;}
+            const auto gain=(low+high)/(2*norm);mapped={cx+dx*gain,cy+dy*gain};
+        }
+    }
     const Point q{(mapped[0] + .5L) / frame.width, (mapped[1] + .5L) / frame.height};
     auto p = q;
     // Independent long-double fixed-point oracle, with no production geometry,
@@ -71,7 +83,94 @@ Point raw(const CoupledDeformationFrame &frame, const LocalDeformation *truth, P
 }
 Point world(const CoupledDeformationFrame &frame, const LocalDeformation *field, Point p) {
     const auto d = displacement(field, {(p[0] + .5L) / frame.width, (p[1] + .5L) / frame.height});
-    return project(matrix(frame.pose), {p[0] + d[0] * frame.width, p[1] + d[1] * frame.height});
+    Point deformed{p[0]+d[0]*frame.width,p[1]+d[1]*frame.height};
+    if(frame.division_coefficient!=0) {
+        const long double cx=(frame.width-1)/2.L,cy=(frame.height-1)/2.L;
+        const auto dx=deformed[0]-cx,dy=deformed[1]-cy,
+            r2=((long double)frame.width*frame.width+(long double)frame.height*frame.height)/4,
+            denominator=1+frame.division_coefficient*(dx*dx+dy*dy)/r2;
+        deformed={cx+dx/denominator,cy+dy/denominator};
+    }
+    return project(matrix(frame.pose),deformed);
+}
+void lens_controls(bool mixed=false) {
+    std::vector<CoupledDeformationFrame> frames{{320,240,identity_homography,{}},
+        {320,240,{1,.02,-7,-.01,1,4,.0001,-.00005,1},{}},
+        {320,240,{1,-.025,6,.012,1,-5,-.00008,.00006,1},{}}};
+    if(mixed) {
+        frames[1].width=400;frames[1].height=300;frames[1].pose={.8,.016,-7,-.008,.8,4,.00008,-.00004,1};
+        frames[2].width=256;frames[2].height=192;frames[2].pose={1.2625,-.03125,6,.015,1.25,-5,-.0001,.000075,1};
+    }
+    frames[0].division_coefficient=.15;frames[1].division_coefficient=-.18;frames[2].division_coefficient=.22;
+    LocalDeformation first{.25,0,{},{{.3,.3},{.7,.7}},{{.004,-.003},{-.003,.004}}},
+        second{.25,0,{},{{.45,.4}},{{-.004,-.003}}};
+    require(certify_local_deformation(first)&&certify_local_deformation(second),"Lens control truth folds");
+    const std::array<const LocalDeformation*,3> truth{nullptr,&first,&second};
+    for(unsigned f=1;f<3;++f){auto prior=*truth[f];std::fill(prior.coefficients.begin(),prior.coefficients.end(),Point2d{});require(certify_local_deformation(prior),"Zero lens prior is invalid");frames[f].prior=prior;}
+    std::vector<CoupledDeformationObservation> fitting;
+    for(unsigned y=0;y<9;++y)for(unsigned x=0;x<13;++x) {
+        const Point reference{50.L+18*x,40.L+17*y};std::array<Point,3> acquired;
+        for(unsigned f=0;f<3;++f){acquired[f]=raw(frames[f],truth[f],reference);require(acquired[f][0]>=0&&acquired[f][1]>=0&&acquired[f][0]<frames[f].width&&acquired[f][1]<frames[f].height,"Lens control point outside acquired sensor");}
+        for(unsigned from=0;from<3;++from){const auto to=(from+1)%3;fitting.push_back({from,to,
+            {double(acquired[from][0]),double(acquired[from][1])},{double(acquired[to][0]),double(acquired[to][1])}});}
+    }
+    CoupledDeformationConfig config;config.huber_native_threshold=GeometryConfig{}.inlier_threshold;
+    const auto result=refine_coupled_deformations(frames,fitting,0,config);
+    require(result.available&&result.proposed.size()==3&&result.fitting_residuals.size()==fitting.size()&&
+        result.proposed_poses==std::vector<Homography>{frames[0].pose,frames[1].pose,frames[2].pose},
+        "Lens-aware local solver changed fixed global poses or discarded fitting rows");
+    long double objective=0,maximum_forward=0;
+    for(std::size_t i=0;i<fitting.size();++i) {
+        const auto&o=fitting[i];long double squared=0;
+        for(bool reverse:{false,true}) {
+            const auto a=reverse?o.target:o.source,b=reverse?o.source:o.target;
+            const auto p=reverse?o.target_point:o.source_point,q=reverse?o.source_point:o.target_point;
+            const auto reference=world(frames[a],result.proposed[a]?&*result.proposed[a]:nullptr,{p.x,p.y});
+            const auto predicted=raw(frames[b],result.proposed[b]?&*result.proposed[b]:nullptr,reference);
+            squared+=std::pow(predicted[0]-q.x,2)+std::pow(predicted[1]-q.y,2);
+            const auto actual=coupled_source_coordinate(frames[a],result.proposed[a]?&*result.proposed[a]:nullptr,p);
+            require(bool(actual),"Certified local lens source forward map disappeared");
+            maximum_forward=std::max(maximum_forward,std::hypot(actual->x-reference[0],actual->y-reference[1]));
+        }
+        const auto e=std::sqrt(squared/(2*320.L*240));
+        require(std::abs(e-result.fitting_residuals[i])<1e-9L,"Native lens residual differs from independent radius/kernel inverse");
+        const auto huber=2.5L/std::sqrt(320.L*240);objective+=e<=huber?e*e:huber*(2*e-huber);
+    }
+    require(std::abs(objective-result.final_robust_data_loss)<1e-9L&&maximum_forward<1e-9L,
+        "Local lens objective/forward map differs from independent long-double oracle");
+    long double before=0,after=0;
+    for(unsigned y=0;y<7;++y)for(unsigned x=0;x<11;++x)for(unsigned a=0;a<3;++a) {
+        const auto b=(a+1)%3;const Point reference{58.3L+18*x,45.7L+17*y};
+        const auto p=raw(frames[a],truth[a],reference),q=raw(frames[b],truth[b],reference);
+        const auto initial=raw(frames[b],frames[b].prior?&*frames[b].prior:nullptr,
+            world(frames[a],frames[a].prior?&*frames[a].prior:nullptr,p));
+        const auto fitted=raw(frames[b],result.proposed[b]?&*result.proposed[b]:nullptr,
+            world(frames[a],result.proposed[a]?&*result.proposed[a]:nullptr,p));
+        before=std::max(before,std::hypot(initial[0]-q[0],initial[1]-q[1]));after=std::max(after,std::hypot(fitted[0]-q[0],fitted[1]-q[1]));
+    }
+    for(unsigned f=0;f<3;++f)require(certify_coupled_source_chart(frames[f],result.proposed[f]?&*result.proposed[f]:nullptr),"Local lens map lost complete displaced-source certificate");
+    std::cout<<"Lens plus local field / independent held-out native error "<<double(before)<<" -> "<<double(after)<<" / all "<<fitting.size()<<" fitting rows\n";
+    require(after<.15L&&after<before/5,"Local field did not recover distortion-aware native geometry on unseen positions");
+    if(mixed) {
+        std::vector<ProjectiveLensSource> sources;
+        for(const auto&f:frames)sources.emplace_back(SeriesFrame{f.width,f.height},f.pose,f.division_coefficient);
+        std::vector<SeriesFitMatch> points;for(const auto&o:fitting)points.push_back({o.source,o.target,{o.source_point,o.target_point},1});
+        const auto mesh=refine_projective_lens_local(sources,points,{},0);
+        if(!mesh.mesh_proposal_available)std::cerr<<"Local mesh refusal: "<<mesh.status<<" / "<<mesh.local.optimization_status<<'\n';
+        require(mesh.mesh_proposal_available&&mesh.meshes.size()==frames.size(),"Mixed-resolution local source mesh was not constructed");
+        long double error=0;
+        for(unsigned y=0;y<7;++y)for(unsigned x=0;x<11;++x)for(unsigned a=0;a<3;++a) {
+            const auto b=(a+1)%3;const Point reference{58.3L+18*x,45.7L+17*y};
+            const auto p=raw(frames[a],truth[a],reference),q=raw(frames[b],truth[b],reference);
+            const auto actual=map_source_mesh_pair(mesh.meshes[a],mesh.meshes[b],{double(p[0]),double(p[1])});
+            require(actual.has_value(),"Known coobserved point vanished in the constructed source mesh");
+            error=std::max(error,std::hypot(actual->x-q[0],actual->y-q[1]));
+        }
+        std::cout<<"Mixed-resolution actual source mesh / independent held-out native error "<<double(error)<<" px\n";
+        require(error<.5L,"Actual bilinear source mesh did not retain known subpixel geometry");
+    }
+    config.refine_global_poses=true;bool rejected=false;try{(void)refine_coupled_deformations(frames,fitting,0,config);}catch(const std::invalid_argument&){rejected=true;}
+    require(rejected,"Lens-aware local solver silently used H-only global increments");
 }
 void controls() {
     std::vector<CoupledDeformationFrame> frames{{800, 640, identity_homography, {}},
@@ -554,8 +653,11 @@ void blind_region_identifiability() {
               << double(difference) << " px - input withholding cannot certify a nonparametric warp\n";
 }
 } // namespace
-int main() {
+int main(int argc,char**argv) {
     try {
+        if(argc==2&&std::string_view(argv[1])=="lens"){lens_controls();return 0;}
+        if(argc==2&&std::string_view(argv[1])=="lens_mixed"){lens_controls(true);return 0;}
+        require(argc==1,"Unknown coupled deformation test case");
         controls();
         blocked_frame_controls();
         prior_representation_controls();

@@ -1,4 +1,6 @@
 #include "panorama/rotation_camera.hpp"
+#include "panorama/division_lens.hpp"
+#include <bit>
 #include <algorithm>
 #include <cmath>
 #include <limits>
@@ -187,11 +189,16 @@ FocalProfile independent_focals(std::span<const SeriesFrame> frames, std::span<c
     return out;
 }
 } // namespace
-RotationCamera::RotationCamera(PinholeIntrinsics k, const Homography &r) : intrinsics_(k), rotation_(r) {
+RotationCamera::RotationCamera(PinholeIntrinsics k, const Homography &r, double division)
+    : intrinsics_(k), rotation_(r), division_coefficient_(division) {
     dimensions(k.width, k.height);
     if (!std::isfinite(k.fx) || !std::isfinite(k.fy) || !std::isfinite(k.cx) || !std::isfinite(k.cy) ||
         k.fx <= 0 || k.fy <= 0 || k.fx > 1e9 || k.fy > 1e9 || std::abs(k.cx) > 1e9 || std::abs(k.cy) > 1e9)
         throw std::invalid_argument("Invalid declared pinhole calibration");
+    const auto dx = std::max(std::abs(-.5 - k.cx), std::abs(double(k.width) - .5 - k.cx));
+    const auto dy = std::max(std::abs(-.5 - k.cy), std::abs(double(k.height) - .5 - k.cy));
+    aperture_radius_squared_ = dx * dx + dy * dy;
+    validate_division_lens(aperture_radius_squared_, division);
     for (auto v : r)
         if (!std::isfinite(v))
             throw std::invalid_argument("Nonfinite camera orientation");
@@ -205,14 +212,26 @@ std::optional<Direction3d> RotationCamera::original_direction(Point2d p) const {
     const auto &k = intrinsics_;
     if (p.x < -.5 || p.y < -.5 || p.x > double(k.width) - .5 || p.y > double(k.height) - .5)
         return {};
-    return unit(transform(rotation_, {(p.x - k.cx) / k.fx, (p.y - k.cy) / k.fy, 1}));
+    if (division_coefficient_ == 0)
+        return unit(transform(rotation_, {(p.x - k.cx) / k.fx, (p.y - k.cy) / k.fy, 1}));
+    const auto ideal =
+        division_ideal_offset({p.x - k.cx, p.y - k.cy}, aperture_radius_squared_, division_coefficient_);
+    return ideal ? std::optional{unit(transform(rotation_, {ideal->x / k.fx, ideal->y / k.fy, 1}))}
+                 : std::nullopt;
 }
 std::optional<Point2d> RotationCamera::original_coordinate(Direction3d direction) const {
     const auto p = transform(rotation_, unit(direction), true);
     if (!(p.z > 0))
         return {};
     const auto &k = intrinsics_;
-    const Point2d q{k.fx * p.x / p.z + k.cx, k.fy * p.y / p.z + k.cy};
+    Point2d q{k.fx * p.x / p.z + k.cx, k.fy * p.y / p.z + k.cy};
+    if (division_coefficient_ != 0) {
+        const auto native = division_native_offset({k.fx * p.x / p.z, k.fy * p.y / p.z},
+                                                   aperture_radius_squared_, division_coefficient_);
+        if (!native)
+            return {};
+        q = {native->offset.x + k.cx, native->offset.y + k.cy};
+    }
     if (!std::isfinite(q.x) || !std::isfinite(q.y))
         return {};
     // Machine-roundoff enclosure only, not a geometric/pixel quality tolerance.
@@ -225,6 +244,26 @@ std::optional<Point2d> RotationCamera::original_coordinate(Direction3d direction
     return Point2d{std::clamp(q.x, -.5, double(k.width) - .5), std::clamp(q.y, -.5, double(k.height) - .5)};
 }
 Direction3d RotationCamera::optical_axis() const { return transform(rotation_, {0, 0, 1}); }
+std::uint64_t rotation_camera_fingerprint(const RotationCamera &camera) {
+    std::uint64_t hash = 14695981039346656037ULL;
+    const auto add = [&](std::uint64_t bits) {
+        for (unsigned byte = 0; byte < 8; ++byte) {
+            hash ^= (bits >> (8 * byte)) & 255;
+            hash *= 1099511628211ULL;
+        }
+    };
+    const auto scalar = [&](double value) { add(std::bit_cast<std::uint64_t>(value == 0 ? 0. : value)); };
+    const auto &k = camera.intrinsics();
+    add(k.width);
+    add(k.height);
+    for (auto value : {k.fx, k.fy, k.cx, k.cy})
+        scalar(value);
+    for (auto value : camera.camera_to_world())
+        scalar(value);
+    scalar(camera.division_coefficient());
+    scalar(camera.aperture_radius_squared());
+    return hash;
+}
 bool rotation_camera_pose_context_matches(std::span<const RotationCamera> cameras,
                                           std::span<const Homography> poses) {
     if (cameras.empty() || cameras.size() > 15 || cameras.size() != poses.size())
@@ -263,11 +302,18 @@ bool rotation_camera_pose_context_matches(std::span<const RotationCamera> camera
     }
     return true;
 }
+void validate_rotation_camera_config(const RotationCameraConfig &config) {
+    if (!config.maximum_polar_iterations || config.maximum_polar_iterations > 64)
+        throw std::invalid_argument("Invalid camera polar work budget");
+    validate_rotation_focal_config(config.focal);
+    if (config.intrinsics != RotationCameraIntrinsics::independent_focal &&
+        config.intrinsics != RotationCameraIntrinsics::shared_normalized_focal)
+        throw std::invalid_argument("Unknown camera intrinsic model");
+}
 RotationCameraHypothesis estimate_rotation_cameras(std::span<const SeriesFrame> frames,
                                                    std::span<const Homography> poses, std::size_t reference,
                                                    const RotationCameraConfig &config) {
-    if (!config.maximum_polar_iterations || config.maximum_polar_iterations > 64)
-        throw std::invalid_argument("Invalid camera polar work budget");
+    validate_rotation_camera_config(config);
     RotationCameraHypothesis out;
     out.reference = reference;
     out.configuration = config;

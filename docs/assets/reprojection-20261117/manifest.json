@@ -1,0 +1,42 @@
+{
+  "graf-local-F0-F5.png": {
+    "bytes": 2392609,
+    "sha256": "61429792720e725d13d9aec05e131d28333bce576b0bd30fd74cf84d0dc61202"
+  },
+  "graf-planar-landmark-review.png": {
+    "bytes": 1044097,
+    "sha256": "0ec71b44188a7eeb21f80a0868d94bd2186ce0765b55371a02a0388ed36158a4"
+  },
+  "bark-local-F0-F1-counts.csv": {
+    "bytes": 151,
+    "sha256": "bb292ad19101bb0bc3ce1915264f8bc375653244d4309f9568212a5225fc58f4"
+  },
+  "graf-global-F0-F5.png": {
+    "bytes": 2393035,
+    "sha256": "806587915227ed04634d0bb4b16cfebfb05553fbee38d40ea676d0ae4249c335"
+  },
+  "bark-planar-landmark-review.png": {
+    "bytes": 1355916,
+    "sha256": "b7a4ee9d0494bd43becd143222b76b8dfce1161621dda770ab6e1e494a3944f2"
+  },
+  "graf-planar-diagnostic.png": {
+    "bytes": 1227987,
+    "sha256": "07a1933158e270c820b01cf9513547bc864bc8b4ba8819eeb64bee31fae75aee"
+  },
+  "graf-global-F0-F5-counts.csv": {
+    "bytes": 152,
+    "sha256": "b127124b21de8948731e79956eb6b82b59cdaf1a4322d99179db82aea4503b2c"
+  },
+  "bark-local-F0-F1.png": {
+    "bytes": 1956644,
+    "sha256": "8b4ea8d4ba0eb976f6463197235c4f6c261be3a8915d91a26461566206dfc8ac"
+  },
+  "graf-local-F0-F5-counts.csv": {
+    "bytes": 152,
+    "sha256": "d6b0f5b567acbb8003fce51207d2362c77bcd95766a5dba7d7a05dd327ddf233"
+  },
+  "bark-planar-diagnostic.png": {
+    "bytes": 1424950,
+    "sha256": "f4e20556c23a9a8673332c3ce1ee5cde3d1649b521f27354181ea841258ba308"
+  }
+}

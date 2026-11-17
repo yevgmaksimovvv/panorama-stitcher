@@ -1,0 +1,8 @@
+frame,vertices,injective,min_jacobian,status
+0,1170,1,0.75368169002182761,injective_coordinate_patch
+1,1170,1,0.76279579029029454,injective_coordinate_patch
+2,1170,1,0.79715238799624821,injective_coordinate_patch
+3,1170,1,0.83417505197358788,injective_coordinate_patch
+4,1170,1,0.99999999999996769,injective_coordinate_patch
+5,1170,1,0.60856386257797535,injective_coordinate_patch
+6,1170,1,0.79853606781411557,injective_coordinate_patch

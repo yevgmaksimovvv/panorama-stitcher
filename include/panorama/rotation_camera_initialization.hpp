@@ -5,6 +5,7 @@ namespace panorama {
 struct RotationCameraStart {
     bool available = false, qualified = false, converged = false;
     bool focal_domain_limited = false, numerically_stalled = false;
+    bool lens_domain_limited = false;
     std::string_view status = "not_processed";
     double initial_cost = -1, final_cost = -1;
     std::size_t parameters = 0, numerical_rank = 0;

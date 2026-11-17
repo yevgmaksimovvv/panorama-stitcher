@@ -37,6 +37,8 @@ struct NativeFilterResult {
 };
 // Bounds are original pixel coordinates. Missing taps are unknown: no border
 // replication, zero fill, truncated kernel or intensity-dependent mask.
+// Integer sample bounds need exactly that centre; fractional bounds require
+// floor/ceil neighbours. No unused extra integer neighbour is demanded.
 NativeFilterResult filter_native_region(const FloatImage &original, const NativeFootprintKernel &kernel,
                                         Point2d minimum, Point2d maximum,
                                         std::size_t maximum_work = 2'000'000);

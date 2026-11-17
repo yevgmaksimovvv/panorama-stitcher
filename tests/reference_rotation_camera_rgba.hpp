@@ -52,7 +52,27 @@ inline PixelCheck independent_coverage(const SphericalRayCoverage &map, std::spa
                     for (unsigned b = 0; b < 3; ++b)
                         p[a] += r[3 * b + a] * d[b];
                 if (p[2] > 0) {
-                    const auto u = k.fx * p[0] / p[2] + k.cx, v = k.fy * p[1] / p[2] + k.cy;
+                    auto u = k.fx * p[0] / p[2], v = k.fy * p[1] / p[2];
+                    if (camera.division_coefficient() != 0) {
+                        // Independent long-double monotone radius bisection;
+                        // neither production projection nor its quadratic inverse.
+                        const long double beta = camera.division_coefficient();
+                        const auto xx = std::max(std::abs(-.5L - k.cx), std::abs(k.width - .5L - k.cx));
+                        const auto yy = std::max(std::abs(-.5L - k.cy), std::abs(k.height - .5L - k.cy));
+                        const auto radius_squared = xx * xx + yy * yy;
+                        const auto radius = std::sqrt(radius_squared), norm = std::hypot(u, v);
+                        if (norm > radius / (1 + beta))
+                            continue;
+                        long double lo = 0, hi = radius;
+                        for (unsigned iteration = 0; norm > 0 && iteration < 100; ++iteration) {
+                            const auto middle = (lo + hi) / 2;
+                            if (middle / (1 + beta * middle * middle / radius_squared) < norm) lo = middle;
+                            else hi = middle;
+                        }
+                        const auto gain = norm > 0 ? (lo + hi) / (2 * norm) : 1;
+                        u *= gain; v *= gain;
+                    }
+                    u += k.cx; v += k.cy;
                     if (u >= -.5L && v >= -.5L && u <= k.width - .5L && v <= k.height - .5L) {
                         mask |= std::uint16_t(1U << f);
                         const auto distance = std::pow((u - k.cx) / k.fx, 2) + std::pow((v - k.cy) / k.fy, 2);

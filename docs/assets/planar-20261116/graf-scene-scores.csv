@@ -1,0 +1,5 @@
+family,qualified,parameters,mean_loss,standard_error,selected
+rotation_pinhole,0,21,-1,-1,0
+rotation_division,0,27,-1,-1,0
+projective,1,40,0.45652260942930267,0.0076583759047365394,0
+projective_division,1,46,0.3409985248691228,0.020384943790763783,1

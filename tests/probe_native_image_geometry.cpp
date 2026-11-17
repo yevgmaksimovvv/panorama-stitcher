@@ -7,6 +7,7 @@
 #include "panorama/series_visualization.hpp"
 #include "sha256.hpp"
 #include <iomanip>
+#include "panorama/rotation_camera_validation.hpp"
 #include <iostream>
 
 namespace {
@@ -46,6 +47,8 @@ std::vector<std::optional<LocalDeformation>> read_fields(const fs::path &root, s
 int main(int argc, char **argv) {
     try {
         std::optional<std::size_t> channel;
+        const bool common_operator=argc>2&&std::string_view(argv[argc-1])=="--camera-operator";
+        if(common_operator)--argc;
         if (argc >= 4 && std::string_view(argv[argc - 2]) == "--channel") {
             channel = index(argv[argc - 1]);
             require(*channel < 3, "Native audit channel must be 0, 1 or 2");
@@ -198,7 +201,7 @@ int main(int argc, char **argv) {
         for (std::size_t i = 0; i < originals.size(); ++i)
             for (std::size_t j = i + 1; j < originals.size(); ++j)
                 pairs.push_back({i, j, required[i * originals.size() + j] != 0});
-        NativeImageGeometryConfig config;
+        NativeImageGeometryConfig config=common_operator?rotation_camera_native_config():NativeImageGeometryConfig{};
         config.channel = channel;
         const auto audit = audit_native_image_geometry(
             originals, poses, pairs, config,
@@ -206,7 +209,7 @@ int main(int argc, char **argv) {
                 std::cout << "native geometry pair " << done << '/' << total << std::endl;
             },
             fields);
-        write_native_image_geometry(root, originals, poses, audit, config, !reference_evaluation && !channel);
+        write_native_image_geometry(root, originals, poses, audit, config, !reference_evaluation && !channel && !common_operator);
         if (reference_evaluation) {
             std::ofstream manifest(root / "evaluation-reference-sha256.csv");
             manifest << "frame,path,sha256\n";

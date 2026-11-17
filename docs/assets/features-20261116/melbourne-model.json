@@ -1,0 +1,1 @@
+{"available":true,"status":"adaptive_native_residual_proposal","global_fitting_observations":632,"local_fitting_observations":506,"coarse_state_verified":true,"coarse_edge_weights_applied":false,"local_model_requested":true,"huber_native_threshold":2.5,"regularization":0.0001,"radius":0.25,"panorama_adopted":false}

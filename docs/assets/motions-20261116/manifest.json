@@ -1,0 +1,73 @@
+{
+  "generated_at": "2026-11-16T20:30:43Z",
+  "method_primary_source": "https://fusiello.github.io/papers/eccv08.pdf",
+  "implementation": "own C++20 J-linkage; fixed uniform/local sampling mixture; fixed image-fitted lens context; residuals in acquired sensor pixels",
+  "role": "motion model proposals, not physical object/plane labels, visibility masks or final panorama geometry",
+  "assets": [
+    {
+      "file": "graf-motions.png",
+      "source": "artifacts/point3-motions-20261116/graf-lens/motion-proposals.png",
+      "sha256": "9bb1f00e9a141f79ee4f22ce249b895c927b40c1601de3d1c364735a22a129f0"
+    },
+    {
+      "file": "graf-all-pairs.png",
+      "source": "artifacts/point3-motions-20261116/graf-lens/all-pairs.png",
+      "sha256": "9ef87ac2c4365e84c64348cc18ebdb186fef22f29597f85ae94c59b0cd3225ba"
+    },
+    {
+      "file": "melbourne-motions.png",
+      "source": "artifacts/point3-motions-20261116/melbourne-current/motion-proposals.png",
+      "sha256": "e90bbb24b3f8f913ba2b4e9c5f8022c17d2fbe9d072050cdd97973c9eb2d3970"
+    },
+    {
+      "file": "melbourne-all-pairs.png",
+      "source": "artifacts/point3-motions-20261116/melbourne-current/all-pairs.png",
+      "sha256": "f0b8965e9e050d6c346be39a137f86de2a726ab1e45bd193632dff4d54ca9166"
+    },
+    {
+      "file": "graf-independent.json",
+      "source": "artifacts/point3-motions-20261116/graf-independent.json",
+      "sha256": "c896919a406368105898ef105b3f5d91750c555f55b0b50081a4d170d29ce83f"
+    },
+    {
+      "file": "melbourne-independent.json",
+      "source": "artifacts/point3-motions-20261116/melbourne-independent.json",
+      "sha256": "b68950b06613a272c08c361c1d4923dc766a087b09eeb04cf01902b2a52cfbe9"
+    },
+    {
+      "file": "ordinary-cli-replay.json",
+      "source": "artifacts/point3-motions-20261116/ordinary-cli-replay.json",
+      "sha256": "3b43ee7c0b4908c6cbe0b72a831ee8ac6365eb3ce61e9ce640f5804885f35672"
+    },
+    {
+      "file": "negative-controls.json",
+      "source": "artifacts/point3-motions-20261116/negative-controls.json",
+      "sha256": "9d54227c547a35e2edf0e5254a6d084ac2fd918bfc9db90aaa2beab5a2ca6988"
+    },
+    {
+      "file": "graf-clusters.csv",
+      "source": "artifacts/point3-motions-20261116/graf-lens/clusters.csv",
+      "sha256": "186df1fcac64b028c6070450ea482d93749e87a45b92b41c8e509e9dd4ebc5c7"
+    },
+    {
+      "file": "melbourne-clusters.csv",
+      "source": "artifacts/point3-motions-20261116/melbourne-current/clusters.csv",
+      "sha256": "5b047877303647ed8ae9102b66eab4963241bb315881b55c94991f347f95a169"
+    },
+    {
+      "file": "graf-pairs.csv",
+      "source": "artifacts/point3-motions-20261116/graf-lens/pair-scores.csv",
+      "sha256": "e6c18f209fa7f224a3176fc320189a52b18a61f714ccc9afc20647b87a2b8de3"
+    },
+    {
+      "file": "melbourne-pairs.csv",
+      "source": "artifacts/point3-motions-20261116/melbourne-current/pair-scores.csv",
+      "sha256": "03c771cbe04b28c892d880fd401025078d24d74b64be8938015bac89b29053b7"
+    },
+    {
+      "file": "validation.json",
+      "source": "artifacts/point3-motions-20261116/validation.json",
+      "sha256": "c773159bd484492412b9f88444103372d93d8a7e3a2f354c7895f8dea3c7839f"
+    }
+  ]
+}

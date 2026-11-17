@@ -1,4 +1,5 @@
 #include "panorama/rotation_camera_io.hpp"
+#include "panorama/rotation_camera_selection_io.hpp"
 #include "panorama/codecs.hpp"
 #include "panorama/detail/raster_canvas.hpp"
 #include "panorama/native_border_reconstruction.hpp"
@@ -19,7 +20,8 @@ bool same_cameras(std::span<const RotationCamera> a, std::span<const RotationCam
     for (std::size_t i = 0; i < a.size(); ++i) {
         const auto &x = a[i].intrinsics(), &y = b[i].intrinsics();
         if (x.width != y.width || x.height != y.height || x.fx != y.fx || x.fy != y.fy || x.cx != y.cx ||
-            x.cy != y.cy || a[i].camera_to_world() != b[i].camera_to_world())
+            x.cy != y.cy || a[i].camera_to_world() != b[i].camera_to_world() ||
+            a[i].division_coefficient() != b[i].division_coefficient())
             return false;
     }
     return true;
@@ -309,8 +311,11 @@ void write_rotation_camera_review(const std::filesystem::path &output, std::span
                                   const RotationCameraImageReview &r) {
     namespace fs = std::filesystem;
     const bool fresh = r.kind == RotationCameraReviewKind::new_physical_hypothesis;
+    const bool no_selected_family = fresh && r.model_selection && !r.model_selection->available;
     if ((!fresh && r.kind != RotationCameraReviewKind::initializer_refinement) ||
-        fresh != bool(r.initialization) || (!fresh && r.hypothesis_visibility) ||
+        fresh != (bool(r.initialization) || no_selected_family) ||
+        (!fresh && (r.hypothesis_visibility || r.model_selection)) ||
+        (no_selected_family && (r.initialization || r.model.available)) ||
         (fresh &&
          (r.bundle_adopted || r.bundle_guard || r.bundle_visibility || r.bundle_baseline_native ||
           r.bundle_proposal_native || (r.model.available && (!r.bundle || !r.hypothesis_visibility)) ||
@@ -327,6 +332,38 @@ void write_rotation_camera_review(const std::filesystem::path &output, std::span
     if (!r.model.available && (r.bundle || r.bundle_adopted || r.bundle_guard || r.bundle_visibility ||
                                r.bundle_baseline_native || r.bundle_proposal_native))
         throw std::invalid_argument("Camera bundle has no bound initializer");
+    if (r.model_selection) {
+        const auto &selection = *r.model_selection;
+        if (!selection.completed || selection.frames.size() != images.size())
+            throw std::invalid_argument("Camera family selection source slots changed");
+        for (std::size_t f = 0; f < images.size(); ++f)
+            if (selection.frames[f].width != images[f].width ||
+                selection.frames[f].height != images[f].height)
+                throw std::invalid_argument("Camera family selection sensor changed");
+        const auto replay = select_rotation_camera_family(
+            selection.frames, selection.matches, selection.reference, selection.configuration,
+            selection.camera_configuration, selection.bundle_configuration);
+        if (rotation_camera_selection_fingerprint(replay) != rotation_camera_selection_fingerprint(selection))
+            throw std::invalid_argument("Camera family selection changed after out-of-fit validation");
+        if (selection.available) {
+            if (!r.initialization || !selection.selected ||
+                r.initialization->reference != selection.reference ||
+                r.initialization->matches.size() != selection.matches.size())
+                throw std::invalid_argument("Selected camera family lost its full fitting pool");
+            auto expected = selection.bundle_configuration;
+            expected.refine_division_lenses = *selection.selected == RotationCameraFamily::division;
+            if (r.initialization->bundle_configuration != expected ||
+                r.initialization->camera_configuration != selection.camera_configuration)
+                throw std::invalid_argument("Final camera fit used an unselected family");
+            for (std::size_t i = 0; i < selection.matches.size(); ++i) {
+                const auto &a = selection.matches[i], &b = r.initialization->matches[i];
+                if (a.source != b.source || a.target != b.target || a.points.left.x != b.points.left.x ||
+                    a.points.left.y != b.points.left.y || a.points.right.x != b.points.right.x ||
+                    a.points.right.y != b.points.right.y || a.weight != b.weight)
+                    throw std::invalid_argument("Final selected camera fit changed a fitting observation");
+            }
+        }
+    }
     if (r.initialization) {
         const auto &init = *r.initialization;
         std::vector<SeriesFrame> frames;
@@ -402,8 +439,10 @@ void write_rotation_camera_review(const std::filesystem::path &output, std::span
             if (reproduced.status != fit.status || reproduced.improved_fit != fit.improved_fit ||
                 reproduced.converged != fit.converged || reproduced.parameters != fit.parameters ||
                 reproduced.focal_domain_limited != fit.focal_domain_limited ||
+                reproduced.lens_domain_limited != fit.lens_domain_limited ||
                 reproduced.numerically_stalled != fit.numerically_stalled ||
                 reproduced.focal_domain_rejections != fit.focal_domain_rejections ||
+                reproduced.lens_domain_rejections != fit.lens_domain_rejections ||
                 reproduced.numerical_rank != fit.numerical_rank ||
                 reproduced.accepted_steps != fit.accepted_steps ||
                 reproduced.initial_cost != fit.initial_cost || reproduced.final_cost != fit.final_cost ||
@@ -431,7 +470,7 @@ void write_rotation_camera_review(const std::filesystem::path &output, std::span
                     throw std::invalid_argument("Camera bundle native poses changed");
                 const auto guard = assess_native_refinement(before, after);
                 const auto protection = assess_rotation_bundle_visibility(fit.proposed, before, after);
-                const bool adopt = !fit.focal_domain_limited && !fit.numerically_stalled &&
+                const bool adopt = !fit.focal_domain_limited && !fit.lens_domain_limited && !fit.numerically_stalled &&
                                    after.image_alignment_supported && after.required_graph_connected &&
                                    protection.eligible_samples_coobservable &&
                                    protection.complete_source_domains &&
@@ -478,9 +517,10 @@ void write_rotation_camera_review(const std::filesystem::path &output, std::span
         }
         const bool qualified_family =
             fresh ? r.initialization && r.initialization->qualified && r.bundle && r.bundle->converged &&
-                        !r.bundle->focal_domain_limited && !r.bundle->numerically_stalled &&
-                        r.bundle->parameters && r.bundle->numerical_rank == r.bundle->parameters &&
-                        r.hypothesis_visibility && r.hypothesis_visibility->complete_source_domains &&
+                        !r.bundle->focal_domain_limited && !r.bundle->lens_domain_limited &&
+                        !r.bundle->numerically_stalled && r.bundle->parameters &&
+                        r.bundle->numerical_rank == r.bundle->parameters && r.hypothesis_visibility &&
+                        r.hypothesis_visibility->complete_source_domains &&
                         r.hypothesis_visibility->eligible_samples_coobservable &&
                         r.hypothesis_visibility->fitting_observations_positive_depth
                   : r.model.rotation_compatible || r.bundle_adopted;
@@ -492,6 +532,8 @@ void write_rotation_camera_review(const std::filesystem::path &output, std::span
             throw std::invalid_argument("Camera review changed physical visibility or acceptance");
     }
     fs::create_directories(output);
+    if (r.model_selection)
+        write_rotation_camera_selection(output / "model-selection", *r.model_selection);
     const auto finish = [](std::ofstream &s) {
         s.flush();
         if (!s)
@@ -508,15 +550,22 @@ void write_rotation_camera_review(const std::filesystem::path &output, std::span
             seeds(output / "initialization/seeds.csv"),
             matches(output / "initialization/fitting-matches.csv"),
             sampling(output / "initialization/frozen-sampling-poses.csv");
+        const bool division_fit = init.bundle_configuration.refine_division_lenses;
         starts << std::setprecision(17)
                << "start,selected,available,qualified,converged,domain_limited,"
-                  "stalled,initial_cost,final_cost,rank,parameters,status\n";
+                  "stalled,initial_cost,final_cost,rank,parameters,status";
+        if (division_fit)
+            starts << ",lens_domain_limited";
+        starts << '\n';
         for (std::size_t i = 0; i < init.starts.size(); ++i) {
             const auto &s = init.starts[i];
             starts << i << ',' << (init.selected && *init.selected == i) << ',' << s.available << ','
                    << s.qualified << ',' << s.converged << ',' << s.focal_domain_limited << ','
                    << s.numerically_stalled << ',' << s.initial_cost << ',' << s.final_cost << ','
-                   << s.numerical_rank << ',' << s.parameters << ',' << s.status << '\n';
+                   << s.numerical_rank << ',' << s.parameters << ',' << s.status;
+            if (division_fit)
+                starts << ',' << s.lens_domain_limited;
+            starts << '\n';
         }
         seeds << std::setprecision(17) << "start,frame,h0,h1,h2,h3,h4,h5,h6,h7,h8\n";
         for (std::size_t i = 0; i < init.seeds.size(); ++i)
@@ -569,7 +618,12 @@ void write_rotation_camera_review(const std::filesystem::path &output, std::span
         finish(steps);
         const auto save_cameras = [&](const fs::path &path, std::span<const RotationCamera> cameras) {
             std::ofstream out(path);
-            out << std::setprecision(17) << "frame,width,height,fx,fy,cx,cy,r0,r1,r2,r3,r4,r5,r6,r7,r8\n";
+            const bool division = std::any_of(cameras.begin(), cameras.end(),
+                                              [](const auto &c) { return c.division_coefficient() != 0; });
+            out << std::setprecision(17) << "frame,width,height,fx,fy,cx,cy,r0,r1,r2,r3,r4,r5,r6,r7,r8";
+            if (division)
+                out << ",division_coefficient,division_radius_squared";
+            out << '\n';
             for (std::size_t f = 0; f < cameras.size(); ++f) {
                 const auto &c = cameras[f];
                 const auto &k = c.intrinsics();
@@ -577,6 +631,8 @@ void write_rotation_camera_review(const std::filesystem::path &output, std::span
                     << ',' << k.cy;
                 for (auto v : c.camera_to_world())
                     out << ',' << v;
+                if (division)
+                    out << ',' << c.division_coefficient() << ',' << c.aperture_radius_squared();
                 out << '\n';
             }
             finish(out);
@@ -594,6 +650,10 @@ void write_rotation_camera_review(const std::filesystem::path &output, std::span
                << c.maximum_log_focal_increment << ',' << c.minimum_focal_ratio << ','
                << c.maximum_focal_ratio << ',' << c.shared_normalized_focal << '\n';
         finish(config);
+        std::ofstream lens_config(output / "bundle/lens-configuration.csv");
+        lens_config << std::setprecision(17) << "refine_division_lenses,maximum_division_increment\n"
+                    << c.refine_division_lenses << ',' << c.maximum_division_increment << '\n';
+        finish(lens_config);
         if (r.bundle_baseline_native)
             write_native_image_geometry(output / "bundle/baseline-native", images, r.model.camera_poses,
                                         *r.bundle_baseline_native, r.bundle_baseline_native->configuration,
@@ -620,8 +680,11 @@ void write_rotation_camera_review(const std::filesystem::path &output, std::span
             write_rgb_png(directory / "sampled-direction-mask.png", preview.coverage);
             write_rgb_png(directory / "ray-source-slots.png", preview.source_slots);
             std::ofstream parameters(directory / "cameras.csv");
+            const bool division = std::any_of(fit.proposed.begin(), fit.proposed.end(), [](const auto &c) { return c.division_coefficient() != 0; });
             parameters << std::setprecision(17)
-                       << "frame,rgb_fingerprint,width,height,fx,fy,cx,cy,r0,r1,r2,r3,r4,r5,r6,r7,r8\n";
+                       << "frame,rgb_fingerprint,width,height,fx,fy,cx,cy,r0,r1,r2,r3,r4,r5,r6,r7,r8";
+            if (division) parameters << ",division_coefficient,division_radius_squared";
+            parameters << '\n';
             for (std::size_t f = 0; f < fit.proposed.size(); ++f) {
                 const auto &camera = fit.proposed[f];
                 const auto &k = camera.intrinsics();
@@ -629,6 +692,9 @@ void write_rotation_camera_review(const std::filesystem::path &output, std::span
                            << k.height << ',' << k.fx << ',' << k.fy << ',' << k.cx << ',' << k.cy;
                 for (auto value : camera.camera_to_world())
                     parameters << ',' << value;
+                if (division)
+                    parameters << ',' << camera.division_coefficient() << ','
+                               << camera.aperture_radius_squared();
                 parameters << '\n';
             }
             finish(parameters);
@@ -669,8 +735,11 @@ void write_rotation_camera_review(const std::filesystem::path &output, std::span
                                     r.native.configuration, false);
         std::ofstream cameras(output / "cameras.csv"), poses(output / "source-poses.csv"),
             fits(output / "projection-changes.csv"), visibility(output / "visibility.csv");
+        const bool division = std::any_of(selected.begin(), selected.end(), [](const auto &c) { return c.division_coefficient() != 0; });
         cameras << std::setprecision(17)
-                << "frame,rgb_fingerprint,width,height,fx,fy,cx,cy,r0,r1,r2,r3,r4,r5,r6,r7,r8\n";
+                << "frame,rgb_fingerprint,width,height,fx,fy,cx,cy,r0,r1,r2,r3,r4,r5,r6,r7,r8";
+        if (division) cameras << ",division_coefficient,division_radius_squared";
+        cameras << '\n';
         poses << std::setprecision(17) << "frame,h0,h1,h2,h3,h4,h5,h6,h7,h8\n";
         fits << std::setprecision(17)
              << "frame,initial_orthogonality_error,initial_polar_residual,initial_polar_iterations,initial_"
@@ -683,6 +752,8 @@ void write_rotation_camera_review(const std::filesystem::path &output, std::span
                     << ',' << k.fx << ',' << k.fy << ',' << k.cx << ',' << k.cy;
             for (auto v : c.camera_to_world())
                 cameras << ',' << v;
+            if (division)
+                cameras << ',' << c.division_coefficient() << ',' << c.aperture_radius_squared();
             cameras << '\n';
             poses << f;
             for (auto v : r.model.original_poses[f])
@@ -763,7 +834,8 @@ void write_rotation_camera_review(const std::filesystem::path &output, std::span
          << ",\"training_multistart_qualified\":" << (r.initialization && r.initialization->qualified)
          << ",\"training_multistart_count\":" << (r.initialization ? r.initialization->starts.size() : 0)
          << ",\"review_kind\":\"" << (fresh ? "new_physical_hypothesis" : "initializer_refinement") << '"'
-         << ",\"new_hypothesis_assessed\":" << fresh << ",\"new_hypothesis_complete_source_domains\":"
+         << ",\"new_hypothesis_assessed\":" << (fresh && r.hypothesis_visibility.has_value())
+         << ",\"new_hypothesis_complete_source_domains\":"
          << (r.hypothesis_visibility && r.hypothesis_visibility->complete_source_domains)
          << ",\"new_hypothesis_fitting_positive_depth\":"
          << (r.hypothesis_visibility && r.hypothesis_visibility->fitting_observations_positive_depth)
@@ -789,8 +861,20 @@ void write_rotation_camera_review(const std::filesystem::path &output, std::span
          << ",\"bundle_optimizer_status\":\"" << (r.bundle ? r.bundle->status : "not_processed") << '"'
          << ",\"bundle_optimizer_converged\":" << (r.bundle && r.bundle->converged)
          << ",\"bundle_focal_domain_limited\":" << (r.bundle && r.bundle->focal_domain_limited)
-         << ",\"bundle_numerically_stalled\":" << (r.bundle && r.bundle->numerically_stalled)
+         << ",\"bundle_lens_domain_limited\":" << (r.bundle && r.bundle->lens_domain_limited)
+         << ",\"automatic_camera_model_selection\":" << bool(r.model_selection)
+         << ",\"camera_model_selection_available\":" << (r.model_selection && r.model_selection->available)
+         << ",\"division_lens_refinement_requested\":"
+         << (r.initialization ? r.initialization->bundle_configuration.refine_division_lenses
+                              : r.bundle && r.bundle->configuration.refine_division_lenses)
+         << ",\"sensor_projection_model\":\""
+         << (std::any_of(selected.begin(), selected.end(),
+                         [](const auto &c) { return c.division_coefficient() != 0; })
+                 ? "division_radial_v1"
+                 : "pinhole_v1")
+         << '"' << ",\"bundle_numerically_stalled\":" << (r.bundle && r.bundle->numerically_stalled)
          << ",\"bundle_focal_domain_rejections\":" << (r.bundle ? r.bundle->focal_domain_rejections : 0)
+         << ",\"bundle_lens_domain_rejections\":" << (r.bundle ? r.bundle->lens_domain_rejections : 0)
          << ",\"bundle_accepted_steps\":" << (r.bundle ? r.bundle->accepted_steps : 0)
          << ",\"bundle_baseline_supported_pairs\":";
     if (bundle_before)

@@ -1,3 +1,4 @@
+#include "reference_camera_projection.hpp"
 #include "native_probe_io.hpp"
 #include "panorama/rotation_camera_initialization.hpp"
 #include "panorama/rotation_camera_io.hpp"
@@ -36,18 +37,7 @@ Homography rotation(double yaw, double pitch) {
 // Independent unbounded sensor projection, never production
 // original_coordinate/residual.
 Point2d projection(const RotationCamera &a, const RotationCamera &b, Point2d p) {
-    const auto &ka = a.intrinsics(), &kb = b.intrinsics();
-    const auto &ra = a.camera_to_world(), &rb = b.camera_to_world();
-    const long double local[]{(p.x - ka.cx) / ka.fx, (p.y - ka.cy) / ka.fy, 1};
-    long double world[3]{}, target[3]{};
-    for (unsigned r = 0; r < 3; ++r)
-        for (unsigned c = 0; c < 3; ++c)
-            world[r] += ra[3 * r + c] * local[c];
-    for (unsigned r = 0; r < 3; ++r)
-        for (unsigned c = 0; c < 3; ++c)
-            target[r] += rb[3 * c + r] * world[c];
-    require(target[2] > 0, "Independent fitting residual lost positive depth");
-    return {double(kb.fx * target[0] / target[2] + kb.cx), double(kb.fy * target[1] / target[2] + kb.cy)};
+    return verification::reference_camera_projection(a, b, p);
 }
 struct Fixture {
     std::vector<SeriesFrame> frames;
@@ -210,10 +200,32 @@ void saved(const std::filesystem::path &root, const std::filesystem::path &proof
     using verification::native_io::index;
     using verification::native_io::number;
     require(!fs::exists(proof), "Saved initialization proof output must be new");
-    const auto camera_rows = csv(root / "bundle/initial-cameras.csv", 16),
+    RotationCameraBundleConfig configuration;
+    const auto settings = csv(root / "bundle/configuration.csv", 10);
+    require(settings.size() == 1, "Saved bundle configuration absent");
+    const auto &c = settings[0];
+    configuration.maximum_iterations = index(c[0]);
+    configuration.maximum_damping_trials = index(c[1]);
+    configuration.maximum_matches = index(c[2]);
+    configuration.huber_pixels = number(c[3]);
+    configuration.initial_damping = number(c[4]);
+    configuration.maximum_rotation_increment = number(c[5]);
+    configuration.maximum_log_focal_increment = number(c[6]);
+    configuration.minimum_focal_ratio = number(c[7]);
+    configuration.maximum_focal_ratio = number(c[8]);
+    configuration.shared_normalized_focal = bool(index(c[9]));
+    if (fs::exists(root / "bundle/lens-configuration.csv")) {
+        const auto lens = csv(root / "bundle/lens-configuration.csv", 2);
+        require(lens.size() == 1 && index(lens[0][0]) <= 1, "Saved lens configuration malformed");
+        configuration.refine_division_lenses = bool(index(lens[0][0]));
+        configuration.maximum_division_increment = number(lens[0][1]);
+    }
+    const auto camera_rows =
+                   verification::native_io::camera_csv(root / "bundle/initial-cameras.csv", 16).rows,
                seed_rows = csv(root / "initialization/seeds.csv", 11),
                match_rows = csv(root / "initialization/fitting-matches.csv", 7),
-               start_rows = csv(root / "initialization/starts.csv", 12),
+               start_rows =
+                   csv(root / "initialization/starts.csv", configuration.refine_division_lenses ? 13 : 12),
                sampling_rows = csv(root / "initialization/frozen-sampling-poses.csv", 10),
                context = csv(root / "initialization/context.csv", 3);
     std::vector<SeriesFrame> frames;
@@ -240,7 +252,11 @@ void saved(const std::filesystem::path &root, const std::filesystem::path &proof
                 index(context[0][2]) == seeds.size(),
             "Saved initialization context dimensions differ");
     const auto reference = index(context[0][0]);
-    const auto replay = initialize_rotation_cameras(frames, seeds, matches, reference);
+    RotationCameraConfig camera_config;
+    if (configuration.shared_normalized_focal)
+        camera_config.intrinsics = RotationCameraIntrinsics::shared_normalized_focal;
+    const auto replay =
+        initialize_rotation_cameras(frames, seeds, matches, reference, camera_config, configuration);
     double maximum_cost_error = 0;
     std::size_t residuals = 0;
     for (std::size_t i = 0; i < replay.starts.size(); ++i) {
@@ -254,10 +270,12 @@ void saved(const std::filesystem::path &root, const std::filesystem::path &proof
                     index(r[10]) == s.parameters && r[11] == s.status,
                 "Saved initializer decisions differ from deterministic original-match "
                 "replay");
+        if (configuration.refine_division_lenses)
+            require(bool(index(r[12])) == s.lens_domain_limited, "Saved lens-domain decision changed");
         if (!s.available)
             continue;
-        const auto model = estimate_rotation_cameras(frames, seeds[i], reference);
-        const auto fit = refine_rotation_cameras(model.cameras, matches, reference);
+        const auto model = estimate_rotation_cameras(frames, seeds[i], reference, camera_config);
+        const auto fit = refine_rotation_cameras(model.cameras, matches, reference, configuration);
         const auto cost = independent_cost(fit.proposed, matches, fit.configuration.huber_pixels);
         maximum_cost_error = std::max(maximum_cost_error, double(std::abs(cost - fit.final_cost)));
         require(std::abs(cost - fit.final_cost) <= 1e-8L * (1 + cost),
@@ -273,8 +291,10 @@ void saved(const std::filesystem::path &root, const std::filesystem::path &proof
             h[j] = number(r[j + 1]);
         sampling.push_back(h);
     }
-    const auto pair_rows = csv(root / "bundle/proposed-native/pairs.csv", 17),
-               edge_rows = csv(root.parent_path() / "edges.csv", 12);
+    const auto pair_file = fs::exists(root / "bundle/proposed-native/pairs.csv")
+                               ? root / "bundle/proposed-native/pairs.csv"
+                               : root / "native-audit/pairs.csv";
+    const auto pair_rows = csv(pair_file, 17), edge_rows = csv(root.parent_path() / "edges.csv", 12);
     std::vector<NativeGeometryPair> pairs;
     require(pair_rows.size() == edge_rows.size(), "Physical family lost a submitted pair");
     for (std::size_t i = 0; i < pair_rows.size(); ++i) {
@@ -286,18 +306,56 @@ void saved(const std::filesystem::path &root, const std::filesystem::path &proof
     std::vector<RgbImage> images;
     for (std::size_t f = 0; f < frames.size(); ++f)
         images.push_back(read_rgb8(root.parent_path() / ("F" + std::to_string(f) + ".png")));
-    const auto review = review_rotation_camera_hypotheses(images, seeds, sampling, pairs, matches, reference);
+    const auto review = review_rotation_camera_hypotheses(images, seeds, sampling, pairs, matches, reference,
+                                                          {}, configuration);
+    const auto sources = csv(pair_file.parent_path() / "sources.csv", 4);
+    require(sources.size() == images.size(), "Saved native source binding count differs");
+    for (std::size_t i = 0; i < images.size(); ++i)
+        require(index(sources[i][0]) == i && index(sources[i][1]) == images[i].width &&
+                    index(sources[i][2]) == images[i].height &&
+                    std::stoull(sources[i][3]) == rgb8_fingerprint(images[i]),
+                "Saved model remeasurement changed the original RGB source");
     require(review.initialization && review.initialization->selected == replay.selected,
             "Saved RGB replay changed its training winner");
     write_rotation_camera_review(proof / "review", images, review);
+    const auto policy = csv(pair_file.parent_path() / "query-policy.csv", 10);
+    require(policy.size() == 1 &&
+                (policy[0][0] == "source_harris" || policy[0][0] == "source_harris_positive"),
+            "Query completion comparison needs a source-Harris predecessor");
+    std::ifstream before(pair_file.parent_path() / "observations.csv"),
+        after(proof / "review/native-audit/observations.csv");
+    std::string a, b;
+    require(bool(std::getline(before, a)) && bool(std::getline(after, b)) && a == b,
+            "Native observation schemas differ");
+    std::size_t kept = 0, added = 0, rows = 0;
+    while (std::getline(before, a)) {
+        require(bool(std::getline(after, b)), "New query ledger lost original cells");
+        const auto old_row = verification::native_io::row(a), new_row = verification::native_io::row(b);
+        require(old_row.size() == 26 && new_row.size() == 26, "Native observation schema changed");
+        if (old_row.back() != "source_no_harris_corner") {
+            require(old_row == new_row,
+                    "Query completion changed an existing measured or failed observation");
+            ++kept;
+        } else {
+            require(std::equal(old_row.begin(), old_row.begin() + 5, new_row.begin()),
+                    "Query completion changed source cell identities");
+            added += new_row.back() != "source_no_harris_corner";
+        }
+        ++rows;
+    }
+    require(!std::getline(after, b) && !before.bad() && !after.bad(),
+            "Query ledgers differ in size or read integrity");
     std::ofstream out(proof / "verification.json");
     out << std::setprecision(17) << std::boolalpha << "{\"training_starts_replayed\":" << replay.starts.size()
         << ",\"same_original_pixel_training_matches\":" << matches.size()
         << ",\"independent_reprojection_residual_components\":" << residuals
         << ",\"maximum_independent_training_cost_error\":" << maximum_cost_error
+        << ",\"native_query_policy\":\"source_harris_positive_v1\",\"old_source_queries_and_measurements_"
+           "unchanged\":"
+        << kept << ",\"previously_empty_source_cells_filled\":" << added << ",\"fixed_ledger_rows\":" << rows
         << ",\"all_direct_pair_obligations_unchanged\":true,\"one_frozen_"
            "sampling_chart\":true"
-        << ",\"native_rgb_replayed\":true,\"native_image_supported\":" << review.image_supported
+        << ",\"native_rgb_remeasured\":true,\"native_image_supported\":" << review.image_supported
         << ",\"quality_thresholds_changed\":false,\"publication_permitted\":"
            "false}\n";
     finish(out);

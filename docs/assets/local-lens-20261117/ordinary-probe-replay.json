@@ -1,0 +1,22 @@
+{
+  "global_native_journal": {
+    "byte_identical": true,
+    "sha256": "023add81273c857cf01a59d9162f2cd29acefaff49bcfd24f46a76879d241ea6"
+  },
+  "local_native_journal": {
+    "byte_identical": true,
+    "sha256": "9706a9038e56d949ec0f2638c17771fb4b8b24f6401d708848d66da9c44c2dcf"
+  },
+  "field_coefficients": {
+    "byte_identical": true,
+    "sha256": "a61d881b342176163d143501594e02c5d368e0099a9bca58db1849ee63f39934"
+  },
+  "source_mesh_vertices": {
+    "byte_identical": true,
+    "sha256": "52786f0822627e0011e10a2814a16fbba0e2c80afa69ae2b4d69bdb66249679c"
+  },
+  "fitting_attempts": {
+    "byte_identical": true,
+    "sha256": "1f8a628f6a05f522019849811fa071e1bf145dca84ca2e51cdf4a7b667c7f5ec"
+  }
+}

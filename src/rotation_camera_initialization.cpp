@@ -47,12 +47,13 @@ initialize_rotation_cameras(std::span<const SeriesFrame> frames,
             start.status = fit.status;
             start.converged = fit.converged;
             start.focal_domain_limited = fit.focal_domain_limited;
+            start.lens_domain_limited = fit.lens_domain_limited;
             start.numerically_stalled = fit.numerically_stalled;
             start.parameters = fit.parameters;
             start.numerical_rank = fit.numerical_rank;
             start.initial_cost = fit.initial_cost;
             start.final_cost = fit.final_cost;
-            start.qualified = fit.converged && !fit.focal_domain_limited && !fit.numerically_stalled &&
+            start.qualified = fit.converged && !fit.focal_domain_limited && !fit.lens_domain_limited && !fit.numerically_stalled &&
                               fit.parameters && fit.parameters == fit.numerical_rank && fit.final_cost >= 0 &&
                               std::isfinite(fit.final_cost);
         }

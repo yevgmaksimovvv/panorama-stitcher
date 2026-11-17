@@ -5,23 +5,26 @@
 #include <stdexcept>
 using namespace panorama;
 void require(bool value, const char *message) {
-    if (!value) throw std::runtime_error(message);
+    if (!value)
+        throw std::runtime_error(message);
 }
 int main() {
     try {
         std::vector<CoupledDeformationFrame> frames{{128, 96, identity_homography, {}},
-                                                   {128, 96, identity_homography, {}}};
+                                                    {128, 96, identity_homography, {}}};
         std::vector<CoupledDeformationObservation> points;
         for (unsigned y = 0; y < 5; ++y)
             for (unsigned x = 0; x < 6; ++x)
                 points.push_back({0, 1, {16. + 16 * x, 16. + 12 * y}, {12. + 16 * x, 13. + 12 * y}});
         const LocalProjectiveModel model(frames, points, 0);
         std::size_t callbacks = 0;
-        const auto result = build_native_source_meshes(model, {}, [&](const NativeMeshConstructionProgress &p) {
-            require(p.completed == p.total && p.total > 0, "Small mesh lost its completion callback");
-            ++callbacks;
-        });
-        require(result.complete && result.meshes.size() == 2 && callbacks == 3 && result.source_vertices == 126,
+        const auto result =
+            build_native_source_meshes(model, {}, [&](const NativeMeshConstructionProgress &p) {
+                require(p.completed == p.total && p.total > 0, "Small mesh lost its completion callback");
+                ++callbacks;
+            });
+        require(result.complete && result.meshes.size() == 2 && callbacks == 3 &&
+                    result.source_vertices == 126,
                 "Complete native mesh construction lost an original domain");
         double maximum = 0;
         for (unsigned y = 0; y <= 32; ++y)
@@ -47,21 +50,46 @@ int main() {
         budget.maximum_frame_vertices = 4;
         require(!build_native_source_meshes(model, budget).complete,
                 "Source vertex budget became an implicit coarser/partial mesh");
-        budget = {}; budget.maximum_lattice_vertices = 4;
+        budget = {};
+        budget.maximum_lattice_vertices = 4;
         const auto exhausted = build_native_source_meshes(model, budget);
-        require(!exhausted.complete && exhausted.meshes.empty() && exhausted.status == "source_mesh_lattice_budget",
+        require(!exhausted.complete && exhausted.meshes.empty() &&
+                    exhausted.status == "source_mesh_lattice_budget",
                 "Numerical lattice budget exhaustion was not retained");
+        budget.warm_start = NativeMeshWarmStart::global_projective;
+        const auto direct = build_native_source_meshes(model, budget);
+        require(direct.complete && direct.lattice_vertices == 0 &&
+                    direct.source_vertices == result.source_vertices,
+                "Global-H numerical seed changed/dropped the original-domain source grid");
+        double difference = 0;
+        for (std::size_t f = 0; f < 2; ++f)
+            for (std::size_t i = 0; i < result.meshes[f].vertices().size(); ++i) {
+                const auto a = result.meshes[f].vertices()[i], b = direct.meshes[f].vertices()[i];
+                difference = std::max(difference, std::hypot(a.x - b.x, a.y - b.y));
+            }
+        require(difference <= 2 * budget.tolerance_pixels,
+                "Numerical warm start changed the fitted source mapping");
         bool threw = false;
         try {
-            (void)build_native_source_meshes(model, {}, [](const auto &) { throw std::logic_error("callback"); });
-        } catch (const std::logic_error &e) { threw = std::string_view(e.what()) == "callback"; }
+            (void)build_native_source_meshes(model, {},
+                                             [](const auto &) { throw std::logic_error("callback"); });
+        } catch (const std::logic_error &e) {
+            threw = std::string_view(e.what()) == "callback";
+        }
         require(threw, "Worker swallowed a callback exception");
-        budget = {}; budget.workers = 0;
+        budget = {};
+        budget.workers = 0;
         threw = false;
-        try { (void)build_native_source_meshes(model, budget); }
-        catch (const std::invalid_argument &) { threw = true; }
+        try {
+            (void)build_native_source_meshes(model, budget);
+        } catch (const std::invalid_argument &) {
+            threw = true;
+        }
         require(threw, "Invalid worker budget accepted");
         std::cout << "Independent native mesh construction: 1089 unseen queries, max " << maximum
                   << " px; deterministic workers and refusal controls passed\n";
-    } catch (const std::exception &e) { std::cerr << e.what() << '\n'; return 1; }
+    } catch (const std::exception &e) {
+        std::cerr << e.what() << '\n';
+        return 1;
+    }
 }

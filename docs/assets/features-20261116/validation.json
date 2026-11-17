@@ -1,0 +1,27 @@
+{
+  "base_commit": "f2ef908ce8da42c1b325ceccb6f8cfa34a579975",
+  "current_worktree_changes_committed": false,
+  "algorithm_and_image_tools": "own C++20",
+  "proposal_policy_changed": true,
+  "acceptance_limits_changed": false,
+  "verification_groups": {
+    "source_selection_release": "23/23",
+    "new_defaults_release": "19/19",
+    "camera_query_release": "53/53",
+    "camera_query_debug": "20/20",
+    "camera_query_asan_ubsan": "20/20",
+    "native_mesh_debug": "8/8",
+    "native_mesh_asan_ubsan": "8/8",
+    "fixed_point_release_debug_asan": "6/6 in each build",
+    "final_anms_fixed_point_cli_release": "13/13",
+    "final_coarse_provenance_cli_debug": "1/1",
+    "final_coarse_provenance_cli_asan_ubsan": "1/1",
+    "current_positive_rgb_control": "10/10 mandatory links;1185 coordinate checks;max error0.02841700799027919px;524288 RGBA pixels;RGB8 error0",
+    "diagnostic_ledger_checks": "three source-bound pairs, all864attempts each; two refusal controls;Debug/ASAN figures byte-identical to Release"
+  },
+  "verification_groups_overlap": true,
+  "entire_repository_suite_run": false,
+  "panorama_ready": false,
+  "independent_positive_360_series_verified": false,
+  "gui_started": false
+}

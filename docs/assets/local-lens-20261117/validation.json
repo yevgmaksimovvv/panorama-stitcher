@@ -1,0 +1,34 @@
+{
+  "updated_at": "2026-11-16T22:01:25Z",
+  "release": {
+    "passed": 41,
+    "total": 41,
+    "seconds": 21.38
+  },
+  "debug": {
+    "passed": 18,
+    "total": 18,
+    "seconds": 89.87
+  },
+  "asan_ubsan": {
+    "passed": 18,
+    "total": 18,
+    "seconds": 41.99
+  },
+  "groups_overlap": true,
+  "full_repository_suite_claimed": false,
+  "build_testing_off_cli_build": "passed",
+  "unchanged_real_rgb_thresholds": true,
+  "ordinary_graf_and_probe_byte_identical": true,
+  "negative_geometry_controls": 4,
+  "photograph_identity_control_error_px": 2.34371e-13,
+  "homogeneous_lens_field_heldout_maximum_px": 0.0336682,
+  "mixed_resolution_lens_field_heldout_maximum_px": 0.0360771,
+  "mixed_resolution_actual_mesh_heldout_maximum_px": 0.246937,
+  "source_harris_border_counterexample": {
+    "lost_eligible": 5,
+    "lost_matches": 0,
+    "adoption_refused": true,
+    "production_query_policy_unchanged": true
+  }
+}

@@ -262,6 +262,8 @@ void validate_series_graph_config(const SeriesGraphConfig &config) { validate(co
 AdaptiveAlignmentConfig default_series_pair_config() {
     AdaptiveAlignmentConfig config;
     config.base.robust_geometric_refinement = false;
+    config.base.features.selection = OrientedSelection::adaptive_spatial;
+    config.base.features.descriptor = OrientedDescriptor::gradient_histogram;
     return config;
 }
 SeriesGraph build_series_graph(std::span<const SeriesFrame> frames, std::span<const SeriesEdge> edges,

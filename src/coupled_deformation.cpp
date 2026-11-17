@@ -1,5 +1,7 @@
 #include "panorama/coupled_deformation.hpp"
+#include "panorama/projective_lens.hpp"
 #include "panorama/detail/local_kernel_prior.hpp"
+#include "panorama/detail/optimal_point_correction.hpp"
 #include "panorama/series_graph.hpp"
 #include <algorithm>
 #include <array>
@@ -35,6 +37,18 @@ Evaluation evaluate(const CoupledDeformationFrame &frame, const LocalDeformation
         p.x += frame.width * displacement.x;
         p.y += frame.height * displacement.y;
     }
+    const auto deformed=p;
+    std::array<double,4> lens{1,0,0,1};
+    if(frame.division_coefficient!=0) {
+        const auto cx=(frame.width-1)/2.,cy=(frame.height-1)/2.;
+        const auto r2=(double(frame.width)*frame.width+double(frame.height)*frame.height)/4;
+        const auto dx=p.x-cx,dy=p.y-cy,b=frame.division_coefficient/r2,d=1+b*(dx*dx+dy*dy);
+        if(!(d>0)||!(1-b*(dx*dx+dy*dy)>0))
+            throw std::overflow_error("Coupled local map left the monotone lens chart");
+        const auto inv=1/d,g=2*b*inv*inv;
+        lens={inv-g*dx*dx,-g*dx*dy,-g*dx*dy,inv-g*dy*dy};
+        p={cx+dx*inv,cy+dy*inv};
+    }
     const auto z = h[6] * p.x + h[7] * p.y + h[8], x = h[0] * p.x + h[1] * p.y + h[2],
                y = h[3] * p.x + h[4] * p.y + h[5];
     if (!std::isfinite(z) || std::abs(z) < 1e-14)
@@ -42,11 +56,22 @@ Evaluation evaluate(const CoupledDeformationFrame &frame, const LocalDeformation
     Evaluation out{{x / z, y / z},
                    {(h[0] - x / z * h[6]) / z, (h[1] - x / z * h[7]) / z, (h[3] - y / z * h[6]) / z,
                     (h[4] - y / z * h[7]) / z},
-                   p};
+                   deformed};
+    if(frame.division_coefficient!=0) {
+        const auto a=out.derivative;out.derivative={};
+        for(unsigned i=0;i<2;++i)for(unsigned j=0;j<2;++j)for(unsigned k=0;k<2;++k)
+            out.derivative[2*i+j]+=a[2*i+k]*lens[2*k+j];
+    }
     if (!finite(out.projected) ||
         !std::all_of(out.derivative.begin(), out.derivative.end(), [](auto v) { return std::isfinite(v); }))
         throw std::overflow_error("Unbounded coupled chart evaluation");
     return out;
+}
+bool padded_chart(const ProjectiveLensSource &chart,const LocalDeformation *field) {
+    const auto up=[](double x){return x==0?0:std::nextafter(x,std::numeric_limits<double>::infinity());};
+    const Point2d padding=field?Point2d{up(chart.width()*field->displacement_bound.x),
+                                       up(chart.height()*field->displacement_bound.y)}:Point2d{};
+    return chart.certificate_with_native_padding(padding).injective;
 }
 std::array<double, 4> inverse_native_jacobian(const CoupledDeformationFrame &frame,
                                               const LocalDeformation *field, Point2d p) {
@@ -116,6 +141,18 @@ std::optional<Homography> camera_pose(const CoupledDeformationFrame &frame, cons
     return pose && invert_homography(*pose) ? pose : std::nullopt;
 }
 } // namespace
+bool certify_coupled_source_chart(const CoupledDeformationFrame &frame,const LocalDeformation *field) {
+    const ProjectiveLensSource chart({frame.width,frame.height},frame.pose,frame.division_coefficient);
+    if(!field)return chart.certificate().injective;
+    auto copy=*field;
+    return certify_local_deformation(copy)&&padded_chart(chart,&copy);
+}
+std::optional<Point2d> coupled_source_coordinate(const CoupledDeformationFrame &frame,
+                                                 const LocalDeformation *field,Point2d original) {
+    if(!finite(original)||original.x<-.5||original.y<-.5||original.x>frame.width-.5||original.y>frame.height-.5)
+        return {};
+    return evaluate(frame,field,original,frame.pose).projected;
+}
 CoupledDeformationRefinement
 refine_coupled_deformations(std::span<const CoupledDeformationFrame> frames,
                             std::span<const CoupledDeformationObservation> fitting, std::size_t reference,
@@ -127,11 +164,20 @@ refine_coupled_deformations(std::span<const CoupledDeformationFrame> frames,
         !std::isfinite(config.huber_native_threshold) || config.huber_native_threshold < 0 ||
         config.huber_native_threshold > 1e6 || (!config.refine_local_fields && !config.refine_global_poses))
         throw std::invalid_argument("Invalid coupled deformation configuration/budget");
+    if(config.fitting_error!=CoupledFittingError::symmetric_transfer&&
+       config.fitting_error!=CoupledFittingError::geometric_reprojection)
+        throw std::invalid_argument("Invalid coupled fitting error model");
+    if(config.fitting_error==CoupledFittingError::geometric_reprojection&&config.refine_global_poses)
+        throw std::invalid_argument("Optimal point correction currently requires fixed global poses");
     if ((!row_weights.empty() && row_weights.size() != fitting.size()) ||
         std::any_of(row_weights.begin(), row_weights.end(),
                     [](double w) { return !std::isfinite(w) || w <= 0 || w > 1; }))
         throw std::invalid_argument("Invalid positive coupled fitting row weights");
+    const bool lenses=std::any_of(frames.begin(),frames.end(),[](const auto &f){return f.division_coefficient!=0;});
+    if(lenses&&config.refine_global_poses)
+        throw std::invalid_argument("Lens-aware local refinement requires the separately fitted global poses to stay fixed");
     CoupledDeformationRefinement result;
+    std::vector<ProjectiveLensSource> lens_charts;
     std::vector<std::vector<Point2d>> locations(frames.size());
     for (const auto &f : frames) {
         if (f.width < 2 || f.height < 2 || f.width > 100000 || f.height > 100000 ||
@@ -139,6 +185,8 @@ refine_coupled_deformations(std::span<const CoupledDeformationFrame> frames,
             throw std::invalid_argument("Invalid coupled original frame/pose");
         if (f.prior)
             (void)local_displacement(*f.prior, {.5, .5});
+        validate_division_lens((double(f.width)*f.width+double(f.height)*f.height)/4,f.division_coefficient);
+        if(lenses)lens_charts.emplace_back(SeriesFrame{f.width,f.height},f.pose,f.division_coefficient);
         result.proposed.push_back(f.prior);
         result.proposed_poses.push_back(f.pose);
     }
@@ -259,6 +307,12 @@ refine_coupled_deformations(std::span<const CoupledDeformationFrame> frames,
         return result;
     }
     result.unknowns = n;
+    if(lenses)for(std::size_t f=0;f<frames.size();++f) {
+        if((result.proposed[f]&&!certify_local_deformation(*result.proposed[f]))||
+            !padded_chart(lens_charts[f],result.proposed[f]?&*result.proposed[f]:nullptr)) {
+            result.status="refused_local_lens_initial_domain";result.proposed.clear();return result;
+        }
+    }
     const auto baseline = result.proposed;
     std::vector<detail::LocalKernelPrior> priors(frames.size());
     for (std::size_t f = 0; f < frames.size(); ++f)
@@ -271,7 +325,11 @@ refine_coupled_deformations(std::span<const CoupledDeformationFrame> frames,
             }
         }
     const auto field = [&](const auto &values, std::size_t i) { return values[i] ? &*values[i] : nullptr; };
-    const double normalization = 1 / std::sqrt(2. * frames[reference].width * frames[reference].height);
+    const bool geometric=config.fitting_error==CoupledFittingError::geometric_reprojection;
+    // For an identity relative map the optimal correction moves BOTH points
+    // by half their disagreement. Factor two preserves the old fitting scale
+    // and Huber/regularization balance in that case, in original pixel units.
+    const double normalization = (geometric?2.:1.) / std::sqrt(2. * frames[reference].width * frames[reference].height);
     const double huber =
         config.huber_native_threshold / std::sqrt(double(frames[reference].width) * frames[reference].height);
     const auto relatives = [&](std::span<const Homography> poses) {
@@ -293,21 +351,58 @@ refine_coupled_deformations(std::span<const CoupledDeformationFrame> frames,
         Point2d predicted;
         std::array<double, 4> source_jacobian, target_jacobian;
         Point2d source_deformed, target_deformed;
+        std::array<double,4> native_jacobian;
     };
     const auto direction = [&](const auto &values, std::size_t from, std::size_t to, Point2d p,
                                const Homography &h) {
         const auto a = evaluate(frames[from], field(values, from), p, h);
+        auto target_deformed=a.projected;
+        std::array<double,4> inverse_lens{1,0,0,1};
+        if(frames[to].division_coefficient!=0) {
+            const auto cx=(frames[to].width-1)/2.,cy=(frames[to].height-1)/2.;
+            const auto r2=(double(frames[to].width)*frames[to].width+double(frames[to].height)*frames[to].height)/4;
+            const auto native=division_native_offset({a.projected.x-cx,a.projected.y-cy},r2,frames[to].division_coefficient);
+            if(!native)throw std::overflow_error("Coupled target inverse lens is unavailable");
+            target_deformed={cx+native->offset.x,cy+native->offset.y};
+            inverse_lens={native->jacobian[0][0],native->jacobian[0][1],native->jacobian[1][0],native->jacobian[1][1]};
+        }
         const auto target =
-            undeform_image_coordinate(field(values, to), frames[to].width, frames[to].height, a.projected);
+            undeform_image_coordinate(field(values, to), frames[to].width, frames[to].height, target_deformed);
         if (!target)
             throw std::overflow_error("Coupled native inverse did not reach its certified tolerance");
         const auto b = inverse_native_jacobian(frames[to], field(values, to), *target);
+        auto chain=b;
+        if(frames[to].division_coefficient!=0) {
+            chain={};for(unsigned i=0;i<2;++i)for(unsigned j=0;j<2;++j)for(unsigned k=0;k<2;++k)
+                chain[2*i+j]+=b[2*i+k]*inverse_lens[2*k+j];
+        }
         std::array<double, 4> product{};
         for (unsigned i = 0; i < 2; ++i)
             for (unsigned j = 0; j < 2; ++j)
                 for (unsigned k = 0; k < 2; ++k)
-                    product[2 * i + j] += b[2 * i + k] * a.derivative[2 * k + j];
-        return Direction{*target, product, b, a.deformed, a.projected};
+                    product[2 * i + j] += chain[2 * i + k] * a.derivative[2 * k + j];
+        std::array<double,4> native{};
+        if(geometric) {
+            const auto inverse=inverse_native_jacobian(frames[from],field(values,from),p);
+            const auto determinant=inverse[0]*inverse[3]-inverse[1]*inverse[2];
+            const std::array<double,4> direct{inverse[3]/determinant,-inverse[1]/determinant,
+                                             -inverse[2]/determinant,inverse[0]/determinant};
+            for(unsigned i=0;i<2;++i)for(unsigned j=0;j<2;++j)for(unsigned k=0;k<2;++k)
+                native[2*i+j]+=product[2*i+k]*direct[2*k+j];
+        }
+        return Direction{*target, product, b, a.deformed, target_deformed,native};
+    };
+    const auto correct = [&](const auto &values,const CoupledDeformationObservation &o,const Homography &h) {
+        const auto result=detail::optimal_point_correction(o.source_point,o.target_point,
+            [&](Point2d p)->std::optional<detail::PointCorrectionMap> {
+                if(p.x<-.5||p.y<-.5||p.x>frames[o.source].width-.5||p.y>frames[o.source].height-.5)return {};
+                try {
+                    const auto m=direction(values,o.source,o.target,p,h);
+                    return detail::PointCorrectionMap{m.predicted,m.native_jacobian,field(values,o.target)?1e-9:0.};
+                }catch(const std::overflow_error&){return {};}
+            });
+        if(!result)throw std::overflow_error("Optimal fitting point correction did not reach stationarity/domain");
+        return *result;
     };
     const auto score = [&](const auto &values, std::span<const Homography> poses,
                            const std::vector<Camera> &parameters, std::vector<double> *residuals = nullptr) {
@@ -318,7 +413,8 @@ refine_coupled_deformations(std::span<const CoupledDeformationFrame> frames,
         for (std::size_t index = 0; index < fitting.size(); ++index) {
             const auto &o = fitting[index];
             double squared = 0;
-            for (unsigned reverse = 0; reverse < 2; ++reverse) {
+            if(geometric) squared=correct(values,o,relative[index][0]).squared_error;
+            else for (unsigned reverse = 0; reverse < 2; ++reverse) {
                 const auto from = reverse ? o.target : o.source, to = reverse ? o.source : o.target;
                 const auto p = reverse ? o.target_point : o.source_point,
                            q = reverse ? o.source_point : o.target_point;
@@ -367,7 +463,12 @@ refine_coupled_deformations(std::span<const CoupledDeformationFrame> frames,
         return std::array<double, 4>{data, robust_data + config.regularization * penalty, unweighted,
                                      robust_data};
     };
-    const auto initial = score(result.proposed, result.proposed_poses, cameras);
+    std::array<double,4> initial{};
+    try {initial=score(result.proposed,result.proposed_poses,cameras);}
+    catch(const std::overflow_error&) {
+        if(!geometric)throw;
+        result.status="refused_fitting_point_correction";result.proposed.clear();return result;
+    }
     result.initial_squared_error = initial[0];
     result.initial_objective = initial[1];
     result.initial_unweighted_squared_error = initial[2];
@@ -426,6 +527,35 @@ refine_coupled_deformations(std::span<const CoupledDeformationFrame> frames,
             };
             for (std::size_t index = 0; index < fitting.size(); ++index) {
                 const auto &o = fitting[index];
+                if(geometric) {
+                    const auto corrected=correct(result.proposed,o,relative[index][0]);
+                    const auto mapped=direction(result.proposed,o.source,o.target,corrected.source,relative[index][0]);
+                    const auto error=normalization*std::sqrt(corrected.squared_error);
+                    const auto robust=(huber>0&&error>huber)?std::sqrt(huber/error):1.;
+                    const auto multiplier=normalization*robust*(row_weights.empty()?1.:row_weights[index]);
+                    std::array<std::vector<double>,4> reduced;
+                    for(auto &v:reduced)v.resize(n);
+                    for(unsigned channel=0;channel<2;++channel) {
+                        const auto put=[&](std::size_t f,Point2d p,const std::array<double,4> &j,double sign) {
+                            if(offsets[f]==std::numeric_limits<std::size_t>::max()||frozen[f])return;
+                            const auto &d=*result.proposed[f];
+                            const Point2d unit{(p.x+.5)/frames[f].width,(p.y+.5)/frames[f].height};
+                            for(std::size_t k=0;k<d.centres.size();++k) {
+                                const auto w=sign*multiplier*kernel(std::hypot(unit.x-d.centres[k].x,unit.y-d.centres[k].y)/d.radius);
+                                reduced[channel+2][offsets[f]+2*k]+=w*j[2*channel]*frames[f].width;
+                                reduced[channel+2][offsets[f]+2*k+1]+=w*j[2*channel+1]*frames[f].height;
+                            }
+                        };
+                        put(o.source,corrected.source,mapped.source_jacobian,1);
+                        put(o.target,corrected.target,mapped.target_jacobian,-1);
+                    }
+                    std::array<double,4> rhs{};
+                    for(unsigned k=0;k<4;++k)rhs[k]=-multiplier*corrected.residual[k];
+                    detail::eliminate_point_correction(corrected.jacobian,
+                        {reduced[0],reduced[1],reduced[2],reduced[3]},rhs);
+                    for(unsigned k=2;k<4;++k){row=reduced[k];append(rhs[k]);}
+                    continue;
+                }
                 const std::array<Direction, 2> measured{
                     direction(result.proposed, o.source, o.target, o.source_point, relative[index][0]),
                     direction(result.proposed, o.target, o.source, o.target_point, relative[index][1])};
@@ -530,7 +660,8 @@ refine_coupled_deformations(std::span<const CoupledDeformationFrame> frames,
                             candidate[f]->coefficients[k].x += amount * delta[offsets[f] + 2 * k];
                             candidate[f]->coefficients[k].y += amount * delta[offsets[f] + 2 * k + 1];
                         }
-                        const bool valid = certify_local_deformation(*candidate[f]);
+                        const bool valid = certify_local_deformation(*candidate[f])&&
+                            (!lenses||padded_chart(lens_charts[f],&*candidate[f]));
                         certified &= valid;
                         if (trial == 0 && !valid)
                             uncertified[f] = true;
@@ -613,6 +744,14 @@ refine_coupled_deformations(std::span<const CoupledDeformationFrame> frames,
     result.final_objective = final[1];
     result.final_unweighted_squared_error = final[2];
     result.final_robust_data_loss = final[3];
+    if(geometric) {
+        const auto relative=relatives(result.proposed_poses);
+        for(std::size_t i=0;i<fitting.size();++i) {
+            const auto c=correct(result.proposed,fitting[i],relative[i][0]);
+            result.corrected_fitting_points.push_back({c.source,c.target});
+            result.maximum_correction_objective_resolution=std::max(result.maximum_correction_objective_resolution,c.objective_resolution);
+        }
+    }
     result.available = result.iterations > 0;
     result.status =
         result.available ? "certified_coupled_training_proposal" : "refused_no_certified_training_descent";

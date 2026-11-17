@@ -1,0 +1,82 @@
+{
+  "updated_at": "2026-11-16T18:37:17Z",
+  "implementation": "own C++20 numeric fitting, grouping, independent scoring and raster evidence",
+  "release": {
+    "passed": 58,
+    "total": 58,
+    "seconds": 67.09,
+    "scope": "camera families, camera math/native source binding, initialization, source validation and CLI; not entire repository"
+  },
+  "debug": {
+    "passed": 10,
+    "total": 10,
+    "seconds": 3.9
+  },
+  "asan_ubsan": {
+    "passed": 10,
+    "total": 10,
+    "seconds": 1.26
+  },
+  "asan_full_automatic_photo": {
+    "passed": 2,
+    "total": 2,
+    "seconds": 60.83,
+    "includes_environment_fixture": true
+  },
+  "groups_overlap": true,
+  "cli_only_build_testing_off": "passed",
+  "rgb_acceptance_limits_changed": false,
+  "original_cv_observations_retained": true,
+  "training_only_fold_seeds": true,
+  "one_raw_rgb_audit_of_selected_family": true,
+  "independent_proofs": {
+    "pinhole": {
+      "selection_replayed_byte_identically": true,
+      "original_observations": 1249,
+      "independent_heldout_residuals": 9992,
+      "maximum_fold_loss_difference": 1.7867651802561113e-16,
+      "one_se_decision_independently_verified": true,
+      "rgb_used_for_selection": false,
+      "publication_permitted": false
+    },
+    "division": {
+      "selection_replayed_byte_identically": true,
+      "original_observations": 1223,
+      "independent_heldout_residuals": 9784,
+      "maximum_fold_loss_difference": 4.961309141293668e-16,
+      "one_se_decision_independently_verified": true,
+      "rgb_used_for_selection": false,
+      "publication_permitted": false
+    },
+    "melbourne": {
+      "selection_replayed_byte_identically": true,
+      "original_observations": 632,
+      "independent_heldout_residuals": 5056,
+      "maximum_fold_loss_difference": 7.549516567451064e-15,
+      "one_se_decision_independently_verified": true,
+      "rgb_used_for_selection": false,
+      "publication_permitted": false
+    },
+    "bark": {
+      "selection_replayed_byte_identically": true,
+      "original_observations": 1014,
+      "independent_heldout_residuals": 4056,
+      "maximum_fold_loss_difference": 9.159339953157541e-16,
+      "one_se_decision_independently_verified": true,
+      "rgb_used_for_selection": false,
+      "publication_permitted": false
+    },
+    "graf": {
+      "selection_replayed_byte_identically": true,
+      "original_observations": 1295,
+      "independent_heldout_residuals": 1936,
+      "maximum_fold_loss_difference": 0,
+      "one_se_decision_independently_verified": true,
+      "rgb_used_for_selection": false,
+      "publication_permitted": false
+    }
+  },
+  "positive_independently_captured_360_verified": false,
+  "continuous_spherical_publication_permitted": false,
+  "gui_started": false
+}

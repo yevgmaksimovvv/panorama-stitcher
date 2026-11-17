@@ -23,6 +23,7 @@ struct LocalProjectivePair {
     LocalProjectiveEstimate local;
     double numerical_update = 0;
     std::size_t iterations = 0;
+    std::size_t damped_updates = 0;
 };
 // Spatially weighted multi-view projective refinement, following the LOCAL
 // locality idea of bundled Moving DLT. This pair-observation
@@ -42,7 +43,8 @@ class LocalProjectiveModel {
     [[nodiscard]] LocalProjectivePair map_pair(std::size_t source, std::size_t target, Point2d point,
                                                std::size_t maximum_iterations = 16,
                                                double tolerance_pixels = 1e-4,
-                                               std::optional<Point2d> initial_reference = {}) const;
+                                               std::optional<Point2d> initial_reference = {},
+                                               bool damp_oscillation = true) const;
     [[nodiscard]] std::span<const CoupledDeformationFrame> frames() const { return frames_; }
     [[nodiscard]] std::span<const Point2d> observation_locations() const { return locations_; }
     [[nodiscard]] std::size_t reference() const { return reference_; }

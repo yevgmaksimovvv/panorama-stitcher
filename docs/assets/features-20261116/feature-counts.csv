@@ -1,0 +1,15 @@
+frame,policy,groups,detections,descriptors,rejected
+0,legacy,54,94,123,0
+0,anms,382,576,535,170
+1,legacy,136,200,268,0
+1,anms,381,590,623,93
+2,legacy,254,420,567,0
+2,anms,378,566,730,0
+3,legacy,191,337,434,0
+3,anms,345,540,655,2
+4,legacy,160,268,342,0
+4,anms,368,560,689,0
+5,legacy,190,325,415,0
+5,anms,377,569,705,0
+6,legacy,216,361,470,0
+6,anms,412,600,754,0

@@ -12,6 +12,7 @@ struct RotationFocalFit {
     std::string_view status = "not_processed";
     double focal_ratio = -1, profile_curvature = -1, rms_orthogonality_error = -1, maximum_orthogonality_error = -1;
 };
+void validate_rotation_focal_config(const RotationFocalConfig &config);
 // H_i ~ K_reference R_i inverse(K_i), centred square-pixel shared-focal model.
 // Ratio multiplies each frame's maximum dimension. Own bounded 1-D search;
 // flat/roll-only/translation-only profiles are not reported as calibrated.

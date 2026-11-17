@@ -97,7 +97,31 @@ void inverse_budget(){
     catch(const std::runtime_error&){rejected=true;}
     require(rejected,"Unproved inverse inside a known footprint was silently turned into single-view coverage");
 }
+void index_snapshot(){
+    Fixture f(false,3);
+    const NativeCellIndex original(f.audit);
+    std::array<std::optional<Point2d>,3> positions{{Point2d{24,24},Point2d{24,24},Point2d{24,24}}};
+    require(original.classify(positions,1)==NativeCellEvidence::supported_landmark_cell,"Native index lost a peer witness");
+    f.audit.observations[32+5].symmetric_drift=3.25;
+    const NativeCellIndex changed(f.audit);
+    require(original.classify(positions,1)==NativeCellEvidence::supported_landmark_cell&&
+        changed.classify(positions,1)==NativeCellEvidence::measured_drift,
+        "Native index was not an owned snapshot or a peer hid measured disagreement");
+    require(changed.classify(positions,2)==NativeCellEvidence::supported_landmark_cell,
+        "An unused source direction invalidated a different contributor");
+    require(changed.classify(positions,3)==NativeCellEvidence::measured_drift,
+        "A blended source concealed a measured contradiction");
+    positions[1].reset();positions[2].reset();
+    require(changed.classify(positions,1)==NativeCellEvidence::single_view,
+        "Absence of other acquired views was classified as successful matching");
+    rejects([&]{(void)changed.classify(positions,2);});
+    rejects([&]{(void)changed.classify(positions,8);});
+    positions[0]=Point2d{-1,24};
+    rejects([&]{(void)changed.classify(positions,1);});
+    require(changed.classify(positions,0)==NativeCellEvidence::no_data,
+        "An unrendered position was promoted to evidence");
+}
 }
 int main(int argc,char**argv){try{require(argc==2,"Supply evidence test group");const std::string_view n(argv[1]);
-    if(n=="classes")classes();else if(n=="visibility")visibility();else if(n=="contributors")contributors();else if(n=="invalid")invalid();else if(n=="corroboration")corroboration();else if(n=="inverse_budget")inverse_budget();else throw std::invalid_argument("Unknown evidence test");
+    if(n=="classes")classes();else if(n=="visibility")visibility();else if(n=="contributors")contributors();else if(n=="invalid")invalid();else if(n=="corroboration")corroboration();else if(n=="inverse_budget")inverse_budget();else if(n=="index_snapshot")index_snapshot();else throw std::invalid_argument("Unknown evidence test");
     std::cout<<"PASS "<<n<<'\n';}catch(const std::exception&e){std::cerr<<e.what()<<'\n';return 1;}}

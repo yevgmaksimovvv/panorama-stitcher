@@ -1,0 +1,64 @@
+{
+  "updated_at": "2026-11-16T19:37:55Z",
+  "implementation": "own C++20 planar/division maps, interval certificates, joint LM, four-family spatial validation, exact native audit and diagnostics",
+  "release": {
+    "passed": 73,
+    "total": 73,
+    "seconds": 66.23
+  },
+  "debug": {
+    "passed": 16,
+    "total": 16,
+    "seconds": 74.47
+  },
+  "asan_ubsan": {
+    "passed": 16,
+    "total": 16,
+    "seconds": 27.2
+  },
+  "groups_overlap": true,
+  "full_repository_suite_claimed": false,
+  "cli_only_build_testing_off": "passed",
+  "rgb_thresholds_changed": false,
+  "mathematical_control": {
+    "parameters": 37,
+    "rank": 37,
+    "final_cost": 2.84239e-16,
+    "maximum_heldout_pixel_error": 2.06073e-09,
+    "maximum_lens_error": 7.87785e-11,
+    "jacobian_scaled_discrepancy": 1.69096e-08
+  },
+  "scene_control": "independently generated plane and distorted plane select projective/projective_division;heldout modifications leave training unchanged",
+  "native_control": "real identical photograph zero-lens evidence agrees with H path;stored lens mutation and live model mutation rejected",
+  "graf": {
+    "selected": "projective_division",
+    "crossvalidated_projective_loss": 0.4565226094293027,
+    "crossvalidated_division_loss": 0.3409985248691228,
+    "required_pairs": 10,
+    "supported_required_pairs": 0,
+    "preview_only": true
+  },
+  "independent_scene_cv": {
+    "independent_planar_heldout_observations": 2590,
+    "maximum_fold_loss_difference": 9.159339953157541e-15,
+    "all_declared_planar_validation_rows_checked": true,
+    "four_family_one_se_decision_checked": true,
+    "rotation_scores_require_camera_proof": true,
+    "rgb_used_for_selection": false,
+    "publication_permitted": false
+  },
+  "independent_native_geometry": {
+    "all_planned_rows_read": 12960,
+    "all_eligible_predictions_checked": 7466,
+    "all_matched_symmetric_drifts_checked": 6408,
+    "maximum_prediction_difference_px": 6.915300366811402e-13,
+    "maximum_symmetric_drift_difference_px": 6.985523270941485e-13,
+    "scope": "independent geometric predictions, forward/backward search corrections and round trip; patch distances are not independently recomputed here",
+    "publication_permitted": false
+  },
+  "independent_native_patch_distances_recomputed": false,
+  "exact_parametric_colour_and_seam_composition_integrated": false,
+  "continuous_spherical_coverage_certified": false,
+  "panorama_publication_permitted": false,
+  "gui_started": false
+}

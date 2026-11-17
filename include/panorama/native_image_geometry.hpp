@@ -2,6 +2,7 @@
 #include "panorama/inverse_mesh.hpp"
 #include "panorama/local_deformation.hpp"
 #include "panorama/rotation_camera.hpp"
+#include "panorama/projective_lens.hpp"
 #include "panorama/series_graph.hpp"
 #include <functional>
 
@@ -13,7 +14,16 @@ struct NativeGeometryPair {
 };
 enum class NativePatchSampling { point, common_footprint };
 enum class NativePatchDescriptor { pixel_values, gaussian_grid, colour_window_means };
-enum class NativeQueryPlacement { grid_centres, source_harris };
+enum class NativeQueryPlacement { grid_centres, source_harris, source_harris_positive };
+enum class NativeSearchSupport { full_window, acquired_translations };
+struct NativeTranslationDomain {
+    double left=0,right=0,top=0,bottom=0;
+    // Physical limits at/inside the nominal radius: left=1,right=2,top=4,bottom=8.
+    std::uint8_t acquisition_sides=0;
+};
+constexpr bool uses_source_harris_queries(NativeQueryPlacement p) {
+    return p == NativeQueryPlacement::source_harris || p == NativeQueryPlacement::source_harris_positive;
+}
 struct NativeImageGeometryConfig {
     bool operator==(const NativeImageGeometryConfig &) const = default;
     std::size_t columns = 24, rows = 18, patch_radius = 5, search_radius = 4;
@@ -35,11 +45,17 @@ struct NativeImageGeometryConfig {
     NativePatchDescriptor descriptor = NativePatchDescriptor::pixel_values;
     std::size_t colour_window_radius = 3; // Used only by colour_window_means.
     // Source-only, deterministic strongest Harris maximum per spatial cell.
+    // source_harris preserves the historical global 1% peak prefilter;
+    // source_harris_positive keeps the same absolute floor and fills empty
+    // cells from the complete local-maxima pool. Existing queries never move.
     // No pose, target RGB, fitting residual or match outcome selects a query.
     NativeQueryPlacement query_placement = NativeQueryPlacement::grid_centres;
     // Common-footprint mode belongs to the fixed audit with an owned frozen
     // sampling reference; arbitrary point/border fitting remains point-only.
     std::size_t maximum_sampling_work = 2'000'000;
+    // The descriptor remains COMPLETE. Only geometrically unavailable search
+    // translations are excluded; an optimum on an acquisition limit is refused.
+    NativeSearchSupport search_support=NativeSearchSupport::full_window;
 };
 void validate_native_image_geometry_config(const NativeImageGeometryConfig &config);
 using NativeCoordinateMap = std::function<std::optional<Point2d>(Point2d)>;
@@ -52,6 +68,7 @@ struct NativeGeometryObservation {
     double backward_distance = -1, roundtrip = -1, forward_drift = -1, backward_drift = -1,
            symmetric_drift = -1;
     std::string_view status = "not_processed";
+    std::optional<NativeTranslationDomain> forward_search_domain,backward_search_domain;
 };
 struct NativeGeometryPairAudit {
     bool assessable = false, supported = false, required = false;
@@ -83,7 +100,12 @@ struct NativeImageGeometryAudit {
     // Exact owned sensor/rotation maps. Nonempty makes physical positive-depth
     // and acquired-aperture membership mandatory at EVERY patch sample.
     std::vector<RotationCamera> source_cameras;
+    std::vector<std::uint64_t> source_camera_fingerprints;
+    std::vector<ProjectiveLensSource> source_projective_lenses;
+    std::vector<std::uint64_t> source_projective_lens_fingerprints;
 };
+bool native_camera_snapshot_matches(const NativeImageGeometryAudit &audit);
+bool native_projective_lens_snapshot_matches(const NativeImageGeometryAudit &audit);
 // Local fitting queries use the SAME original-RGB patch, corner, ambiguity and
 // round-trip gates as the fixed audit. Returns EVERY requested point, including
 // unavailable observations. Does not classify/certify a pair or modify its H.
@@ -162,5 +184,6 @@ NativeImageGeometryAudit audit_native_image_geometry(
     const std::function<void(std::size_t completed, std::size_t total)> &progress = {},
     std::span<const std::optional<LocalDeformation>> deformations = {},
     std::span<const ForwardSourceMesh> meshes = {}, std::span<const Homography> sampling_reference_poses = {},
-    std::span<const RotationCamera> cameras = {});
+    std::span<const RotationCamera> cameras = {},
+    std::span<const ProjectiveLensSource> projective_lenses = {});
 } // namespace panorama

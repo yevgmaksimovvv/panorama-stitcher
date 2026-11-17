@@ -1,5 +1,6 @@
 #pragma once
 #include "panorama/rotation_focal.hpp"
+#include <cstdint>
 
 namespace panorama {
 // Camera homography/ray convention: Shum & Szeliski, ICCV 1998, section 2.2:
@@ -19,9 +20,12 @@ struct PinholeIntrinsics {
 // z forward. This numerical camera model is NOT an image-registration certificate.
 class RotationCamera {
   public:
-    RotationCamera(PinholeIntrinsics intrinsics, const Homography &camera_to_world);
+    RotationCamera(PinholeIntrinsics intrinsics, const Homography &camera_to_world,
+                   double division_coefficient = 0);
     const PinholeIntrinsics &intrinsics() const { return intrinsics_; }
     const Homography &camera_to_world() const { return rotation_; }
+    double division_coefficient() const { return division_coefficient_; }
+    double aperture_radius_squared() const { return aperture_radius_squared_; }
     // Native acquired aperture is [-.5,w-.5] x [-.5,h-.5]. No extrapolation.
     std::optional<Direction3d> original_direction(Point2d native) const;
     // Positive camera depth is mandatory. Antipodal/behind-camera rays are absent.
@@ -32,9 +36,15 @@ class RotationCamera {
   private:
     PinholeIntrinsics intrinsics_;
     Homography rotation_;
+    double division_coefficient_ = 0, aperture_radius_squared_ = 0;
 };
+// Deterministic binding of the complete owned sensor map, including lens terms.
+// Not an authentication or geometric-accuracy certificate.
+std::uint64_t rotation_camera_fingerprint(const RotationCamera &camera);
 // Checks H_i ~ C R_i K_i^-1 for ONE common chart C, including arbitrary
-// homogeneous signs/scales. This is numerical provenance, not a pixel fit gate.
+// homogeneous signs/scales. With a division lens these H describe the IDEAL
+// sensor chart, not the nonlinear native-pixel map. The owned camera rays must
+// be used for every native observation. This checks chart provenance only.
 bool rotation_camera_pose_context_matches(std::span<const RotationCamera> cameras,
                                           std::span<const Homography> chart_poses);
 enum class RotationCameraIntrinsics { independent_focal, shared_normalized_focal };
@@ -44,6 +54,7 @@ struct RotationCameraConfig {
     std::size_t maximum_polar_iterations = 32; // Numerical work, not an acceptance limit.
     bool operator==(const RotationCameraConfig &) const = default;
 };
+void validate_rotation_camera_config(const RotationCameraConfig &config);
 struct RotationCameraFrameFit {
     double orthogonality_error = -1, polar_residual = -1;
     double maximum_reference_chart_displacement = -1;

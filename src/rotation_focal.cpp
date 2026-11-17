@@ -23,14 +23,18 @@ Homography intrinsic(SeriesFrame frame, double ratio, bool inverse) {
                    : Homography{f, 0, cx, 0, f, cy, 0, 0, 1};
 }
 } // namespace
-RotationFocalFit estimate_rotation_focal(std::span<const SeriesFrame> frames, std::span<const Homography> poses,
-                                         std::size_t reference, const RotationFocalConfig &c) {
-    if (frames.size() < 2 || frames.size() > 15 || poses.size() != frames.size() || reference >= frames.size() ||
-        !std::isfinite(c.minimum_ratio) || !std::isfinite(c.maximum_ratio) || c.minimum_ratio < .01 ||
+void validate_rotation_focal_config(const RotationFocalConfig &c) {
+    if (!std::isfinite(c.minimum_ratio) || !std::isfinite(c.maximum_ratio) || c.minimum_ratio < .01 ||
         c.maximum_ratio > 100 || c.maximum_ratio <= c.minimum_ratio || !std::isfinite(c.minimum_profile_curvature) ||
         c.minimum_profile_curvature <= 0 || !std::isfinite(c.maximum_orthogonality_error) ||
         c.maximum_orthogonality_error <= 0 || c.grid_samples < 9 || c.grid_samples > 257 || c.refinement_steps < 8 ||
         c.refinement_steps > 96)
+        throw std::invalid_argument("Invalid rotation focal model or search budget");
+}
+RotationFocalFit estimate_rotation_focal(std::span<const SeriesFrame> frames, std::span<const Homography> poses,
+                                         std::size_t reference, const RotationFocalConfig &c) {
+    validate_rotation_focal_config(c);
+    if (frames.size() < 2 || frames.size() > 15 || poses.size() != frames.size() || reference >= frames.size())
         throw std::invalid_argument("Invalid rotation focal model or search budget");
     for (const auto &frame : frames)
         if (!frame.width || !frame.height || frame.width > 8000000 / frame.height)

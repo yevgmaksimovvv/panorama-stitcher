@@ -1,0 +1,64 @@
+{
+  "at": "2026-11-16T22:59:03Z",
+  "operator_version": 3,
+  "search_policy": "acquired_translations_v1",
+  "descriptor": "complete Gaussian grid; no cropped descriptor or missing-pixel padding",
+  "datasets": {
+    "graf": {
+      "stages": {
+        "global": {
+          "required": 10,
+          "supported_required": 0,
+          "supported_all": 0,
+          "eligible": 7549,
+          "matched": 6529
+        },
+        "local_proposal": {
+          "required": 10,
+          "supported_required": 2,
+          "supported_all": 2,
+          "eligible": 7548,
+          "matched": 6706
+        }
+      },
+      "decision": {
+        "absolute_native_supported": false,
+        "nonregressing": false,
+        "frozen_targets_nonregressing": false,
+        "material_gain": true,
+        "missing_eligible": 6,
+        "missing_matches": 41,
+        "regressed_pairs": 1,
+        "adopted": false
+      }
+    },
+    "bark": {
+      "stages": {
+        "global": {
+          "required": 11,
+          "supported_required": 6,
+          "supported_all": 9,
+          "eligible": 6976,
+          "matched": 6747
+        },
+        "local_proposal": {
+          "required": 11,
+          "supported_required": 6,
+          "supported_all": 9,
+          "eligible": 6977,
+          "matched": 6742
+        }
+      },
+      "decision": {
+        "absolute_native_supported": false,
+        "nonregressing": false,
+        "frozen_targets_nonregressing": false,
+        "material_gain": true,
+        "missing_eligible": 0,
+        "missing_matches": 11,
+        "regressed_pairs": 10,
+        "adopted": false
+      }
+    }
+  }
+}

@@ -60,11 +60,32 @@ int main(int argc, char **argv) {
             !verification::json_root_flag(read(root/"camera-flat/rotation-camera-review/metrics.json"),"publication_permitted"),
             "Camera direction review bypassed missing original image geometry");
         auto gradient = args_for(root / "gradient-flat");
+        auto scene = args_for(root / "scene-flat");
+        scene.insert(scene.end(), {"--attempts", "0", "--scene-geometry-review"});
+        require(run(scene,error)==0 &&
+                    verification::json_root_flag(read(root/"scene-flat/pipeline-state.json"),"scene_geometry_review_completed") &&
+                    !verification::json_root_flag(read(root/"scene-flat/pipeline-state.json"),"scene_geometry_native_image_supported") &&
+                    !verification::json_root_flag(read(root/"scene-flat/scene-geometry/metrics.json"),"publication_permitted"),
+                "Scene model review fabricated geometry from empty image evidence");
+        auto unsupported = args_for(root/"scene-compose");
+        unsupported.insert(unsupported.end(), {"--scene-geometry-review","--compose"});
+        require(run(unsupported,error)==2 && !fs::exists(root/"scene-compose"),
+                "Unimplemented exact parametric composition silently used an H-only fallback");
+        auto division = args_for(root / "division-flat");
+        division.insert(division.end(), {"--attempts", "0", "--rotation-camera-division"});
+        require(run(division, error) == 0 &&
+                    verification::json_root_flag(read(root / "division-flat/pipeline-state.json"),
+                                                 "rotation_camera_division_requested") &&
+                    !verification::json_root_flag(read(root / "division-flat/pipeline-state.json"),
+                                                  "panorama_permitted"),
+                "Division-lens request bypassed missing image evidence or was lost");
         gradient.insert(gradient.end(), {"--attempts", "0", "--gradient-features"});
         require(run(gradient, error) == 0 &&
                     read(root / "gradient-flat/geometry.json").find("gradient_histogram_4x4x8_v1") != std::string::npos &&
                     !verification::json_root_flag(read(root / "gradient-flat/pipeline-state.json"), "geometry_supported"),
                 "Gradient source features were not recorded or bypassed absent image evidence");
+        require(read(root / "gradient-flat/coarse-fitting.csv") == "source,target,sx,sy,tx,ty,weight\n",
+                "Unsupported flat images exported invented coarse fitting observations");
         auto review = args_for(root / "review-flat");
         review.insert(review.end(), {"--attempts", "0", "--review-original-colours"});
         require(run(review, error) == 0, "Explicit original-colour review was not parsed");

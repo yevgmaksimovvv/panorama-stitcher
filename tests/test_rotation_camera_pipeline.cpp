@@ -1,6 +1,7 @@
 #include "panorama/detail/raster_canvas.hpp"
 #include "panorama/native_image_geometry_io.hpp"
 #include "panorama/rotation_camera_io.hpp"
+#include "reference_camera_projection.hpp"
 #include "reference_rotation_camera_rgba.hpp"
 #include "rotation_photo_fixture.hpp"
 #include "series_cli.hpp"
@@ -17,7 +18,8 @@ std::string read(const fs::path &p) {
     return {std::istreambuf_iterator<char>(in), {}};
 }
 std::vector<RotationCamera> cameras(const fs::path &p) {
-    const auto rows = csv(p, 17);
+    const auto table = camera_csv(p, 17);
+    const auto &rows = table.rows;
     std::vector<RotationCamera> out;
     for (std::size_t f = 0; f < rows.size(); ++f) {
         const auto &r = rows[f];
@@ -27,23 +29,14 @@ std::vector<RotationCamera> cameras(const fs::path &p) {
             m[j] = number(r[j + 8]);
         out.emplace_back(PinholeIntrinsics{index(r[2]), index(r[3]), number(r[4]), number(r[5]), number(r[6]),
                                            number(r[7])},
-                         m);
+                         m, table.division ? number(r[17]) : 0);
+        if (table.division)
+            require(out.back().aperture_radius_squared() == number(r[18]), "Camera lens scale changed");
     }
     return out;
 }
 Point2d reference_project(const RotationCamera &a, const RotationCamera &b, Point2d pixel) {
-    const auto &ka = a.intrinsics(), &kb = b.intrinsics();
-    const auto &ra = a.camera_to_world(), &rb = b.camera_to_world();
-    const std::array<long double, 3> p{(pixel.x - ka.cx) / ka.fx, (pixel.y - ka.cy) / ka.fy, 1};
-    std::array<long double, 3> w{}, q{};
-    for (unsigned r = 0; r < 3; ++r)
-        for (unsigned c = 0; c < 3; ++c)
-            w[r] += ra[3 * r + c] * p[c];
-    for (unsigned r = 0; r < 3; ++r)
-        for (unsigned c = 0; c < 3; ++c)
-            q[r] += rb[3 * c + r] * w[c];
-    require(q[2] > 0, "Known controlled camera match has negative depth");
-    return {double(kb.fx * q[0] / q[2] + kb.cx), double(kb.fy * q[1] / q[2] + kb.cy)};
+    return verification::reference_camera_projection(a, b, pixel);
 }
 void recovery_picture(const fs::path &path, const std::vector<RgbImage> &images,
                       const RotationCameraImageReview &r, double known_error) {
@@ -90,19 +83,38 @@ void recovery_picture(const fs::path &path, const std::vector<RgbImage> &images,
 } // namespace
 int main(int argc, char **argv) {
     try {
-        require(argc == 3 || (argc == 4 && std::string_view(argv[3]) == "--retain"),
-                "Supply real photograph, output parent and optional --retain");
-        const bool retain = argc == 4;
+        require(argc >= 3 && argc <= 7,
+                "Supply photograph, output parent and optional --retain/--spatial-gradient/--division");
+        bool retain = false, spatial = false, division = false, automatic_family = false;
+        for (int i = 3; i < argc; ++i) {
+            if (std::string_view(argv[i]) == "--retain")
+                retain = true;
+            else if (std::string_view(argv[i]) == "--spatial-gradient")
+                spatial = true;
+            else if (std::string_view(argv[i]) == "--division")
+                spatial = division = true;
+            else if (std::string_view(argv[i]) == "--auto-family")
+                automatic_family = true;
+            else
+                throw std::invalid_argument("Unknown camera control option");
+        }
         auto root = fs::weakly_canonical(argv[2]);
         if (!retain)
             root /= "run-" + std::to_string(std::chrono::steady_clock::now().time_since_epoch().count());
         require(!fs::exists(root), "RGB camera pipeline evidence must be new");
-        const auto data = verification::camera_photo::controlled(fs::canonical(argv[1]), root, false);
+        const std::array<double, 5> coefficients{.04, .048, .056, .064, .072};
+        const auto data = verification::camera_photo::controlled(
+            fs::canonical(argv[1]), root, false,
+            division ? std::span<const double>(coefficients) : std::span<const double>{});
         std::vector<std::string> args{"panorama_align_series", (root / "result").string()};
         for (std::size_t f = 0; f < data.images.size(); ++f)
             args.push_back((root / "input" / ("F" + std::to_string(f) + ".png")).string());
         args.insert(args.end(), {"--rotation-camera-review", "--attempts", "0"});
+        if (division && !automatic_family)
+            args.push_back("--rotation-camera-division");
         std::vector<std::string_view> views;
+        if (spatial)
+            args.insert(args.end(), {"--spatial-features", "--gradient-features"});
         for (const auto &arg : args)
             views.push_back(arg);
         std::ostringstream out, err;
@@ -111,7 +123,21 @@ int main(int argc, char **argv) {
         std::cout << "Camera ordinary RGB pipeline " << root << '\n' << out.str() << err.str();
         require(code == 0, "Ordinary RGB camera pipeline returned an error");
         const auto review = root / "result/rotation-camera-review";
+        require(read(root / "result/coarse-fitting.csv") ==
+                    read(review / "initialization/fitting-matches.csv"),
+                "Ordinary source fitting export differs from the camera fitting cohort");
         const auto metrics = read(review / "metrics.json"), state = read(root / "result/pipeline-state.json");
+        if (!division || automatic_family) {
+            const auto selection = read(review / "model-selection/metrics.json");
+            require(selection.find(division ? "\"selected\":\"division\"" : "\"selected\":\"pinhole\"") != std::string::npos &&
+                        verification::json_root_flag(metrics, "automatic_camera_model_selection"),
+                    "RGB-only automatic camera-family decision differs from known control");
+            std::size_t callbacks = 0, position = 0;
+            while ((position = out.str().find("rotation_camera_native_rgb ", position)) != std::string::npos) {
+                ++callbacks; ++position;
+            }
+            require(callbacks == 10, "Automatic model choice audited RGB for more than one family");
+        }
         require(verification::json_root_flag(metrics, "native_image_supported") &&
                     verification::json_root_flag(metrics, "new_hypothesis_assessed") &&
                     verification::json_root_flag(metrics, "new_hypothesis_complete_source_domains") &&
@@ -132,26 +158,119 @@ int main(int argc, char **argv) {
         for (std::size_t f = 0; f < 5; ++f)
             truth.emplace_back(
                 PinholeIntrinsics{321, 257, data.known_focals[f], data.known_focals[f], 160, 128},
-                data.known_rotations[f]);
+                data.known_rotations[f], data.known_division[f]);
+        std::vector<RotationCamera> pinhole_baseline;
+        double baseline_cost = -1, baseline_maximum_error = -1;
+        if (division) {
+            const auto context = csv(review / "initialization/context.csv", 3);
+            require(context.size() == 1 && index(context[0][2]) == 1,
+                    "Controlled model comparison requires one identical image-derived training start");
+            const auto table = camera_csv(review / "bundle/initial-cameras.csv", 16);
+            require(!table.division && table.rows.size() == 5, "Pinhole comparison initializer changed");
+            std::vector<RotationCamera> initial;
+            for (const auto &r : table.rows) {
+                Homography rotation{};
+                for (unsigned k = 0; k < 9; ++k)
+                    rotation[k] = number(r[k + 7]);
+                initial.emplace_back(PinholeIntrinsics{index(r[1]), index(r[2]), number(r[3]), number(r[4]),
+                                                       number(r[5]), number(r[6])},
+                                     rotation);
+            }
+            std::vector<SeriesFitMatch> fitting;
+            for (const auto &r : csv(review / "initialization/fitting-matches.csv", 7))
+                fitting.push_back({index(r[0]),
+                                   index(r[1]),
+                                   {{number(r[2]), number(r[3])}, {number(r[4]), number(r[5])}},
+                                   number(r[6])});
+            const auto baseline = refine_rotation_cameras(initial, fitting, index(context[0][0]));
+            require(baseline.proposed.size() == 5 && baseline.final_cost >= 0,
+                    "Declared pinhole model comparison could not be evaluated");
+            pinhole_baseline = baseline.proposed;
+            baseline_cost = baseline.final_cost;
+            baseline_maximum_error = 0;
+        }
         double maximum_error = 0;
         std::size_t positions = 0;
+        std::size_t planned_positions = 0;
+        std::ofstream coordinates(root / "known-projections.csv");
+        coordinates << std::setprecision(17)
+                    << "source,target,sx,sy,known_projectable,known_inside,estimate_projectable,"
+                       "known_x,known_y,estimate_x,estimate_y,error_when_known_inside,"
+                       "pinhole_comparison_projectable,pinhole_x,pinhole_y,pinhole_error\n";
         for (unsigned f = 0; f < 5; ++f)
             for (unsigned target = 0; target < 5; ++target)
                 if (target != f)
                     for (unsigned y = 0; y <= 8; ++y)
                         for (unsigned x = 0; x <= 8; ++x) {
                             const Point2d p{-.5 + 321. * x / 8, -.5 + 257. * y / 8};
-                            const auto expected = reference_project(truth[f], truth[target], p);
-                            if (expected.x < -.5 || expected.y < -.5 || expected.x > 320.5 ||
-                                expected.y > 256.5)
-                                continue;
-                            const auto actual = reference_project(rig[f], rig[target], p);
-                            maximum_error = std::max(
-                                maximum_error, std::hypot(actual.x - expected.x, actual.y - expected.y));
-                            ++positions;
+                            const auto expected =
+                                verification::try_reference_camera_projection(truth[f], truth[target], p);
+                            const auto actual =
+                                verification::try_reference_camera_projection(rig[f], rig[target], p);
+                            const auto baseline = division
+                                                      ? verification::try_reference_camera_projection(
+                                                            pinhole_baseline[f], pinhole_baseline[target], p)
+                                                      : std::nullopt;
+                            const bool inside = expected && expected->x >= -.5 && expected->y >= -.5 &&
+                                                expected->x <= 320.5 && expected->y <= 256.5;
+                            double error = -1;
+                            double baseline_error = -1;
+                            if (inside) {
+                                require(bool(actual),
+                                        "Recovered camera lost a known observable evaluation ray");
+                                error = std::hypot(actual->x - expected->x, actual->y - expected->y);
+                                maximum_error = std::max(maximum_error, error);
+                                if (division) {
+                                    require(bool(baseline),
+                                            "Pinhole comparison lost a known evaluation direction");
+                                    baseline_error =
+                                        std::hypot(baseline->x - expected->x, baseline->y - expected->y);
+                                    baseline_maximum_error = std::max(baseline_maximum_error, baseline_error);
+                                }
+                                ++positions;
+                            }
+                            ++planned_positions;
+                            coordinates << f << ',' << target << ',' << p.x << ',' << p.y << ','
+                                        << bool(expected) << ',' << inside << ',' << bool(actual) << ','
+                                        << (expected ? expected->x : -1) << ','
+                                        << (expected ? expected->y : -1) << ',' << (actual ? actual->x : -1)
+                                        << ',' << (actual ? actual->y : -1) << ',' << error << ','
+                                        << bool(baseline) << ',' << (baseline ? baseline->x : -1) << ','
+                                        << (baseline ? baseline->y : -1) << ',' << baseline_error << '\n';
                         }
         require(positions > 1000 && maximum_error <= rotation_camera_native_config().maximum_median_drift,
                 "RGB-derived cameras disagree with independent known native coordinates");
+        require(planned_positions == 1620 && (!division || positions == 1156),
+                "Known-camera evaluation protocol lost requested or physically observable points");
+        finish(coordinates);
+        if (spatial) {
+            require(read(root / "result/feature-selection.csv").find("strongest_raw_harris") ==
+                        std::string::npos,
+                    "Spatial RGB pipeline silently used a legacy selection profile");
+            std::ofstream proof(root / "verification.json");
+            proof << std::setprecision(17)
+                  << "{\"production_received_rgb_paths_only\":true,\"independently_captured_series\":false,"
+                     "\"spatial_selection\":true,\"gradient_descriptors\":true,\"independent_native_"
+                     "coordinate_checks\":"
+                  << positions << ",\"maximum_known_native_transfer_error\":" << maximum_error
+                  << ",\"division_lens_control\":" << (division ? "true" : "false")
+                  << ",\"automatic_camera_family\":" << ((!division || automatic_family) ? "true" : "false")
+                  << ",\"all_known_grid_attempts_logged\":" << planned_positions
+                  << ",\"same_training_pinhole_cost\":" << baseline_cost
+                  << ",\"same_training_pinhole_maximum_known_error\":" << baseline_maximum_error
+                  << ",\"all_rgba_pixels_checked\":" << checked.rgba_pixels
+                  << ",\"maximum_rgb8_code_error\":" << checked.maximum_code_error
+                  << ",\"publication_permitted\":false}\n";
+            finish(proof);
+            proof.close();
+            std::cout << "Spatial/gradient RGB control maximum known error " << maximum_error << '\n';
+            if (division)
+                std::cout << "Same-cohort pinhole baseline known error " << baseline_maximum_error
+                          << " / cost " << baseline_cost << '\n';
+            if (!retain)
+                fs::remove_all(root);
+            return 0;
+        }
         const auto pose_rows = csv(root / "result/diagnostic-poses.csv", 10),
                    edge_rows = csv(root / "result/edges.csv", 12),
                    match_rows = csv(review / "bundle/fitting-matches.csv", 7);

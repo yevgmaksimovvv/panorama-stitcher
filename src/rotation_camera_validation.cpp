@@ -1,4 +1,7 @@
 #include "panorama/rotation_camera_validation.hpp"
+#include <algorithm>
+#include <cmath>
+#include <limits>
 #include <stdexcept>
 
 namespace panorama {
@@ -35,8 +38,14 @@ bool complete_original_domains(std::span<const RotationCamera> cameras,
         for (Point2d p : std::array<Point2d, 4>{{{-.5, -.5},
                                                  {double(k.width) - .5, -.5},
                                                  {-.5, double(k.height) - .5},
-                                                 {double(k.width) - .5, double(k.height) - .5}}})
-            complete = complete && cameras[f].original_direction(p).has_value();
+                                                 {double(k.width) - .5, double(k.height) - .5}}}) {
+            const auto ray = cameras[f].original_direction(p);
+            const auto back = ray ? cameras[f].original_coordinate(*ray) : std::nullopt;
+            const auto roundoff =
+                64 * std::numeric_limits<double>::epsilon() *
+                std::max({1., double(k.width), double(k.height), std::abs(k.cx), std::abs(k.cy), k.fx, k.fy});
+            complete = complete && back && std::hypot(back->x - p.x, back->y - p.y) <= roundoff;
+        }
     }
     return complete;
 }
@@ -78,6 +87,7 @@ void finish_camera_review(RotationCameraImageReview &out) {
     if (out.kind == RotationCameraReviewKind::new_physical_hypothesis) {
         const bool numerical = out.initialization && out.initialization->qualified && out.bundle &&
                                out.bundle->converged && !out.bundle->focal_domain_limited &&
+                               !out.bundle->lens_domain_limited &&
                                !out.bundle->numerically_stalled && out.bundle->parameters &&
                                out.bundle->numerical_rank == out.bundle->parameters;
         const bool domains = out.hypothesis_visibility &&
@@ -164,8 +174,9 @@ NativeImageGeometryConfig rotation_camera_native_config() {
     NativeImageGeometryConfig config;
     config.sampling = NativePatchSampling::common_footprint;
     config.descriptor = NativePatchDescriptor::gaussian_grid;
-    config.query_placement = NativeQueryPlacement::source_harris;
+    config.query_placement = NativeQueryPlacement::source_harris_positive;
     config.maximum_inverse_iterations = 256;
+    config.search_support=NativeSearchSupport::acquired_translations;
     return config;
 }
 RotationCameraImageReview review_rotation_camera_images(
@@ -219,6 +230,7 @@ RotationCameraImageReview review_rotation_camera_images(
             // absolute AFTER image gates and complete/coobservable source domains.
             // Lost after-search matches remain in both audit ledgers.
             out.bundle_adopted = absolute && !out.bundle->focal_domain_limited &&
+                                 !out.bundle->lens_domain_limited &&
                                  !out.bundle->numerically_stalled && guard.frozen_targets_nonregressing &&
                                  guard.material_gain && out.bundle_visibility->complete_source_domains &&
                                  out.bundle_visibility->frozen_matches_coobservable;
@@ -229,7 +241,8 @@ RotationCameraImageReview review_rotation_camera_images(
             } else {
                 out.bundle_proposal_native = std::move(proposed);
                 out.bundle_status =
-                    out.bundle->focal_domain_limited  ? "camera_bundle_refused_focal_domain_limit"
+                    out.bundle->lens_domain_limited ? "camera_bundle_refused_lens_domain_limit"
+                    : out.bundle->focal_domain_limited  ? "camera_bundle_refused_focal_domain_limit"
                     : out.bundle->numerically_stalled ? "camera_bundle_refused_numerical_stall"
                     : !absolute ? "camera_bundle_refused_absolute_original_rgb_or_visibility"
                                 : "camera_bundle_refused_frozen_native_guard";
@@ -243,7 +256,9 @@ RotationCameraImageReview review_rotation_camera_hypotheses(
     std::span<const RgbImage> images, std::span<const std::vector<Homography>> seeds,
     std::span<const Homography> sampling_reference, std::span<const NativeGeometryPair> pairs,
     std::span<const SeriesFitMatch> fitting_matches, std::size_t reference,
-    const std::function<void(std::size_t, std::size_t)> &progress) {
+    const std::function<void(std::size_t, std::size_t)> &progress,
+    const RotationCameraBundleConfig &bundle_config, bool automatic_model,
+    const RotationCameraSelectionConfig &selection_config) {
     if (sampling_reference.size() != images.size())
         throw std::invalid_argument("Camera multi-start needs one predeclared sampling reference");
     const auto frames = review_frames(images, pairs, reference);
@@ -252,8 +267,23 @@ RotationCameraImageReview review_rotation_camera_hypotheses(
             throw std::invalid_argument("Invalid frozen camera sampling chart");
     RotationCameraImageReview out;
     out.kind = RotationCameraReviewKind::new_physical_hypothesis;
+    out.model.reference = reference;
     out.sampling_reference_poses.assign(sampling_reference.begin(), sampling_reference.end());
-    out.initialization = initialize_rotation_cameras(frames, seeds, fitting_matches, reference);
+    auto effective_config = bundle_config;
+    if (automatic_model) {
+        out.model_selection = select_rotation_camera_family(frames, fitting_matches, reference,
+                                                            selection_config, {}, bundle_config);
+        if (!out.model_selection->available) {
+            out.completed = true;
+            out.model.original_poses.assign(sampling_reference.begin(), sampling_reference.end());
+            out.status = out.model_selection->status;
+            return out;
+        }
+        effective_config.refine_division_lenses =
+            *out.model_selection->selected == RotationCameraFamily::division;
+    }
+    out.initialization =
+        initialize_rotation_cameras(frames, seeds, fitting_matches, reference, {}, effective_config);
     const auto &initialization = *out.initialization;
     if (initialization.selected) {
         out.model = estimate_rotation_cameras(frames, initialization.seeds[*initialization.selected],

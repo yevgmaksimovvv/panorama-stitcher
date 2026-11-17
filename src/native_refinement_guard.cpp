@@ -21,6 +21,8 @@ double error(const NativeGeometryObservation &o, const NativeImageGeometryAudit 
     const auto h = inverse ? multiply_homographies(*inverse, poses[o.source]) : std::nullopt;
     const auto back = h ? invert_homography(*h) : std::nullopt;
     const auto map = [&](const Homography &model, std::size_t from, std::size_t to, Point2d p) {
+        if(!audit.source_projective_lenses.empty())
+            return map_projective_lens_pair(audit.source_projective_lenses[from],audit.source_projective_lenses[to],p);
         if (!audit.source_cameras.empty()) {
             const auto ray = audit.source_cameras[from].original_direction(p);
             return ray ? audit.source_cameras[to].original_coordinate(*ray) : std::nullopt;
@@ -65,6 +67,16 @@ NativeRefinementGuard assess_native_refinement(const NativeImageGeometryAudit &b
             base.observations.size() == base.pairs.size() * 2 * base.columns * base.rows &&
             base.observations.size() == after.observations.size());
     for (const auto *audit : {&base, &after}) {
+        require(native_camera_snapshot_matches(*audit));
+        require(native_projective_lens_snapshot_matches(*audit));
+        if(!audit->source_projective_lenses.empty()) {
+            require(audit->source_projective_lenses.size()==audit->original_sizes.size()&&audit->source_cameras.empty()&&audit->source_meshes.empty()&&audit->source_deformations.empty());
+            for(std::size_t f=0;f<audit->source_projective_lenses.size();++f) {
+                const auto &s=audit->source_projective_lenses[f];
+                require(s.certificate().injective&&s.homography()==audit->original_poses[f]&&
+                        audit->original_sizes[f]==std::array{s.width(),s.height()});
+            }
+        }
         require(audit->source_cameras.empty() ||
                 (audit->source_meshes.empty() && audit->source_deformations.empty() &&
                  rotation_camera_pose_context_matches(audit->source_cameras, audit->original_poses)));

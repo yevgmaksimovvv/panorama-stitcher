@@ -1,0 +1,16 @@
+{
+  "scope": "pairF0F1; counts from every eligible fixed source query; no observations reclassified or removed",
+  "eligible": 468,
+  "status_counts": {
+    "native_drift_exceeded": 6,
+    "native_match_measured": 360,
+    "reverse_patch_unobservable": 20,
+    "patch_mismatch_or_low_target_texture": 60,
+    "native_roundtrip_failed": 2,
+    "ambiguous_local_match": 8,
+    "native_search_exhausted": 10,
+    "reverse_match_failed_or_ambiguous": 2
+  },
+  "matched": 366,
+  "rgb_acceptance_thresholds_changed": false
+}

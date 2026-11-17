@@ -5,6 +5,7 @@
 
 namespace panorama {
 enum class OrientedDescriptor { intensity_patch, gradient_histogram };
+enum class OrientedSelection { strongest_response, adaptive_spatial };
 struct OrientedConfig {
     std::vector<double> scales{1, 1.4142135623730951, 2};
     std::size_t maximum_detections = 600;
@@ -14,6 +15,7 @@ struct OrientedConfig {
     bool normalize_orientation = true;
     std::size_t maximum_orientations = 2;
     OrientedDescriptor descriptor = OrientedDescriptor::intensity_patch;
+    OrientedSelection selection = OrientedSelection::strongest_response;
 };
 struct CanonicalPatch {
     std::array<float, 81> values{};
@@ -27,7 +29,7 @@ struct GradientDescriptor {
 // L2 normalization, fixed 0.2 clipping and renormalization (Lowe 2004).
 // Gradients are supplied at the selected pyramid level; no pose is an input.
 std::optional<GradientDescriptor> sample_gradient_descriptor(const SobelResult &gradients, double x, double y,
-                                                            double angle, std::size_t radius = 12);
+                                                             double angle, std::size_t radius = 12);
 struct OrientedDetection {
     std::size_t group = 0, level = 0, level_x = 0, level_y = 0;
     double x = 0, y = 0, scale = 1;
@@ -51,6 +53,8 @@ struct VariantRejection {
 struct PyramidStats {
     double scale;
     std::size_t width, height, detections = 0, descriptors = 0;
+    std::size_t candidates = 0, local_maxima = 0, selection_node_visits = 0;
+    double positive_peak = 0, selection_threshold = 0;
 };
 struct OrientedFeatures {
     std::vector<PhysicalFeature> groups;
@@ -59,15 +63,18 @@ struct OrientedFeatures {
     std::vector<VariantRejection> rejected;
     std::vector<PyramidStats> pyramid;
     OrientedDescriptor descriptor = OrientedDescriptor::intensity_patch;
+    OrientedSelection selection = OrientedSelection::strongest_response;
 };
 void validate_oriented_config(const OrientedConfig &config);
 // Pixel centres: original=(level+0.5)*scale-0.5. Antialiasing is explicit.
 FloatImage oriented_pyramid_level(const FloatImage &image, double scale);
 std::vector<double> dominant_patch_orientations(const SobelResult &gradients, std::size_t x, std::size_t y,
                                                 std::size_t radius = 12, std::size_t maximum = 2);
-std::optional<CanonicalPatch> sample_canonical_patch(const FloatImage &smoothed, double x, double y, double angle,
-                                                     std::size_t radius = 12, double minimum_stddev = 0.01);
-OrientedFeatures extract_oriented_features(const FloatImage &linear_luminance, const OrientedConfig &config = {});
+std::optional<CanonicalPatch> sample_canonical_patch(const FloatImage &smoothed, double x, double y,
+                                                     double angle, std::size_t radius = 12,
+                                                     double minimum_stddev = 0.01);
+OrientedFeatures extract_oriented_features(const FloatImage &linear_luminance,
+                                           const OrientedConfig &config = {});
 struct OrientedProposal {
     std::size_t query_group = 0, train_group = 0, left_descriptor = 0, right_descriptor = 0;
     double distance = 0, second_distance = 0, ratio = 0;

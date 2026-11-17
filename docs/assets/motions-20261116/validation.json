@@ -1,0 +1,25 @@
+{
+  "updated_at": "2026-11-16T20:33:28Z",
+  "release": {
+    "passed": 31,
+    "total": 31,
+    "seconds": 10.29
+  },
+  "debug": {
+    "passed": 15,
+    "total": 15,
+    "seconds": 6.01
+  },
+  "asan_ubsan": {
+    "passed": 15,
+    "total": 15,
+    "seconds": 2.8
+  },
+  "groups_overlap": true,
+  "full_repository_suite_claimed": false,
+  "build_testing_off_cli_build": "passed",
+  "unchanged_native_rgb_ledger": true,
+  "unchanged_rgb_configuration": true,
+  "negative_control_cases": 4,
+  "cluster_membership_mutation_before_writer_creates_output": "rejected"
+}

@@ -1,0 +1,52 @@
+{
+  "updated_at": "2026-11-16T17:40:49Z",
+  "implementation": "own C++20 model, fitting, independent checks and image generator",
+  "rgb_acceptance_limits_changed": false,
+  "model_is_opt_in": true,
+  "automatic_model_selection_complete": false,
+  "known_geometry_supplied_to_pipeline": false,
+  "control": {
+    "production_received_rgb_paths_only": true,
+    "independently_captured_series": false,
+    "spatial_selection": true,
+    "gradient_descriptors": true,
+    "independent_native_coordinate_checks": 1156,
+    "maximum_known_native_transfer_error": 0.1733445939668539,
+    "division_lens_control": true,
+    "all_known_grid_attempts_logged": 1620,
+    "same_training_pinhole_cost": 29.885941356017142,
+    "same_training_pinhole_maximum_known_error": 5.168639094705103,
+    "all_rgba_pixels_checked": 524288,
+    "maximum_rgb8_code_error": 0,
+    "publication_permitted": false
+  },
+  "independent_saved_rgba": {
+    "independent_source_direction_checks": 1475622,
+    "all_rgba_pixels_checked": 524288,
+    "maximum_rgb8_code_error": 0,
+    "different_rgb8_channels": 0,
+    "alpha_and_source_slots_identical": true,
+    "conditional_camera_model_only": true,
+    "registration_or_publication_upgrade": false
+  },
+  "checks": {
+    "release_core_and_camera_group": {
+      "total": 47,
+      "initially_passed": 46,
+      "initial_failure": "independent evaluator requested a radial inverse for an unobservable direction; producer already supported10/10; evaluator now logs all1620 requests, keeps the same1156 known-visible queries"
+    },
+    "release_fixed_control": "passed; retained final ordinary RGB-only CLI run, same-cohort pinhole comparison and full query ledger",
+    "debug_group": "14/14",
+    "asan_ubsan_group_including_photo_control": "16/16",
+    "release_source_domain_and_protection": "9/9 plus fresh positive native model replay",
+    "final_division_cases_each_build": "8/8 Release,8/8 Debug,8/8 ASAN/UBSan; includes pipeline aperture-domain checks",
+    "independent_real_replays": "Melbourne632matches/2528residuals;Bark1014matches/4056residuals;all prior measured native rows unchanged",
+    "cli_only_build": "passed BUILD_TESTING=OFF;help exposes rotation-camera-division",
+    "source_context": "lens-only stale mutation with unchanged ideal H rejected by writer and guard"
+  },
+  "groups_overlap": true,
+  "full_repository_suite_claimed": false,
+  "real_circular_360_positive_completed": false,
+  "panorama_publication_permitted": false,
+  "gui_started": false
+}

@@ -1,0 +1,67 @@
+{
+  "at": "2026-11-16T22:59:03Z",
+  "role": "acquired full-descriptor search support and current refused scene models",
+  "assets": [
+    {
+      "file": "bark-before.png",
+      "source": "artifacts/point3-acquired-20261117/bark-before-pair6/native-query-map.png",
+      "sha256": "80f93dc74d04c5255e9d62508141a38b2f3306856bbfc29c907fd34d6ebb39f3"
+    },
+    {
+      "file": "bark-after.png",
+      "source": "artifacts/point3-acquired-20261117/bark-after-pair6/native-query-map.png",
+      "sha256": "9f8246851ccc046d972e4cb1a59dfd0184afc81a8d711dbf6211e1dfb6adbb7b"
+    },
+    {
+      "file": "graf-independent-patches.json",
+      "source": "artifacts/point3-acquired-20261117/graf-independent-patches.json",
+      "sha256": "f5de0e31611dea95a951c62e0eb7d7fab51b1914258862f6b6d7b87a27644261"
+    },
+    {
+      "file": "bark-independent-patches.json",
+      "source": "artifacts/point3-acquired-20261117/bark-independent-patches.json",
+      "sha256": "6f9a44febf85494591f6b575bb0d97956085f0a435f032796fdcfa1e98a97dec"
+    },
+    {
+      "file": "graf-independent-geometry.json",
+      "source": "artifacts/point3-acquired-20261117/graf-independent-geometry.json",
+      "sha256": "d388fbff6f773a32183ddb3481c73c252b777d2924e9635bb49ecb1b631a4163"
+    },
+    {
+      "file": "bark-independent-geometry.json",
+      "source": "artifacts/point3-acquired-20261117/bark-independent-geometry.json",
+      "sha256": "673303a26f63ece0cfafaeebca843f5a82a577b2172272bafcfa974a9be80264"
+    },
+    {
+      "file": "negative-domain-controls.json",
+      "source": "artifacts/point3-acquired-20261117/negative-domain-controls.json",
+      "sha256": "4070d8ab9eda62b0bc386caa7496a14186f52986e3b098250ac1f181f6035f79"
+    },
+    {
+      "file": "summary.json",
+      "source": "artifacts/point3-acquired-20261117/summary.json",
+      "sha256": "4316d624770a562dc0b75c87222858bad5c3bee73eda2dc09bc2a1744d2564ac"
+    },
+    {
+      "file": "bark-local_proposal-pairs.csv",
+      "sha256": "f1c7435c2dbab337a59b343485b11d9edc6dca2d4a573c5c6d288eddaa7a9947"
+    },
+    {
+      "file": "graf-global-pairs.csv",
+      "sha256": "7e9ad8f285c552f12204fe978f09b377317f41015016d5c20e6a60cdf797439a"
+    },
+    {
+      "file": "bark-global-pairs.csv",
+      "sha256": "66a84cd16b39f0c3318a21eca4c5390fdc88e45b7fb8859d594dd8c1df3cdf09"
+    },
+    {
+      "file": "graf-local_proposal-pairs.csv",
+      "sha256": "21e0e342f3182e17d0cd200d98f933de3e2e867d26501b2f4b05acc5d9c12e33"
+    },
+    {
+      "file": "validation.json",
+      "source": "artifacts/point3-acquired-20261117/validation.json",
+      "sha256": "a30cb7242f050b056e168e85e200a83c20dd828eeb08e633a2147886cb166b44"
+    }
+  ]
+}

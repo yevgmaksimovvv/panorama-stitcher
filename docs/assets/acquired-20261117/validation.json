@@ -1,0 +1,35 @@
+{
+  "at": "2026-11-16T23:01:06Z",
+  "release": {
+    "passed": 50,
+    "total": 50,
+    "seconds": 66.02
+  },
+  "debug": {
+    "passed": 23,
+    "total": 23,
+    "seconds": 136.15
+  },
+  "asan_ubsan": {
+    "passed": 23,
+    "total": 23,
+    "seconds": 60.32
+  },
+  "groups_overlap": true,
+  "full_repository_suite_claimed": false,
+  "build_testing_off_cli": "passed",
+  "unchanged_native_hard_gate_csv": {
+    "graf": "c109b93e176135f5319e2883714058fef78554754a77b40965ddace5aa09d152",
+    "bark": "c109b93e176135f5319e2883714058fef78554754a77b40965ddace5aa09d152"
+  },
+  "source_harris_identity_control": {
+    "legacy_full_window_lost_eligible": 5,
+    "acquired_lost_eligible": 0,
+    "acquired_lost_matches": 0,
+    "correct_mesh_absolute_and_nonregression_pass": true
+  },
+  "descriptor_complete": true,
+  "missing_pixel_padding": false,
+  "acquisition_boundary_minimum_accepted": false,
+  "independent_domain_corruptions_rejected": 4
+}

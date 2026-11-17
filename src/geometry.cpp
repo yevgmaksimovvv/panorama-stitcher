@@ -241,7 +241,7 @@ std::optional<Point2d> project(const Homography &h, Point2d p) {
         return std::nullopt;
     const double z = h[6] * p.x + h[7] * p.y + h[8];
     const double scale = std::abs(h[6] * p.x) + std::abs(h[7] * p.y) + std::abs(h[8]);
-    if (std::abs(z) <= 1e-12 * scale || z == 0)
+    if (std::abs(z) <= projective_relative_projection_limit * scale || z == 0)
         return std::nullopt;
     const Point2d q{(h[0] * p.x + h[1] * p.y + h[2]) / z, (h[3] * p.x + h[4] * p.y + h[5]) / z};
     if (!std::isfinite(q.x) || !std::isfinite(q.y))

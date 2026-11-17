@@ -1,0 +1,124 @@
+#include "panorama/scene_geometry_review.hpp"
+#include <cmath>
+#include <stdexcept>
+namespace panorama {
+SceneGeometryReview review_scene_geometry(std::span<const RgbImage> images,
+                                          std::span<const std::vector<Homography>> seeds,
+                                          std::span<const Homography> sampling,
+                                          std::span<const NativeGeometryPair> pairs,
+                                          std::span<const SeriesFitMatch> matches, std::size_t reference,
+                                          const std::function<void(std::size_t, std::size_t)> &progress,
+                                          std::span<const SeriesEdge> raw_matching_edges) {
+    if (images.size() < 2 || images.size() > 15 || reference >= images.size() ||
+        sampling.size() != images.size() || seeds.empty() || seeds.size() > 32 || pairs.empty() ||
+        raw_matching_edges.size() > images.size() * (images.size() - 1) / 2)
+        throw std::invalid_argument("Invalid scene review context");
+    std::vector<SeriesFrame> frames;
+    for (const auto &image : images) {
+        if (image.pixels.size() != 3 * checked_area(image.width, image.height))
+            throw std::invalid_argument("Scene original RGB dimensions differ");
+        frames.push_back({image.width, image.height});
+    }
+    for (const auto &seed : seeds)
+        if (seed.size() != images.size())
+            throw std::invalid_argument("Scene seed lost an original frame");
+    std::array<bool,225> raw_seen{};
+    for (const auto &edge : raw_matching_edges) {
+        if (edge.source >= edge.target || edge.target >= images.size() ||
+            raw_seen[edge.source*15+edge.target] || edge.claims.size()>1000)
+            throw std::invalid_argument("Scene motion raw pair identity/budget differs");
+        raw_seen[edge.source*15+edge.target]=true;
+        for (const auto &claim : edge.claims)
+            for (const auto &[p,f] : {std::pair{claim.points.left,edge.source},std::pair{claim.points.right,edge.target}})
+                if (!std::isfinite(p.x)||!std::isfinite(p.y)||p.x<0||p.y<0||
+                    p.x>images[f].width-1||p.y>images[f].height-1)
+                    throw std::invalid_argument("Scene raw fitting observation lies outside its original source");
+    }
+    SceneGeometryReview out;
+    out.selection = select_scene_geometry(frames, matches, reference);
+    if (!out.selection.available) {
+        out.completed = true;
+        out.status = out.selection.status;
+        return out;
+    }
+    const auto family = *out.selection.selected;
+    if (family == SceneGeometryFamily::rotation_pinhole || family == SceneGeometryFamily::rotation_division) {
+        auto config = out.selection.camera_validation.bundle_configuration;
+        config.refine_division_lenses = family == SceneGeometryFamily::rotation_division;
+        out.rotation = review_rotation_camera_hypotheses(images, seeds, sampling, pairs, matches, reference,
+                                                         progress, config);
+        out.completed = out.rotation->completed;
+        out.image_supported = out.rotation->image_supported;
+        out.status = out.rotation->status;
+        return out;
+    }
+    auto config = out.selection.projective_configuration;
+    config.refine_division_lenses = family == SceneGeometryFamily::projective_division;
+    for (const auto &seed : seeds) {
+        std::vector<ProjectiveLensSource> sources;
+        try {
+            for (std::size_t f = 0; f < frames.size(); ++f)
+                sources.emplace_back(frames[f], seed[f]);
+        } catch (const std::invalid_argument &) {
+            continue;
+        }
+        auto fit = refine_projective_lens_sources(sources, matches, reference, config);
+        if (!fit.converged || fit.source_domain_limited || fit.numerically_stalled ||
+            fit.numerical_rank != fit.parameters)
+            continue;
+        if (!out.projective || fit.final_cost < out.projective->final_cost)
+            out.projective = std::move(fit);
+    }
+    if (!out.projective) {
+        out.completed = true;
+        out.status = "refused_final_projective_numeric_or_source_domain";
+        return out;
+    }
+    std::vector<Homography> poses;
+    for (const auto &s : out.projective->proposed)
+        poses.push_back(s.homography());
+    // Discover secondary motions BEFORE looking at the frozen native RGB
+    // audit. The full pre-RANSAC matching pools are used; no audit point or
+    // failed validation region can become a fitting mask/secondary-plane label.
+    for (const auto &edge : raw_matching_edges) {
+        PlanarMotionPairDiscovery proposal;
+        proposal.source = edge.source;
+        proposal.target = edge.target;
+        for (const auto &claim : edge.claims)
+            proposal.raw_matches.push_back(claim.points);
+        PlanarMotionDiscoveryConfig policy;
+        policy.source_division_coefficient = out.projective->proposed[edge.source].division_coefficient();
+        policy.target_division_coefficient = out.projective->proposed[edge.target].division_coefficient();
+        proposal.discovery = discover_planar_motions(proposal.raw_matches,images[edge.source].width,
+            images[edge.source].height,images[edge.target].width,images[edge.target].height,policy);
+        out.motion_proposals.push_back(std::move(proposal));
+    }
+    out.native = audit_native_image_geometry(images, poses, pairs, rotation_camera_native_config(), progress,
+                                             {}, {}, sampling, {}, out.projective->proposed);
+    out.completed = out.native.processing_completed;
+    out.image_supported = out.native.image_alignment_supported && out.native.required_graph_connected;
+    std::size_t local_cohort_bound=matches.size();for(const auto &pair:out.motion_proposals)local_cohort_bound+=pair.raw_matches.size();
+    if(!out.image_supported&&local_cohort_bound<=4096) {
+        out.local_features=collect_projective_local_features(images,out.projective->proposed,matches,
+            out.motion_proposals,sampling);
+        out.local_refinement=refine_projective_lens_local(out.projective->proposed,
+            out.local_features->fitting,{},reference);
+        if(out.local_refinement->mesh_proposal_available) {
+            out.local_native=audit_native_image_geometry(images,poses,pairs,rotation_camera_native_config(),
+                progress,{},out.local_refinement->meshes,sampling);
+            out.local_guard=assess_native_refinement(out.native,*out.local_native);
+            if(may_adopt_projective_local_mesh(out.native,*out.local_native)) {
+                out.global_native=std::move(out.native);
+                out.native=std::move(*out.local_native);
+                out.local_native.reset();
+                out.local_adopted=true;out.image_supported=true;
+            }
+        }
+    }
+    out.status =
+        out.local_adopted?"supported_local_native_landmarks_not_spherical":
+        out.image_supported ? "supported_planar_native_landmarks_not_spherical" :
+        local_cohort_bound>4096?"refused_planar_native_rgb_local_cohort_budget":"refused_planar_and_local_native_rgb";
+    return out;
+}
+} // namespace panorama

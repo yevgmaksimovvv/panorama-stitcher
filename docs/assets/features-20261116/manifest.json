@@ -1,0 +1,89 @@
+{
+  "generated_with": "own C++20 algorithm, verification and raster evidence tools; byte-exact selected copies",
+  "source_scene": "Hugin Melbourne by Terry Duell, April 2008; seven available published JPEGs600x450, p988 unavailable before evaluation",
+  "source_url": "https://hugin.sourceforge.io/tutorials/multi-row/en.shtml",
+  "scene_role": "development, not sealed heldout",
+  "camera_control": "views generated from one photograph, not independently acquired",
+  "reference_matrices_used_by_algorithm": false,
+  "quality_acceptance_thresholds_changed": false,
+  "files": [
+    {
+      "path": "harris-anms.png",
+      "source": "/Users/dmitrijvikulov/Visual_Code_Prjcts/panorama-stitcher/artifacts/point3-features-20261116/spatial/F0-anms.png",
+      "bytes": 606005,
+      "sha256": "943f391d45e9474da832d7f481e6db9139cab671c1360b1c359b362b7fb97e94"
+    },
+    {
+      "path": "melbourne-matches.png",
+      "source": "/Users/dmitrijvikulov/Visual_Code_Prjcts/panorama-stitcher/artifacts/point3-features-20261116/melbourne-default/pairs/F0-F1.png",
+      "bytes": 713659,
+      "sha256": "b648f2875f88f3e08e9a31b6e4021606d1ae1f5ce7ee79eaba600a71bd3b4f1d"
+    },
+    {
+      "path": "melbourne-native-check.png",
+      "source": "/Users/dmitrijvikulov/Visual_Code_Prjcts/panorama-stitcher/artifacts/point3-features-20261116/melbourne-native-cluster-F2-F4/native-query-map.png",
+      "bytes": 1831979,
+      "sha256": "561ee9576fa6b7326724116398bd592d48b27bf7604143dce8ecf0bc53845eed"
+    },
+    {
+      "path": "camera-native-check.png",
+      "source": "/Users/dmitrijvikulov/Visual_Code_Prjcts/panorama-stitcher/artifacts/point3-features-20261116/photo-native-cluster/native-query-map.png",
+      "bytes": 1456896,
+      "sha256": "7d48a5b1d082c57294b6778b42f6ebe70c4380c9d5095c88c5d27a2051f12fe2"
+    },
+    {
+      "path": "camera-control.json",
+      "source": "/Users/dmitrijvikulov/Visual_Code_Prjcts/panorama-stitcher/artifacts/point3-features-20261116/photo-current-positive/verification.json",
+      "bytes": 328,
+      "sha256": "a141f57fac325160a64058317e4fbbc4515778bcb104de0151e01b8a5e176849"
+    },
+    {
+      "path": "melbourne-native-pairs.csv",
+      "source": "/Users/dmitrijvikulov/Visual_Code_Prjcts/panorama-stitcher/artifacts/point3-features-20261116/melbourne-hierarchical-bounded/native-audit/pairs.csv",
+      "bytes": 3785,
+      "sha256": "c47e9473a7b6efa6c01c86d033bca1327f0c2cc4a6c3ee927766d161d29bb7b5"
+    },
+    {
+      "path": "melbourne-mesh-certificates.csv",
+      "source": "/Users/dmitrijvikulov/Visual_Code_Prjcts/panorama-stitcher/artifacts/point3-features-20261116/melbourne-hierarchical-bounded/certificates.csv",
+      "bytes": 437,
+      "sha256": "ad48fe850e45c514648baad8fd8bba95cd06b3e9f7f2e4243681e7a2e8a1c4c6"
+    },
+    {
+      "path": "melbourne-model.json",
+      "source": "/Users/dmitrijvikulov/Visual_Code_Prjcts/panorama-stitcher/artifacts/point3-features-20261116/melbourne-hierarchical-bounded/model.json",
+      "bytes": 317,
+      "sha256": "ec4ee9cef68a6454fe9e81f7a495f47dc1439b0458b89ca1d5287a20f903ad86"
+    },
+    {
+      "path": "local-mesh-refusal.json",
+      "source": "/Users/dmitrijvikulov/Visual_Code_Prjcts/panorama-stitcher/artifacts/point3-features-20261116/local-frame5-certificate/certificate.json",
+      "bytes": 171,
+      "sha256": "8cca4a83659343b5b288f5bb4bbf4f48dbe77fe7a1d8402228eafff8d25d8552"
+    },
+    {
+      "path": "feature-counts.csv",
+      "source": "/Users/dmitrijvikulov/Visual_Code_Prjcts/panorama-stitcher/artifacts/point3-features-20261116/spatial/feature-counts.csv",
+      "bytes": 361,
+      "sha256": "a798603f7290a48dfdd0f737e93180f760941f6f71277b7ebafe2aaf23fc9ed5"
+    },
+    {
+      "path": "native-query-counts.csv",
+      "source": "/Users/dmitrijvikulov/Visual_Code_Prjcts/panorama-stitcher/artifacts/point3-features-20261116/melbourne-native-cluster-F2-F4/counts.csv",
+      "bytes": 152,
+      "sha256": "dd52651b86155aebf8e40a955dacdcd02356736a18567060603e16d185ce4a0e"
+    },
+    {
+      "path": "query-map-verification.json",
+      "source": "/Users/dmitrijvikulov/Visual_Code_Prjcts/panorama-stitcher/artifacts/point3-features-20261116/query-map-verification.json",
+      "bytes": 1720,
+      "sha256": "95571024a50ad9d9c5c56c8583c9e4ea536f0d6b87bba44b209d0ada71a804db"
+    },
+    {
+      "path": "validation.json",
+      "source": "recorded completed verification groups;groups overlap",
+      "bytes": 1206,
+      "sha256": "2a12324811ef9aa9e8374aa284e168c694dda9817e06b5cba53a14a38f1c088b"
+    }
+  ]
+}

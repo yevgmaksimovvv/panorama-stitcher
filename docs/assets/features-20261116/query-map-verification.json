@@ -1,0 +1,70 @@
+{
+  "implementation": "C++20 checks and raster generation; Ruby orchestrates negative metadata/source-binding controls only",
+  "valid_pairs": [
+    {
+      "pair": "0",
+      "source": "0",
+      "target": "1",
+      "planned": "864",
+      "green": "289",
+      "yellow": "0",
+      "red": "0",
+      "unmatched_eligible": "4",
+      "unobservable": "571",
+      "independently_verified_largest_failure_cluster": "1"
+    },
+    {
+      "pair": "0",
+      "source": "0",
+      "target": "1",
+      "planned": "864",
+      "green": "70",
+      "yellow": "20",
+      "red": "8",
+      "unmatched_eligible": "50",
+      "unobservable": "716",
+      "independently_verified_largest_failure_cluster": "26"
+    },
+    {
+      "pair": "12",
+      "source": "2",
+      "target": "4",
+      "planned": "864",
+      "green": "253",
+      "yellow": "35",
+      "red": "2",
+      "unmatched_eligible": "36",
+      "unobservable": "538",
+      "independently_verified_largest_failure_cluster": "6"
+    }
+  ],
+  "negative_controls": [
+    {
+      "name": "wrong_original_rgb",
+      "exit_code": 1,
+      "output_written": false,
+      "diagnostic": "Native diagnostic source pixels differ from measured originals"
+    },
+    {
+      "name": "wrong_claimed_cluster_count",
+      "exit_code": 1,
+      "output_written": false,
+      "diagnostic": "Independent native failure-cluster accounting differs"
+    }
+  ],
+  "passed": true,
+  "cross_build_controls": [
+    {
+      "build": "debug",
+      "exit_code": 0,
+      "byte_identical_to_release": true,
+      "observations_retained": 864
+    },
+    {
+      "build": "asan",
+      "exit_code": 0,
+      "byte_identical_to_release": true,
+      "observations_retained": 864
+    }
+  ]
+}

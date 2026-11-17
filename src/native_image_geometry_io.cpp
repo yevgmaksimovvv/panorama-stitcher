@@ -124,10 +124,17 @@ void write_native_image_geometry(const std::filesystem::path &root, std::span<co
         audit.original_fingerprints.size() != images.size() || audit.columns != c.columns ||
         audit.rows != c.rows || audit.observations.size() != audit.pairs.size() * 2 * c.columns * c.rows)
         throw std::invalid_argument("Incomplete or existing native image-geometry output");
-    if (audit.original_sizes.size() != images.size() ||
+    if (!native_camera_snapshot_matches(audit) || !native_projective_lens_snapshot_matches(audit) || audit.original_sizes.size() != images.size() ||
         (!audit.source_deformations.empty() && audit.source_deformations.size() != images.size()) ||
         (!audit.source_meshes.empty() && audit.source_meshes.size()!=images.size()))
         throw std::invalid_argument("Native geometry export map slots differ");
+    if(!audit.source_projective_lenses.empty()) {
+        if(audit.source_projective_lenses.size()!=images.size()||!audit.source_cameras.empty()||!audit.source_meshes.empty()||!audit.source_deformations.empty())
+            throw std::invalid_argument("Native projective lens export map slots differ");
+        for(std::size_t f=0;f<images.size();++f){const auto &s=audit.source_projective_lenses[f];
+            if(s.width()!=images[f].width||s.height()!=images[f].height||s.homography()!=poses[f]||!s.certificate().injective)
+                throw std::invalid_argument("Native projective lens export source context changed");}
+    }
     if (!audit.source_cameras.empty()) {
         if (!audit.source_meshes.empty() || !audit.source_deformations.empty() ||
             !rotation_camera_pose_context_matches(audit.source_cameras, poses))
@@ -154,10 +161,23 @@ void write_native_image_geometry(const std::filesystem::path &root, std::span<co
         if(audit.source_meshes[f].width()!=images[f].width || audit.source_meshes[f].height()!=images[f].height || !audit.source_meshes[f].certificate().injective)
             throw std::invalid_argument("Native audit export mesh context differs");
     fs::create_directories(root);
+    if(!audit.source_projective_lenses.empty()) {
+        std::ofstream sources(root/"source-projective-lenses.csv");
+        sources<<std::setprecision(17)<<"frame,rgb_fingerprint,width,height,beta,radius_squared,h0,h1,h2,h3,h4,h5,h6,h7,h8,numerator_lower,numerator_upper,reversed,model_fingerprint\n";
+        for(std::size_t f=0;f<audit.source_projective_lenses.size();++f){const auto &s=audit.source_projective_lenses[f];const auto &c=s.certificate();
+            sources<<f<<','<<audit.original_fingerprints[f]<<','<<s.width()<<','<<s.height()<<','<<s.division_coefficient()<<','<<s.radius_squared();
+            for(auto v:s.homography())sources<<','<<v;sources<<','<<c.numerator_lower<<','<<c.numerator_upper<<','<<c.reverses_orientation<<','<<audit.source_projective_lens_fingerprints[f]<<'\n';}
+        finish(sources);
+    }
     if (!audit.source_cameras.empty()) {
         std::ofstream cameras(root / "source-cameras.csv");
+        const bool division = std::any_of(audit.source_cameras.begin(), audit.source_cameras.end(),
+                                          [](const auto &c) { return c.division_coefficient() != 0; });
         cameras << std::setprecision(17)
-                << "frame,rgb_fingerprint,width,height,fx,fy,cx,cy,r0,r1,r2,r3,r4,r5,r6,r7,r8\n";
+                << "frame,rgb_fingerprint,width,height,fx,fy,cx,cy,r0,r1,r2,r3,r4,r5,r6,r7,r8";
+        if (division)
+            cameras << ",division_coefficient,division_radius_squared";
+        cameras << '\n';
         for (std::size_t f = 0; f < audit.source_cameras.size(); ++f) {
             const auto &camera = audit.source_cameras[f];
             const auto &k = camera.intrinsics();
@@ -165,17 +185,30 @@ void write_native_image_geometry(const std::filesystem::path &root, std::span<co
                     << k.fx << ',' << k.fy << ',' << k.cx << ',' << k.cy;
             for (auto v : camera.camera_to_world())
                 cameras << ',' << v;
+            if (division)
+                cameras << ',' << camera.division_coefficient() << ',' << camera.aperture_radius_squared();
             cameras << '\n';
         }
         finish(cameras);
+        std::ofstream binding(root / "source-camera-context.csv");
+        binding << "frame,camera_context_fingerprint\n";
+        for (std::size_t f = 0; f < audit.source_cameras.size(); ++f)
+            binding << f << ',' << audit.source_camera_fingerprints[f] << '\n';
+        finish(binding);
     }
-    if (c.query_placement == NativeQueryPlacement::source_harris) {
+    if (uses_source_harris_queries(c.query_placement)) {
         std::ofstream queries(root / "query-policy.csv");
         const HarrisConfig h;
-        const NmsConfig n;
-        queries << "policy,version,detector,pre_sigma,tensor_sigma,k,nms_radius,relative_threshold,absolute_threshold,selection\n"
-                << "source_harris,1,own_harris," << h.pre_sigma << ',' << h.tensor_sigma << ',' << h.k << ','
-                << n.radius << ',' << n.relative_threshold << ',' << n.absolute_threshold
+        auto n = NmsConfig{};
+        if (c.query_placement == NativeQueryPlacement::source_harris_positive)
+            n.relative_threshold = 0;
+        queries << "policy,version,detector,pre_sigma,tensor_sigma,k,nms_radius,relative_threshold,absolute_"
+                   "threshold,selection\n"
+                << (c.query_placement == NativeQueryPlacement::source_harris_positive
+                        ? "source_harris_positive"
+                        : "source_harris")
+                << ",1,own_harris," << h.pre_sigma << ',' << h.tensor_sigma << ',' << h.k << ',' << n.radius
+                << ',' << n.relative_threshold << ',' << n.absolute_threshold
                 << ",strongest_source_response_per_cell\n";
         finish(queries);
     }
@@ -193,11 +226,24 @@ void write_native_image_geometry(const std::filesystem::path &root, std::span<co
     }
     if(common) {
         std::ofstream policy(root/"sampling.csv"),reference(root/"sampling-poses.csv"),work(root/"sampling-work.csv");
-        policy<<"mode,version,response,lattice,maximum_work\ncommon_footprint,2,unit_box_bilinear_quadratic_bspline,spd_common_lattice,"<<c.maximum_sampling_work<<'\n';
+        policy<<"mode,version,response,lattice,maximum_work\ncommon_footprint,3,unit_box_bilinear_quadratic_bspline,spd_common_lattice,"<<c.maximum_sampling_work<<'\n';
         reference<<std::setprecision(17)<<"frame,h0,h1,h2,h3,h4,h5,h6,h7,h8\n";
         for(std::size_t f=0;f<audit.sampling_reference_poses.size();++f) {reference<<f;for(auto x:audit.sampling_reference_poses[f])reference<<','<<x;reference<<'\n';}
         work<<"pair,unproved_sampling\n";for(std::size_t i=0;i<audit.pairs.size();++i)work<<i<<','<<audit.pairs[i].unproved_sampling<<'\n';
         finish(policy);finish(reference);finish(work);
+    }
+    if(c.search_support==NativeSearchSupport::acquired_translations) {
+        std::ofstream policy(root/"search-support.csv"),domains(root/"search-domains.csv");
+        policy<<"policy,version,descriptor_cropped,missing_pixel_padding,acquisition_boundary_accepted\nacquired_translations,1,0,0,0\n";
+        domains<<std::setprecision(17)<<"observation,reverse,left,right,top,bottom,acquisition_sides\n";
+        for(std::size_t i=0;i<audit.observations.size();++i) {
+            const auto&o=audit.observations[i];
+            for(unsigned reverse=0;reverse<2;++reverse) {
+                const auto&d=reverse?o.backward_search_domain:o.forward_search_domain;
+                if(d)domains<<i<<','<<reverse<<','<<d->left<<','<<d->right<<','<<d->top<<','<<d->bottom<<','<<unsigned(d->acquisition_sides)<<'\n';
+            }
+        }
+        finish(policy);finish(domains);
     }
     if(!audit.source_meshes.empty()) {
         write_source_meshes(root/"source-mesh",audit.source_meshes);
@@ -303,6 +349,8 @@ void write_native_image_geometry(const std::filesystem::path &root, std::span<co
             };
             const auto *sf = field(selected->source), *tf = field(selected->target);
             const auto target_map = [&](Point2d p) {
+                if(!audit.source_projective_lenses.empty())
+                    return map_projective_lens_pair(audit.source_projective_lenses[selected->source],audit.source_projective_lenses[selected->target],p);
                 if (!audit.source_cameras.empty()) {
                     const auto ray = audit.source_cameras[selected->source].original_direction(p);
                     return ray ? audit.source_cameras[selected->target].original_coordinate(*ray)
@@ -331,7 +379,8 @@ void write_native_image_geometry(const std::filesystem::path &root, std::span<co
             sheet.fit(checker, 1136, 675, 520, 280, true);
             sheet.text(24, 974, "SOURCE ORIGINAL", 2);
             sheet.text(580, 974,
-                       !audit.source_cameras.empty()  ? "TARGET WITH PHYSICAL CAMERA RAYS"
+                       !audit.source_projective_lenses.empty() ? "TARGET WITH PROJECTIVE LENS MAP"
+                       : !audit.source_cameras.empty()  ? "TARGET WITH PHYSICAL CAMERA RAYS"
                        : !audit.source_meshes.empty() ? "TARGET WITH ORIGINAL SOURCE MESH"
                        : sf || tf                     ? "TARGET WITH H AND LOCAL FIELDS"
                                                       : "TARGET WARPED WITH H ONLY",
@@ -394,21 +443,33 @@ void write_native_image_geometry(const std::filesystem::path &root, std::span<co
          << ",\"source_mesh_warp\":" << (audit.source_meshes.empty() ? "false" : "true")
          << ",\"source_mesh_snapshot_exported\":" << (audit.source_meshes.empty() ? "false" : "true")
          << ",\"source_camera_warp\":" << (!audit.source_cameras.empty() ? "true" : "false")
+         << ",\"source_projective_lens_warp\":" << (!audit.source_projective_lenses.empty() ? "true" : "false")
          << ",\"source_camera_snapshot_exported\":" << (!audit.source_cameras.empty() ? "true" : "false")
+         << ",\"division_lens_snapshot_exported\":"
+         << ((std::any_of(audit.source_cameras.begin(), audit.source_cameras.end(),
+                         [](const auto &camera) { return camera.division_coefficient() != 0; }) ||
+              std::any_of(audit.source_projective_lenses.begin(),audit.source_projective_lenses.end(),
+                          [](const auto &source){return source.division_coefficient()!=0;}))
+                 ? "true"
+                 : "false")
          << ",\"positive_camera_depth_before_matching\":"
          << (!audit.source_cameras.empty() ? "true" : "false") << ",\"camera_unobservable_centres\":"
          << std::count_if(audit.observations.begin(), audit.observations.end(),
                           [](const auto &o) { return o.status == "outside_camera_target_support"; })
          << ",\"sampling_mode\":\"" << (common ? "common_footprint" : "point")
          << "\",\"frozen_sampling_reference_exported\":" << (common ? "true" : "false")
-         << ",\"sampling_operator_version\":" << (common ? 2 : 0) << ",\"descriptor_operator\":\""
+         << ",\"sampling_operator_version\":" << (common ? 3 : 0)
+         << ",\"search_support\":\"" << (c.search_support==NativeSearchSupport::acquired_translations?"acquired_translations_v1":"full_window")
+         << "\",\"descriptor_operator\":\""
          << (c.descriptor == NativePatchDescriptor::gaussian_grid         ? "gaussian_grid_v1"
              : c.descriptor == NativePatchDescriptor::colour_window_means ? "colour_window_means_v1"
                                                                           : "pixel_values")
          << '"' << ",\"colour_window_radius\":"
          << (c.descriptor == NativePatchDescriptor::colour_window_means ? c.colour_window_radius : 0)
          << ",\"query_placement\":\""
-         << (c.query_placement == NativeQueryPlacement::source_harris ? "source_harris_v1" : "grid_centres")
+         << (c.query_placement == NativeQueryPlacement::source_harris_positive ? "source_harris_positive_v1"
+             : c.query_placement == NativeQueryPlacement::source_harris        ? "source_harris_v1"
+                                                                               : "grid_centres")
          << '"' << ",\"unobservable_no_corner_attempts\":"
          << std::count_if(audit.observations.begin(), audit.observations.end(),
                           [](const auto &o) { return o.status == "source_no_harris_corner"; })

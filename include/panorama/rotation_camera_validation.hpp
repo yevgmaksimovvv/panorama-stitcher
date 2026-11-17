@@ -4,6 +4,7 @@
 #include "panorama/rotation_camera.hpp"
 #include "panorama/rotation_camera_bundle.hpp"
 #include "panorama/rotation_camera_initialization.hpp"
+#include "panorama/rotation_camera_selection.hpp"
 
 namespace panorama {
 NativeImageGeometryConfig rotation_camera_native_config();
@@ -49,6 +50,7 @@ struct RotationCameraImageReview {
     std::string_view bundle_status = "not_requested";
     std::vector<Homography> sampling_reference_poses;
     std::optional<RotationCameraInitialization> initialization;
+    std::optional<RotationCameraSelection> model_selection;
     // A new family has no accepted camera baseline and no frozen gain claim.
     std::optional<RotationHypothesisVisibility> hypothesis_visibility;
 };
@@ -73,7 +75,9 @@ RotationCameraImageReview review_rotation_camera_hypotheses(
     std::span<const RgbImage> images, std::span<const std::vector<Homography>> seeds,
     std::span<const Homography> sampling_reference_poses, std::span<const NativeGeometryPair> pairs,
     std::span<const SeriesFitMatch> fitting_matches, std::size_t reference,
-    const std::function<void(std::size_t, std::size_t)> &progress = {});
+    const std::function<void(std::size_t, std::size_t)> &progress = {},
+    const RotationCameraBundleConfig &bundle_config = {}, bool automatic_model = false,
+    const RotationCameraSelectionConfig &selection_config = {});
 std::span<const RotationCamera> selected_rotation_cameras(const RotationCameraImageReview &review);
 std::span<const Homography> selected_rotation_camera_poses(const RotationCameraImageReview &review);
 
@@ -82,7 +86,7 @@ struct SphericalRayCoverage {
     std::vector<std::uint16_t> source_mask;
     std::vector<RotationCamera> cameras;
 };
-// Exact pinhole membership at each sampled world DIRECTION. This is a centre-
+// Exact owned sensor-model membership at each sampled world DIRECTION. This is a centre-
 // sampled ray map, NOT an area-integrated alpha or a proof of continuous 360 coverage.
 // Missing directions retain mask=0. This function does not inspect RGB or grant acceptance.
 SphericalRayCoverage sample_spherical_ray_coverage(std::span<const RotationCamera> cameras, std::size_t width,

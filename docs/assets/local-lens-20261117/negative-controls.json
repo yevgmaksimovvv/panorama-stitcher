@@ -1,0 +1,21 @@
+{
+  "driver_scope": "metadata mutation only; all field/lens/mesh verification in own C++",
+  "controls": {
+    "field": {
+      "rejected": true,
+      "reason": "Saved mesh vertices do not implement the declared native-field/lens/H order"
+    },
+    "mesh": {
+      "rejected": true,
+      "reason": "Saved mesh vertices do not implement the declared native-field/lens/H order"
+    },
+    "prediction": {
+      "rejected": true,
+      "reason": "Stored local native predictions/drifts differ from independent bilinear geometry"
+    },
+    "query": {
+      "rejected": true,
+      "reason": "Local native source query was lost, duplicated or reordered"
+    }
+  }
+}

@@ -1,0 +1,80 @@
+{
+  "generated_at": "2026-11-16T21:57:59Z",
+  "scope": "original-RGB landmark checks; no whole-pixel/world, colour, seam or 360 certification",
+  "datasets": {
+    "graf": {
+      "before": {
+        "required": 10,
+        "supported_required": 0,
+        "all_pairs": 15,
+        "supported_all": 0
+      },
+      "proposal": {
+        "required": 10,
+        "supported_required": 3,
+        "all_pairs": 15,
+        "supported_all": 3
+      },
+      "decision": {
+        "absolute_native_supported": false,
+        "nonregressing": false,
+        "frozen_targets_nonregressing": false,
+        "material_gain": true,
+        "missing_eligible": 11,
+        "missing_matches": 40,
+        "regressed_pairs": 0,
+        "adopted": false
+      },
+      "fitting": {
+        "status": "certified_local_projective_lens_mesh_proposal",
+        "mesh_proposal_available": true,
+        "original_coarse_rows": 1295,
+        "fitting_rows": 1490,
+        "all_image_fitting_attempts": 2571,
+        "initial_objective": 0.00014106989857222389,
+        "final_objective": 3.6905242832951365e-05,
+        "adopted": false,
+        "rgb_thresholds_changed": false,
+        "panorama_permitted": false
+      },
+      "source_queries_and_statistics_unchanged": true
+    },
+    "bark": {
+      "before": {
+        "required": 11,
+        "supported_required": 5,
+        "all_pairs": 15,
+        "supported_all": 8
+      },
+      "proposal": {
+        "required": 11,
+        "supported_required": 5,
+        "all_pairs": 15,
+        "supported_all": 8
+      },
+      "decision": {
+        "absolute_native_supported": false,
+        "nonregressing": false,
+        "frozen_targets_nonregressing": false,
+        "material_gain": true,
+        "missing_eligible": 5,
+        "missing_matches": 15,
+        "regressed_pairs": 9,
+        "adopted": false
+      },
+      "fitting": {
+        "status": "certified_local_projective_lens_mesh_proposal",
+        "mesh_proposal_available": true,
+        "original_coarse_rows": 1014,
+        "fitting_rows": 1156,
+        "all_image_fitting_attempts": 2119,
+        "initial_objective": 3.138071368830914e-05,
+        "final_objective": 1.029859229336124e-05,
+        "adopted": false,
+        "rgb_thresholds_changed": false,
+        "panorama_permitted": false
+      },
+      "source_queries_and_statistics_unchanged": true
+    }
+  }
+}

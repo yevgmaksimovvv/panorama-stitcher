@@ -49,6 +49,65 @@ Fixture fixture() {
             out.pairs.push_back({a, b, b == a + 1 || (a == 0 && b == 7)});
     return out;
 }
+void query_completion() {
+    RgbImage image{240, 192, std::vector<std::uint8_t>(240 * 192 * 3)};
+    for (std::size_t y = 0; y < image.height; ++y)
+        for (std::size_t x = 0; x < image.width; ++x) {
+            const double contrast = x < 120 ? .35 : .04;
+            const double v = .5 + contrast * ((x / 12 + y / 12) % 2 ? 1 : -1) *
+                                      (.75 + .25 * std::cos(.08 * x) * std::sin(.03 * y));
+            const double encoded = v <= .0031308 ? 12.92 * v : 1.055 * std::pow(v, 1 / 2.4) - .055;
+            for (unsigned c = 0; c < 3; ++c)
+                image.pixels[3 * (y * image.width + x) + c] = std::uint8_t(std::lround(255 * encoded));
+        }
+    const std::vector<RgbImage> images{image, image};
+    const std::vector<Homography> poses(2, identity_homography);
+    const std::vector<NativeGeometryPair> pairs{{0, 1, true}};
+    const std::vector<RotationCamera> cameras(
+        2, RotationCamera({240, 192, 200, 200, 119.5, 95.5}, identity_homography));
+    auto old_config = rotation_camera_native_config();
+    old_config.query_placement = NativeQueryPlacement::source_harris;
+    const auto old =
+        audit_native_image_geometry(images, poses, pairs, old_config, {}, {}, {}, poses, cameras);
+    auto new_config = old_config;
+    new_config.query_placement = NativeQueryPlacement::source_harris_positive;
+    const auto completed =
+        audit_native_image_geometry(images, poses, pairs, new_config, {}, {}, {}, poses, cameras);
+    require(old.observations.size() == completed.observations.size(),
+            "Source query completion changed the fixed cell ledger");
+    std::size_t kept = 0, added = 0;
+    for (std::size_t i = 0; i < old.observations.size(); ++i) {
+        const auto &a = old.observations[i], &b = completed.observations[i];
+        if (a.status == "source_no_harris_corner") {
+            added += b.status != "source_no_harris_corner";
+            continue;
+        }
+        require(a.source_point.x == b.source_point.x && a.source_point.y == b.source_point.y &&
+                    a.source_stddev == b.source_stddev && a.corner_fraction == b.corner_fraction &&
+                    a.eligible == b.eligible && a.match_valid == b.match_valid &&
+                    a.best_distance == b.best_distance && a.predicted.x == b.predicted.x &&
+                    a.predicted.y == b.predicted.y && a.matched.x == b.matched.x &&
+                    a.matched.y == b.matched.y && a.status == b.status,
+                "New query policy moved or withdrew an existing source query/measurement");
+        ++kept;
+    }
+    require(kept > 0 && added > 0,
+            "Monotonic source-query control did not retain and extend the original pool");
+    auto changed = images;
+    for (auto &v : changed[1].pixels)
+        v = std::uint8_t(255 - v);
+    const auto negative =
+        audit_native_image_geometry(changed, poses, pairs, new_config, {}, {}, {}, poses, cameras);
+    require(!negative.image_alignment_supported,
+            "Query completion accepted a contradicted target photograph");
+    for (std::size_t i = 0; i < completed.observations.size(); ++i)
+        if (completed.observations[i].source == 0)
+            require(completed.observations[i].source_point.x == negative.observations[i].source_point.x &&
+                        completed.observations[i].source_point.y == negative.observations[i].source_point.y,
+                    "Target RGB or match outcome selected the source audit query");
+    std::cout << "Existing queries unchanged " << kept << " / previously empty cells filled " << added
+              << '\n';
+}
 void ring(const fs::path &output = {}) {
     const auto f = fixture();
     const auto result = review_rotation_camera_images(
@@ -224,6 +283,17 @@ void writer() {
                                     rotation_camera_native_config(), false);
     });
     require(!fs::exists(root / "stale-must-not-exist"), "Rejected camera snapshot created an output");
+    changed = audit;
+    const auto &first = changed.source_cameras[0];
+    changed.source_cameras[0] = RotationCamera(first.intrinsics(), first.camera_to_world(), .1);
+    require(rotation_camera_pose_context_matches(changed.source_cameras, f.poses),
+            "Lens-only stale control accidentally changed the ideal projective chart");
+    rejects([&] {
+        write_native_image_geometry(root / "stale-lens-must-not-exist", f.images, f.poses, changed,
+                                    rotation_camera_native_config(), false);
+    });
+    rejects([&] { (void)assess_native_refinement(audit, changed); });
+    require(!fs::exists(root / "stale-lens-must-not-exist"), "Stale lens snapshot created an output");
     fs::remove_all(root);
 }
 } // namespace
@@ -247,6 +317,8 @@ int main(int argc, char **argv) {
             guard();
         else if (name == "writer")
             writer();
+        else if (name == "query_completion")
+            query_completion();
         else if (name == "point_reference")
             point_reference(output);
         else

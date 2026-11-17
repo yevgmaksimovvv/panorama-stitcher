@@ -1,0 +1,77 @@
+{
+  "generator": "own C++20; byte-exact selected copies",
+  "source_photo": "data/real/astronaut.png; provenance/license in data/real/manifest.json",
+  "control": "five views generated from one photograph with predeclared radial lens coefficients; not independent capture",
+  "model_reference": "https://www.robots.ox.ac.uk/~vgg/publications/2001/Fitzgibbon01b/fitzgibbon01b.pdf",
+  "unknown_model_received_only_rgb_paths": true,
+  "known_geometry_used_for_generation_and_evaluation_only": true,
+  "acceptance_thresholds_changed": false,
+  "files": [
+    {
+      "path": "comparison.png",
+      "source": "/Users/dmitrijvikulov/Visual_Code_Prjcts/panorama-stitcher/artifacts/point3-division-20261116/control-evidence/lens-control-comparison.png",
+      "bytes": 674076,
+      "sha256": "d2c5d22d3241793a91167029f354c3532a7005e96f274087f894db65a01fa0ab"
+    },
+    {
+      "path": "native-control.png",
+      "source": "/Users/dmitrijvikulov/Visual_Code_Prjcts/panorama-stitcher/artifacts/point3-division-20261116/control-native-map/native-query-map.png",
+      "bytes": 1455902,
+      "sha256": "376741c1ff101fd9c3c89d6dcc43bdd584b6ae73065bb9b9ff9d4f63fe0f1f6d"
+    },
+    {
+      "path": "photo-control.json",
+      "source": "/Users/dmitrijvikulov/Visual_Code_Prjcts/panorama-stitcher/artifacts/point3-division-20261116/photo-final/verification.json",
+      "bytes": 506,
+      "sha256": "2aee25980f6f731aef949321367a3a55f191a2ca873c3c7d888c71bb63919979"
+    },
+    {
+      "path": "known-projections.csv",
+      "source": "/Users/dmitrijvikulov/Visual_Code_Prjcts/panorama-stitcher/artifacts/point3-division-20261116/photo-final/known-projections.csv",
+      "bytes": 274463,
+      "sha256": "d6ded39ecce2a3071d4a99c9bfcfa01f36477128c77d4f2e406ef67eda2bddbb"
+    },
+    {
+      "path": "control-cameras.csv",
+      "source": "/Users/dmitrijvikulov/Visual_Code_Prjcts/panorama-stitcher/artifacts/point3-division-20261116/photo-final/result/rotation-camera-review/cameras.csv",
+      "bytes": 1416,
+      "sha256": "2c3472e8fa3cc33be643c981936ce22604b5611c23946bcb289936630de4834e"
+    },
+    {
+      "path": "rgba-verification.json",
+      "source": "/Users/dmitrijvikulov/Visual_Code_Prjcts/panorama-stitcher/artifacts/point3-division-20261116/photo-replay/review/rgba-verification.json",
+      "bytes": 258,
+      "sha256": "0f64e04ec6f988e199c477ada714b496002a74d50fcdd41cc395de0014868ea8"
+    },
+    {
+      "path": "melbourne-pairs.csv",
+      "source": "/Users/dmitrijvikulov/Visual_Code_Prjcts/panorama-stitcher/artifacts/point3-division-20261116/melbourne-replay/review/native-audit/pairs.csv",
+      "bytes": 3938,
+      "sha256": "3b69106a6cf477c87e78257e973ac9978eb25cbd09781303c43dcf503029de15"
+    },
+    {
+      "path": "melbourne-replay.json",
+      "source": "/Users/dmitrijvikulov/Visual_Code_Prjcts/panorama-stitcher/artifacts/point3-division-20261116/melbourne-replay/verification.json",
+      "bytes": 565,
+      "sha256": "5702df2ff24352585d4957bde1d0cd7dccb6e617f3ab2ae2564a25643b8dbf31"
+    },
+    {
+      "path": "bark-pairs.csv",
+      "source": "/Users/dmitrijvikulov/Visual_Code_Prjcts/panorama-stitcher/artifacts/point3-division-20261116/bark-replay/review/native-audit/pairs.csv",
+      "bytes": 2304,
+      "sha256": "6fc4684c23bb6a32e16ff27b460391f9d4d720306c4290b530a3cd11aecb75db"
+    },
+    {
+      "path": "bark-replay.json",
+      "source": "/Users/dmitrijvikulov/Visual_Code_Prjcts/panorama-stitcher/artifacts/point3-division-20261116/bark-replay/verification.json",
+      "bytes": 566,
+      "sha256": "3653cadb51f657e278bb404378d20c4c0c01c720fe29969567bfd977cc6b79a6"
+    },
+    {
+      "path": "validation.json",
+      "source": "completed tool/test evidence; overlapping groups, not full repository suite",
+      "bytes": 2503,
+      "sha256": "12740b5d3a65fdf6ea4a01d03e1959ffb41cef867fe5272d3221f40bb8366590"
+    }
+  ]
+}

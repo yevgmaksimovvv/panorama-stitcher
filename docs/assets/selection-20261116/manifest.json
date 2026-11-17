@@ -1,0 +1,124 @@
+{
+  "generator": "own C++20 numeric selector, independent projection verifier, raw RGB audit and raster figure; byte-exact selected copies",
+  "model_rule_source": "https://glmnet.stanford.edu/book/cross-validation.html",
+  "control_role": "ASTRO cases generated from one photograph, not independently captured; source data/real/manifest.json",
+  "validation_role": "spatially grouped out-of-fit geometry in preselected matching pools; not independent-scene assessment or calibration uniqueness",
+  "rgb_acceptance_limits_changed": false,
+  "continuous_positive_360_verified": false,
+  "files": [
+    {
+      "path": "model-choice.png",
+      "source": "/Users/dmitrijvikulov/Visual_Code_Prjcts/panorama-stitcher/artifacts/point3-selection-20261116/figure/camera-family-selection.png",
+      "bytes": 441897,
+      "sha256": "112a22ba3895547bb164770cbae071b70bfb48ee3aa0a79736b93b46c4a8b59f"
+    },
+    {
+      "path": "pinhole-control.json",
+      "source": "/Users/dmitrijvikulov/Visual_Code_Prjcts/panorama-stitcher/artifacts/point3-selection-20261116/automatic-pinhole-photo/verification.json",
+      "bytes": 506,
+      "sha256": "599c19a6dd3e7aba9433990732776f2bf2902e8b0f0f99226e3d6a7e15db2ae1"
+    },
+    {
+      "path": "division-control.json",
+      "source": "/Users/dmitrijvikulov/Visual_Code_Prjcts/panorama-stitcher/artifacts/point3-selection-20261116/automatic-photo/verification.json",
+      "bytes": 537,
+      "sha256": "659cf3491ed8eb9f57d31d25ba70495eb338790fccac324f4ce2f8afa6c57024"
+    },
+    {
+      "path": "pinhole-choice.json",
+      "source": "/Users/dmitrijvikulov/Visual_Code_Prjcts/panorama-stitcher/artifacts/point3-selection-20261116/automatic-pinhole-photo/result/rotation-camera-review/model-selection/metrics.json",
+      "bytes": 804,
+      "sha256": "72f99ca315dff17106fb88db80feb1d65cb8c05611a5c5aabe854ccd99568eae"
+    },
+    {
+      "path": "division-choice.json",
+      "source": "/Users/dmitrijvikulov/Visual_Code_Prjcts/panorama-stitcher/artifacts/point3-selection-20261116/automatic-photo/result/rotation-camera-review/model-selection/metrics.json",
+      "bytes": 803,
+      "sha256": "729b247c84b6406e87f0f29de3143ba2af1f03064e1d9b1a6f93eee3bca0720a"
+    },
+    {
+      "path": "melbourne-choice.json",
+      "source": "/Users/dmitrijvikulov/Visual_Code_Prjcts/panorama-stitcher/artifacts/point3-selection-20261116/melbourne-automatic/review/model-selection/metrics.json",
+      "bytes": 799,
+      "sha256": "19b09fd908212025ebadbc0f9fa999d8f7a36fde9741eecb8ef14907c7ae0af8"
+    },
+    {
+      "path": "bark-choice.json",
+      "source": "/Users/dmitrijvikulov/Visual_Code_Prjcts/panorama-stitcher/artifacts/point3-selection-20261116/bark-automatic/review/model-selection/metrics.json",
+      "bytes": 766,
+      "sha256": "4287864e1d8656f1bc9e343aa5e0897006438dd75f91312fe58b4baf5ba0ed50"
+    },
+    {
+      "path": "graf-choice.json",
+      "source": "/Users/dmitrijvikulov/Visual_Code_Prjcts/panorama-stitcher/artifacts/point3-selection-20261116/graf-final/review/model-selection/metrics.json",
+      "bytes": 724,
+      "sha256": "0336bdde52a0b69b204346c4b695e141716cea89a799c820bc1d29d3224f6c13"
+    },
+    {
+      "path": "pinhole-proof.json",
+      "source": "/Users/dmitrijvikulov/Visual_Code_Prjcts/panorama-stitcher/artifacts/point3-selection-20261116/automatic-pinhole-cv-proof/verification.json",
+      "bytes": 272,
+      "sha256": "1121896a7ec3bb54f1f3902e4b294785e1ecb5617b2c1ae3c9716d133eb85847"
+    },
+    {
+      "path": "division-proof.json",
+      "source": "/Users/dmitrijvikulov/Visual_Code_Prjcts/panorama-stitcher/artifacts/point3-selection-20261116/automatic-photo-cv-proof/verification.json",
+      "bytes": 272,
+      "sha256": "131865349373cb7a0ef650ae2f8a2f5bbe1667877b67a8ce9096aef67a4cb523"
+    },
+    {
+      "path": "melbourne-proof.json",
+      "source": "/Users/dmitrijvikulov/Visual_Code_Prjcts/panorama-stitcher/artifacts/point3-selection-20261116/melbourne-cv-proof/verification.json",
+      "bytes": 271,
+      "sha256": "7063ceeb69d6abe6565602fdf6598be1cd1cac70a3bf6de4f0ba480b64b958ce"
+    },
+    {
+      "path": "bark-proof.json",
+      "source": "/Users/dmitrijvikulov/Visual_Code_Prjcts/panorama-stitcher/artifacts/point3-selection-20261116/bark-cv-proof/verification.json",
+      "bytes": 272,
+      "sha256": "5d1fb02e8de3d28e1319d5a394346a9106b6ead8f37823bba11c29ca6bb8d093"
+    },
+    {
+      "path": "graf-proof.json",
+      "source": "/Users/dmitrijvikulov/Visual_Code_Prjcts/panorama-stitcher/artifacts/point3-selection-20261116/graf-cv-proof/verification.json",
+      "bytes": 251,
+      "sha256": "ccf2d2513607ec01f75bc40acdda4799f9d0dfbb5dfa7a9dad706ba37b13a198"
+    },
+    {
+      "path": "melbourne-native-pairs.csv",
+      "source": "/Users/dmitrijvikulov/Visual_Code_Prjcts/panorama-stitcher/artifacts/point3-selection-20261116/melbourne-automatic/review/native-audit/pairs.csv",
+      "bytes": 3938,
+      "sha256": "3b69106a6cf477c87e78257e973ac9978eb25cbd09781303c43dcf503029de15"
+    },
+    {
+      "path": "bark-native-pairs.csv",
+      "source": "/Users/dmitrijvikulov/Visual_Code_Prjcts/panorama-stitcher/artifacts/point3-selection-20261116/bark-automatic/review/native-audit/pairs.csv",
+      "bytes": 2379,
+      "sha256": "6f89ee171d7afd081e8311e1770d4cdd4aa73cc8a0a671cc32f9214a61f91e80"
+    },
+    {
+      "path": "melbourne-validation-folds.csv",
+      "source": "/Users/dmitrijvikulov/Visual_Code_Prjcts/panorama-stitcher/artifacts/point3-selection-20261116/melbourne-automatic/review/model-selection/folds.csv",
+      "bytes": 830,
+      "sha256": "68c1cdda14134bbe203cb7e2f8b5fd67937684a76c3799fe9cc14ce49b1b42a8"
+    },
+    {
+      "path": "bark-validation-folds.csv",
+      "source": "/Users/dmitrijvikulov/Visual_Code_Prjcts/panorama-stitcher/artifacts/point3-selection-20261116/bark-automatic/review/model-selection/folds.csv",
+      "bytes": 787,
+      "sha256": "bc073f0a8de34686d9ede9fdb90f7d27ce72b630e4e86d79a8bb7d0249f7ee54"
+    },
+    {
+      "path": "graf-validation-folds.csv",
+      "source": "/Users/dmitrijvikulov/Visual_Code_Prjcts/panorama-stitcher/artifacts/point3-selection-20261116/graf-final/review/model-selection/folds.csv",
+      "bytes": 771,
+      "sha256": "6ba78033e67d37a774a37eb502972a94a733f7585921661a3d339cc490e4b83b"
+    },
+    {
+      "path": "validation.json",
+      "source": "completed test logs and C++ independent proof files; groups overlap",
+      "bytes": 2758,
+      "sha256": "e1194c27cd0f01df085e9c54cd9d1b74ea4d1cda17e7b332940268d09e2575f3"
+    }
+  ]
+}

@@ -1,6 +1,7 @@
 #include "panorama/native_image_geometry.hpp"
 #include "panorama/detail/native_local_minima.hpp"
 #include "panorama/detail/native_descriptor_filter.hpp"
+#include "panorama/detail/native_search_domain.hpp"
 #include "panorama/native_footprint.hpp"
 #include "panorama/harris.hpp"
 #include <algorithm>
@@ -29,9 +30,10 @@ void project_descriptor(const Patch &patch, std::span<const double> input, std::
     else detail::filter_native_descriptor_grid(input, side, horizontal, output);
 }
 struct Search {
-    bool available = false, unique = false, boundary = false;
+    bool available = false, unique = false, boundary = false, acquisition_boundary = false;
     Point2d shift{};
     double predicted = infinity, best = infinity, second = infinity;
+    NativeTranslationDomain domain;
 };
 FloatImage native_intensity(const RgbImage &image, std::optional<std::size_t> channel) {
     if (!channel)
@@ -181,17 +183,22 @@ std::optional<Patch> footprint_source_patch(const FloatImage &im,Point2d centre,
     if(!f.available){unproved=true;return {};}
     const auto border = descriptor_border(c);
     const auto r=c.patch_radius+1+border;const auto&s=f.source_basis;
-    const auto ex=r*(std::abs(s[0])+std::abs(s[1])),ey=r*(std::abs(s[2])+std::abs(s[3]));
-    auto filtered=filter_native_region(im,f.source,{centre.x-ex,centre.y-ey},
-                                        {centre.x+ex,centre.y+ey},c.maximum_sampling_work);
+    std::vector<Point2d> coordinates;coordinates.reserve((2*r+1)*(2*r+1));
+    Point2d minimum{infinity,infinity},maximum{-infinity,-infinity};
+    for(std::size_t y=0;y<2*r+1;++y)for(std::size_t x=0;x<2*r+1;++x) {
+        const auto dx=double(x)-r,dy=double(y)-r;
+        const Point2d p{centre.x+s[0]*dx+s[1]*dy,centre.y+s[2]*dx+s[3]*dy};
+        coordinates.push_back(p);minimum.x=std::min(minimum.x,p.x);minimum.y=std::min(minimum.y,p.y);
+        maximum.x=std::max(maximum.x,p.x);maximum.y=std::max(maximum.y,p.y);
+    }
+    auto filtered=filter_native_region(im,f.source,minimum,maximum,c.maximum_sampling_work);
     unproved|=filtered.work_unproved;if(!filtered.region)return {};
     FloatImage patch(2*r+1,2*r+1);
     std::vector<double> raw_descriptor;
     if (border) raw_descriptor.resize(patch.pixels().size());
     for(std::size_t y=0;y<patch.height();++y)for(std::size_t x=0;x<patch.width();++x) {
-        const auto dx=double(x)-r,dy=double(y)-r;
-        const Point2d p{centre.x+s[0]*dx+s[1]*dy-filtered.region->origin.x,
-                       centre.y+s[2]*dx+s[3]*dy-filtered.region->origin.y};
+        const auto original=coordinates[y*patch.width()+x];
+        const Point2d p{original.x-filtered.region->origin.x,original.y-filtered.region->origin.y};
         const auto value=interpolate(filtered.region->image,p);if(!std::isfinite(value))return {};
         if (border) raw_descriptor[y * patch.width() + x] = value;
         else patch.at(x,y)=float(value);
@@ -214,11 +221,31 @@ std::optional<Patch> footprint_source_patch(const FloatImage &im,Point2d centre,
 }
 std::optional<NativeFilteredRegion> footprint_target(const FloatImage &image,const NativeFootprintPair &f,
                                                      std::vector<Point2d> &points,const NativeImageGeometryConfig&c,
-                                                     bool &unproved) {
+                                                     bool &unproved,NativeTranslationDomain *domain=nullptr) {
     Point2d low=points.front(),high=low;
     for(auto p:points){low.x=std::min(low.x,p.x);low.y=std::min(low.y,p.y);high.x=std::max(high.x,p.x);high.y=std::max(high.y,p.y);}
     const auto margin=double(c.search_radius);
-    auto filtered=filter_native_region(image,f.target,{low.x-margin,low.y-margin},{high.x+margin,high.y+margin},c.maximum_sampling_work);
+    // Preserve the complete-window path's forward derivative halo. At a
+    // physical acquisition limit the clipped path uses only existing centres.
+    Point2d minimum{low.x-margin,low.y-margin},maximum{std::floor(high.x+margin)+1,std::floor(high.y+margin)+1};
+    if(domain)*domain={-margin,margin,-margin,margin,0};
+    if(c.search_support==NativeSearchSupport::acquired_translations) {
+        const Point2d acquired_minimum{-double(f.target.min_x),-double(f.target.min_y)},
+            acquired_maximum{double(image.width()-1)-f.target.max_x,double(image.height()-1)-f.target.max_y};
+        // Every zero-shift descriptor sample still needs its complete filter.
+        // Low texture is not treated as absence: no RGB values enter this test.
+        if(low.x<acquired_minimum.x||low.y<acquired_minimum.y||high.x>acquired_maximum.x||high.y>acquired_maximum.y)return {};
+        if(domain) {
+            std::vector<Point2d> acquired;acquired.reserve(points.size());
+            for(auto p:points)acquired.push_back({p.x-acquired_minimum.x,p.y-acquired_minimum.y});
+            *domain=detail::native_acquired_translation_domain(acquired,
+                std::size_t(acquired_maximum.x-acquired_minimum.x+1),
+                std::size_t(acquired_maximum.y-acquired_minimum.y+1),c.search_radius);
+        }
+        minimum={std::max(minimum.x,acquired_minimum.x),std::max(minimum.y,acquired_minimum.y)};
+        maximum={std::min(maximum.x,acquired_maximum.x),std::min(maximum.y,acquired_maximum.y)};
+    }
+    auto filtered=filter_native_region(image,f.target,minimum,maximum,c.maximum_sampling_work);
     unproved|=filtered.work_unproved;if(!filtered.region)return {};
     for(auto&p:points){p.x-=filtered.region->origin.x;p.y-=filtered.region->origin.y;}
     return std::move(filtered.region);
@@ -335,7 +362,7 @@ std::optional<std::vector<Point2d>> mapped_patch_points(Point2d centre, const Ma
                                                         const std::array<double,4>*basis=nullptr) {
     std::vector<Point2d> points;
     const auto r = int(c.patch_radius);
-    const auto margin = double(c.search_radius);
+    const auto margin = c.search_support==NativeSearchSupport::acquired_translations?0.:double(c.search_radius);
     for (int dy = -r; dy <= r; ++dy)
         for (int dx = -r; dx <= r; ++dx) {
             const auto ox=basis?(*basis)[0]*dx+(*basis)[1]*dy:dx*spacing,
@@ -354,8 +381,17 @@ std::optional<std::vector<Point2d>> warped_points(Point2d centre, const Homograp
     return mapped_patch_points(centre, [&](Point2d p) { return project(h, p); }, c, target);
 }
 Search search(const Patch &patch, const FloatImage &target, std::span<const Point2d> points,
-              const NativeImageGeometryConfig &c, std::size_t maximum_radius = 8) {
+              const NativeImageGeometryConfig &c, std::size_t maximum_radius = 8,
+              const NativeTranslationDomain *domain=nullptr) {
     Search out;
+    const auto radius=int(c.search_radius);const auto r=double(radius);
+    out.domain={-r,r,-r,r,0};
+    if(c.search_support==NativeSearchSupport::acquired_translations) {
+        if(!domain)throw std::logic_error("Acquired native search has no geometry-only domain");
+        out.domain=*domain;
+    }
+    const auto observed=[&](Point2d p){return p.x>=out.domain.left&&p.x<=out.domain.right&&
+        p.y>=out.domain.top&&p.y<=out.domain.bottom;};
     std::vector<double> values(patch.values.size()), raw(points.size()), horizontal;
     const auto output_side = std::size_t(std::sqrt(patch.values.size()));
     const auto input_side = output_side + 2 * patch.filter_radius;
@@ -364,6 +400,7 @@ Search search(const Patch &patch, const FloatImage &target, std::span<const Poin
         throw std::logic_error("Native descriptor source/target lattice differs");
     if (patch.filter_radius) horizontal.resize(input_side * output_side);
     const auto cost = [&](Point2d shift) {
+        if(!observed(shift))return infinity;
         double mean = 0;
         for (std::size_t i = 0; i < points.size(); ++i) {
             const auto value = interpolate(target, {points[i].x + shift.x, points[i].y + shift.y});
@@ -390,12 +427,20 @@ Search search(const Patch &patch, const FloatImage &target, std::span<const Poin
     };
     out.predicted = out.best = cost({0, 0});
     std::vector<std::pair<Point2d, double>> coarse;
-    const auto radius = int(c.search_radius);
     // Native bilinear sampling can form a subpixel basin which is NOT a
     // local minimum on the integer lattice. Search the entire bounded window
     // at quarter-pixel spacing before choosing any basin for refinement.
     constexpr std::size_t subdivisions = 4;
-    for (int dy = -radius * int(subdivisions); dy <= radius * int(subdivisions); ++dy)
+    std::size_t grid_columns=0,grid_rows=0;
+    if(out.domain.acquisition_sides) {
+        const auto xs=detail::native_translation_axis(out.domain.left,out.domain.right,c.search_radius,
+                out.domain.acquisition_sides&1,out.domain.acquisition_sides&2),
+            ys=detail::native_translation_axis(out.domain.top,out.domain.bottom,c.search_radius,
+                out.domain.acquisition_sides&4,out.domain.acquisition_sides&8);
+        grid_columns=xs.size();grid_rows=ys.size();
+        for(auto y:ys)for(auto x:xs){const Point2d shift{x,y};const auto value=(x||y)?cost(shift):out.predicted;
+            coarse.push_back({shift,value});if(value<out.best){out.best=value;out.shift=shift;}}
+    }else for (int dy = -radius * int(subdivisions); dy <= radius * int(subdivisions); ++dy)
         for (int dx = -radius * int(subdivisions); dx <= radius * int(subdivisions); ++dx) {
             const Point2d shift{double(dx) / subdivisions, double(dy) / subdivisions};
             const auto value = (dx || dy) ? cost(shift) : out.predicted;
@@ -414,8 +459,10 @@ Search search(const Patch &patch, const FloatImage &target, std::span<const Poin
     std::vector<std::pair<Point2d, double>> refined;
     // Refine EVERY discrete basin. The best integer sample need not lead to
     // the best subpixel minimum (notably on native aliased photograph edges).
-    for (auto index : detail::native_coarse_minimum_indices_bounded(coarse_costs, c.search_radius,
-                                                                    subdivisions, maximum_radius)) {
+    const auto minima_indices=out.domain.acquisition_sides?
+        detail::native_rectangular_minimum_indices(coarse_costs,grid_columns,grid_rows):
+        detail::native_coarse_minimum_indices_bounded(coarse_costs,c.search_radius,subdivisions,maximum_radius);
+    for (auto index : minima_indices) {
         auto candidate = coarse[index];
         for (auto step : {.5, .25, .125})
             for (std::size_t pass = 0; pass < 8; ++pass) {
@@ -426,7 +473,7 @@ Search search(const Patch &patch, const FloatImage &target, std::span<const Poin
                         if (!dx && !dy)
                             continue;
                         const Point2d p{candidate.first.x + dx * step, candidate.first.y + dy * step};
-                        if (std::abs(p.x) > radius || std::abs(p.y) > radius)
+                        if (!observed(p))
                             continue;
                         const auto value = cost(p);
                         if (value < best) {
@@ -448,7 +495,7 @@ Search search(const Patch &patch, const FloatImage &target, std::span<const Poin
             bool improved = false;
             for (double scale = 1; scale >= 1. / 1024; scale *= .5) {
                 const Point2d p{candidate.first.x + scale * step->x, candidate.first.y + scale * step->y};
-                if (std::abs(p.x) > radius || std::abs(p.y) > radius)
+                if (!observed(p))
                     continue;
                 const auto score = cost(p);
                 if (score < candidate.second) {
@@ -471,6 +518,11 @@ Search search(const Patch &patch, const FloatImage &target, std::span<const Poin
     out.second = minima.second;
     out.available = true;
     out.boundary = std::abs(out.shift.x) >= radius - .01 || std::abs(out.shift.y) >= radius - .01;
+    out.acquisition_boundary=((out.domain.acquisition_sides&1)&&out.shift.x<=out.domain.left+.01)||
+        ((out.domain.acquisition_sides&2)&&out.shift.x>=out.domain.right-.01)||
+        ((out.domain.acquisition_sides&4)&&out.shift.y<=out.domain.top+.01)||
+        ((out.domain.acquisition_sides&8)&&out.shift.y>=out.domain.bottom-.01);
+    out.boundary|=out.acquisition_boundary;
     out.unique = minima.unique;
     return out;
 }
@@ -532,17 +584,24 @@ std::size_t cluster(std::span<const std::uint8_t> bad, std::size_t width, std::s
     return largest;
 }
 void validate_config(const NativeImageGeometryConfig &c) {
-    if ((c.query_placement != NativeQueryPlacement::grid_centres && c.query_placement != NativeQueryPlacement::source_harris) ||
-        (c.query_placement == NativeQueryPlacement::source_harris && c.sampling != NativePatchSampling::common_footprint))
+    if ((c.query_placement != NativeQueryPlacement::grid_centres &&
+         !uses_source_harris_queries(c.query_placement)) ||
+        (uses_source_harris_queries(c.query_placement) &&
+         c.sampling != NativePatchSampling::common_footprint))
         throw std::invalid_argument("Native source-Harris queries require the fixed common-footprint audit");
-    if ((c.descriptor != NativePatchDescriptor::pixel_values && c.descriptor != NativePatchDescriptor::gaussian_grid &&
+    if ((c.descriptor != NativePatchDescriptor::pixel_values &&
+         c.descriptor != NativePatchDescriptor::gaussian_grid &&
          c.descriptor != NativePatchDescriptor::colour_window_means) ||
-        (c.descriptor != NativePatchDescriptor::pixel_values && c.sampling != NativePatchSampling::common_footprint) ||
+        (c.descriptor != NativePatchDescriptor::pixel_values &&
+         c.sampling != NativePatchSampling::common_footprint) ||
         !c.colour_window_radius || c.colour_window_radius > 15)
         throw std::invalid_argument("Invalid native descriptor/common-footprint measurement support");
     if((c.sampling!=NativePatchSampling::point && c.sampling!=NativePatchSampling::common_footprint) ||
        !c.maximum_sampling_work || c.maximum_sampling_work>8'000'000)
         throw std::invalid_argument("Invalid native sampling policy/work budget");
+    if((c.search_support!=NativeSearchSupport::full_window&&c.search_support!=NativeSearchSupport::acquired_translations)||
+        (c.search_support==NativeSearchSupport::acquired_translations&&c.sampling!=NativePatchSampling::common_footprint))
+        throw std::invalid_argument("Acquired translation support requires the declared common-footprint operator");
     if (!c.maximum_inverse_iterations || c.maximum_inverse_iterations > 256)
         throw std::invalid_argument("Invalid native nonlinear inverse work budget");
     if (c.channel && *c.channel >= 3)
@@ -675,8 +734,9 @@ measure_native_mapped_points(const RgbImage &source,const RgbImage &target,
             auto points = common ? mapped_patch_points(o.source_point, forward, descriptor_domain, b, 1, &footprint.source_basis)
                                  : mapped_patch_points(o.source_point, forward, c, b);
             std::optional<NativeFilteredRegion> target_region;
+            NativeTranslationDomain forward_domain;
             if (common && points) {
-                target_region = footprint_target(b, footprint, *points, c, unproved_sampling);
+                target_region = footprint_target(b, footprint, *points, c, unproved_sampling,&forward_domain);
                 if (!target_region) points.reset();
             }
             if (!points) {
@@ -684,7 +744,8 @@ measure_native_mapped_points(const RgbImage &source,const RgbImage &target,
                 return;
             }
             o.eligible = true;
-            const auto found = search(*patch, common ? target_region->image : b, *points, c);
+            const auto found = search(*patch, common ? target_region->image : b, *points, c,8,common?&forward_domain:nullptr);
+            if(c.search_support==NativeSearchSupport::acquired_translations)o.forward_search_domain=found.domain;
             if (std::isfinite(found.predicted))
                 o.predicted_distance = std::sqrt(found.predicted);
             if (found.available) {
@@ -703,7 +764,7 @@ measure_native_mapped_points(const RgbImage &source,const RgbImage &target,
                 return;
             }
             if (found.boundary) {
-                o.status = "native_search_exhausted";
+                o.status = found.acquisition_boundary?"native_acquired_search_boundary":"native_search_exhausted";
                 return;
             }
             const auto reverse_footprint = common ? footprint_at(*inverse_reference, o.matched) : NativeFootprintPair{};
@@ -713,8 +774,9 @@ measure_native_mapped_points(const RgbImage &source,const RgbImage &target,
             auto reverse_points = common ? mapped_patch_points(o.matched, backward, descriptor_domain, a, 1, &reverse_footprint.source_basis)
                                          : mapped_patch_points(o.matched, backward, c, a);
             std::optional<NativeFilteredRegion> reverse_region;
+            NativeTranslationDomain backward_domain;
             if (common && target_patch && reverse_points) {
-                reverse_region = footprint_target(a, reverse_footprint, *reverse_points, c, unproved_sampling);
+                reverse_region = footprint_target(a, reverse_footprint, *reverse_points, c, unproved_sampling,&backward_domain);
                 if (!reverse_region) reverse_points.reset();
             }
             if (!target_patch || target_patch->deviation < c.minimum_stddev ||
@@ -722,7 +784,8 @@ measure_native_mapped_points(const RgbImage &source,const RgbImage &target,
                 o.status = "reverse_patch_unobservable";
                 return;
             }
-            const auto reverse = search(*target_patch, common ? reverse_region->image : a, *reverse_points, c);
+            const auto reverse = search(*target_patch, common ? reverse_region->image : a, *reverse_points, c,8,common?&backward_domain:nullptr);
+            if(c.search_support==NativeSearchSupport::acquired_translations)o.backward_search_domain=reverse.domain;
             if (reverse.available) {
                 o.backward_distance = std::sqrt(reverse.best);
                 o.returned = {returned_prediction->x + reverse.shift.x,
@@ -733,7 +796,8 @@ measure_native_mapped_points(const RgbImage &source,const RgbImage &target,
             }
             if (!reverse.available || o.backward_distance > c.maximum_patch_distance || !reverse.unique ||
                 reverse.boundary) {
-                o.status = "reverse_match_failed_or_ambiguous";
+                o.status = reverse.available&&o.backward_distance<=c.maximum_patch_distance&&reverse.unique&&reverse.acquisition_boundary?
+                    "reverse_acquired_search_boundary":"reverse_match_failed_or_ambiguous";
                 return;
             }
             if (o.roundtrip > c.maximum_roundtrip) {
@@ -931,7 +995,8 @@ NativeImageGeometryAudit audit_native_image_geometry(
     std::span<const NativeGeometryPair> input_pairs, const NativeImageGeometryConfig &input_config,
     const std::function<void(std::size_t, std::size_t)> &progress,
     std::span<const std::optional<LocalDeformation>> deformations, std::span<const ForwardSourceMesh> meshes,
-    std::span<const Homography> sampling_reference, std::span<const RotationCamera> cameras) {
+    std::span<const Homography> sampling_reference, std::span<const RotationCamera> cameras,
+    std::span<const ProjectiveLensSource> projective_lenses) {
     const auto c = input_config;
     validate_config(c);
     auto descriptor_domain = c;
@@ -966,6 +1031,14 @@ NativeImageGeometryAudit audit_native_image_geometry(
                 throw std::invalid_argument("Camera audit sensor and original RGB dimensions differ");
         }
     }
+    if (!projective_lenses.empty()) {
+        if (projective_lenses.size()!=images.size() || !cameras.empty() || !meshes.empty() || !deformations.empty())
+            throw std::invalid_argument("Projective lens audit needs one unambiguous source map");
+        for (std::size_t f=0;f<images.size();++f)
+            if(projective_lenses[f].width()!=images[f].width || projective_lenses[f].height()!=images[f].height ||
+               projective_lenses[f].homography()!=poses[f] || !projective_lenses[f].certificate().injective)
+                throw std::invalid_argument("Projective lens native source/context is unproved");
+    }
     NativeImageGeometryAudit out;
     out.columns = c.columns;
     out.rows = c.rows;
@@ -981,6 +1054,10 @@ NativeImageGeometryAudit audit_native_image_geometry(
     } else if(!sampling_reference.empty())throw std::invalid_argument("Point audit has no footprint sampling reference");
     out.source_meshes.assign(meshes.begin(), meshes.end());
     out.source_cameras.assign(cameras.begin(), cameras.end());
+    for (const auto &camera : cameras)
+        out.source_camera_fingerprints.push_back(rotation_camera_fingerprint(camera));
+    out.source_projective_lenses.assign(projective_lenses.begin(),projective_lenses.end());
+    for(const auto &source:projective_lenses)out.source_projective_lens_fingerprints.push_back(projective_lens_fingerprint(source));
     for (const auto &field : deformations)
         if (field)
             (void)local_displacement(*field, {.5, .5});
@@ -1015,10 +1092,12 @@ NativeImageGeometryAudit audit_native_image_geometry(
     // Freeze every source cell before any pair measurement or callback. Use
     // the established detector's response, never the binary NMS strength mask.
     std::vector<std::vector<std::optional<Point2d>>> queries;
-    if (c.query_placement == NativeQueryPlacement::source_harris) {
+    if (uses_source_harris_queries(c.query_placement)) {
         for (const auto &image : gray) {
             const HarrisConfig detector;
             auto suppression = NmsConfig{};
+            if (c.query_placement == NativeQueryPlacement::source_harris_positive)
+                suppression.relative_threshold = 0;
             suppression.border = std::max(suppression.border, harris_support_border(detector));
             const auto maps = harris_response(image, detector);
             const auto maxima = suppress_nonmaxima(maps.response, suppression);
@@ -1027,7 +1106,8 @@ NativeImageGeometryAudit audit_native_image_geometry(
             for (std::size_t y = 0; y < image.height(); ++y)
                 for (std::size_t x = 0; x < image.width(); ++x) {
                     const auto index = y * image.width() + x;
-                    if (!(maxima.local_maxima.pixels()[index] > 0)) continue;
+                    if (!(maxima.local_maxima.pixels()[index] > 0))
+                        continue;
                     const auto cell = std::min(c.rows - 1, y * c.rows / image.height()) * c.columns +
                                       std::min(c.columns - 1, x * c.columns / image.width());
                     if (maps.response.pixels()[index] > strength[cell]) {
@@ -1072,6 +1152,9 @@ NativeImageGeometryAudit audit_native_image_geometry(
             sampling_models={*h,*back};
         }
         std::vector<double> drifts;
+        std::optional<ProjectiveLensPair> lens_pair;
+        if(!out.source_projective_lenses.empty())
+            lens_pair.emplace(out.source_projective_lenses[pair.first],out.source_projective_lenses[pair.second]);
         std::array<std::vector<Point2d>, 2> hulls;
         for (std::size_t direction = 0; direction < 2; ++direction) {
             const auto from = direction ? pair.second : pair.first, to = direction ? pair.first : pair.second;
@@ -1083,8 +1166,8 @@ NativeImageGeometryAudit audit_native_image_geometry(
             const auto *target_field = out.source_deformations.empty() || !out.source_deformations[to]
                                            ? nullptr
                                            : &*out.source_deformations[to];
-            const bool nonlinear =
-                source_field || target_field || !out.source_meshes.empty() || !out.source_cameras.empty();
+            const bool nonlinear = source_field || target_field || !out.source_meshes.empty() ||
+                                   !out.source_cameras.empty() || lens_pair.has_value();
             std::vector<std::uint8_t> bad(c.columns * c.rows);
             for (std::size_t y = 0; y < c.rows; ++y)
                 for (std::size_t x = 0; x < c.columns; ++x) {
@@ -1109,8 +1192,17 @@ NativeImageGeometryAudit audit_native_image_geometry(
                     bool unproved_sampling = false;
                     bool outside_mesh_target = false;
                     bool outside_camera_target = false;
+                    bool outside_projective_target = false;
                     const auto map = [&](const Homography &model, std::size_t a, std::size_t b,
                                          const LocalDeformation *fa, const LocalDeformation *fb, Point2d p) {
+                        if (lens_pair) {
+                            try {
+                                const auto q=a==pair.first?lens_pair->forward(p):lens_pair->backward(p);
+                                outside_projective_target|=!q.has_value();return q;
+                            } catch(const std::runtime_error &) {
+                                unproved_mapping=true;return std::optional<Point2d>{};
+                            }
+                        }
                         if (!out.source_cameras.empty()) {
                             const auto ray = out.source_cameras[a].original_direction(p);
                             const auto q =
@@ -1159,8 +1251,9 @@ NativeImageGeometryAudit audit_native_image_geometry(
                                                 ? mapped_patch_points(o.source_point, forward, c, gray[to])
                                                 : warped_points(o.source_point, h, c, gray[to]);
                         std::optional<NativeFilteredRegion> target_region;
+                        NativeTranslationDomain forward_domain;
                         if(common && points) {
-                            target_region=footprint_target(gray[to],footprint,*points,c,unproved_sampling);
+                            target_region=footprint_target(gray[to],footprint,*points,c,unproved_sampling,&forward_domain);
                             if(!target_region)points.reset();
                         }
                         if (!points)
@@ -1169,7 +1262,8 @@ NativeImageGeometryAudit audit_native_image_geometry(
                             o.eligible = true;
                             ++audit.eligible;
                             ++audit.eligible_direction[direction];
-                            const auto found = search(*patch, common?target_region->image:gray[to], *points, c);
+                            const auto found = search(*patch, common?target_region->image:gray[to], *points, c,8,common?&forward_domain:nullptr);
+                            if(c.search_support==NativeSearchSupport::acquired_translations)o.forward_search_domain=found.domain;
                             if (std::isfinite(found.predicted))
                                 o.predicted_distance = std::sqrt(found.predicted);
                             if (found.available) {
@@ -1184,7 +1278,7 @@ NativeImageGeometryAudit audit_native_image_geometry(
                             else if (!found.unique)
                                 o.status = "ambiguous_local_match";
                             else if (found.boundary)
-                                o.status = "native_search_exhausted";
+                                o.status = found.acquisition_boundary?"native_acquired_search_boundary":"native_search_exhausted";
                             else {
                                 const auto reverse_footprint=common?footprint_at(sampling_models[1-direction],o.matched):NativeFootprintPair{};
                                 const auto target_patch = common?footprint_source_patch(gray[to],o.matched,reverse_footprint,c,unproved_sampling):source_patch(gray[to], o.matched, c);
@@ -1194,8 +1288,9 @@ NativeImageGeometryAudit audit_native_image_geometry(
                                     nonlinear ? mapped_patch_points(o.matched, backward, c, gray[from])
                                               : warped_points(o.matched, back, c, gray[from]);
                                 std::optional<NativeFilteredRegion> reverse_region;
+                                NativeTranslationDomain backward_domain;
                                 if(common && target_patch && reverse_points) {
-                                    reverse_region=footprint_target(gray[from],reverse_footprint,*reverse_points,c,unproved_sampling);
+                                    reverse_region=footprint_target(gray[from],reverse_footprint,*reverse_points,c,unproved_sampling,&backward_domain);
                                     if(!reverse_region)reverse_points.reset();
                                 }
                                 if (!target_patch || target_patch->deviation < c.minimum_stddev ||
@@ -1204,7 +1299,8 @@ NativeImageGeometryAudit audit_native_image_geometry(
                                     o.status = "reverse_patch_unobservable";
                                 else {
                                     const auto reverse =
-                                        search(*target_patch, common?reverse_region->image:gray[from], *reverse_points, c);
+                                        search(*target_patch, common?reverse_region->image:gray[from], *reverse_points, c,8,common?&backward_domain:nullptr);
+                                    if(c.search_support==NativeSearchSupport::acquired_translations)o.backward_search_domain=reverse.domain;
                                     if (reverse.available) {
                                         o.backward_distance = std::sqrt(reverse.best);
                                         o.returned = {returned_prediction->x + reverse.shift.x,
@@ -1217,7 +1313,8 @@ NativeImageGeometryAudit audit_native_image_geometry(
                                     if (!reverse.available ||
                                         o.backward_distance > c.maximum_patch_distance || !reverse.unique ||
                                         reverse.boundary)
-                                        o.status = "reverse_match_failed_or_ambiguous";
+                                        o.status = reverse.available&&o.backward_distance<=c.maximum_patch_distance&&reverse.unique&&reverse.acquisition_boundary?
+                                            "reverse_acquired_search_boundary":"reverse_match_failed_or_ambiguous";
                                     else if (o.roundtrip > c.maximum_roundtrip)
                                         o.status = "native_roundtrip_failed";
                                     else {
@@ -1242,6 +1339,9 @@ NativeImageGeometryAudit audit_native_image_geometry(
                     if (!out.source_cameras.empty() && !predicted) {
                         unproved_sampling = false;
                         o.status = "outside_camera_target_support";
+                    }
+                    if(lens_pair && !predicted && outside_projective_target && !unproved_mapping) {
+                        unproved_sampling=false;o.status="outside_projective_lens_target_support";
                     }
                     if (unproved_mapping) {
                         ++audit.unproved_mappings;
@@ -1311,6 +1411,9 @@ NativeImageGeometryAudit audit_native_image_geometry(
         throw std::runtime_error("Frozen native sampling reference changed during audit");
     if (!std::equal(cameras.begin(), cameras.end(), out.source_cameras.begin()))
         throw std::runtime_error("Native physical cameras changed during image audit");
+    for(std::size_t f=0;f<projective_lenses.size();++f)
+        if(projective_lens_fingerprint(projective_lenses[f])!=out.source_projective_lens_fingerprints[f])
+            throw std::runtime_error("Native projective lens maps changed during image audit");
     for (std::size_t i = 0; i < deformations.size(); ++i) {
         const auto &before =
             out.source_deformations.empty() ? std::optional<LocalDeformation>{} : out.source_deformations[i];
@@ -1331,5 +1434,19 @@ NativeImageGeometryAudit audit_native_image_geometry(
     }
     out.processing_completed = true;
     return out;
+}
+bool native_camera_snapshot_matches(const NativeImageGeometryAudit &audit) {
+    if (audit.source_cameras.size() != audit.source_camera_fingerprints.size())
+        return false;
+    for (std::size_t f = 0; f < audit.source_cameras.size(); ++f)
+        if (rotation_camera_fingerprint(audit.source_cameras[f]) != audit.source_camera_fingerprints[f])
+            return false;
+    return true;
+}
+bool native_projective_lens_snapshot_matches(const NativeImageGeometryAudit &audit) {
+    if(audit.source_projective_lenses.size()!=audit.source_projective_lens_fingerprints.size())return false;
+    for(std::size_t f=0;f<audit.source_projective_lenses.size();++f)
+        if(projective_lens_fingerprint(audit.source_projective_lenses[f])!=audit.source_projective_lens_fingerprints[f])return false;
+    return true;
 }
 } // namespace panorama

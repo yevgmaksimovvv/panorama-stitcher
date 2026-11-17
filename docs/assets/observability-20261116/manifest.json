@@ -1,0 +1,56 @@
+{
+  "generated_at": "2026-11-16T20:00:21Z",
+  "role": "source-cell evidence and independent verification; no final panorama certification",
+  "assets": [
+    {
+      "file": "graf-landmark-map.png",
+      "source": "artifacts/point3-observability-20261116/graf-cell-review/scene-geometry/planar-landmark-review.png",
+      "sha256": "77449cadb623a25c5bb3793dc232212fc1348638e32b73d763818644fdcb1de0"
+    },
+    {
+      "file": "graf-original-query-check.png",
+      "source": "artifacts/point3-observability-20261116/graf-reference-diagnostic/native-query-map.png",
+      "sha256": "bb4dbcb3b7fc8b3ab2402e40e6534748e569fd97b41361f2d42ab25cdcc3b248"
+    },
+    {
+      "file": "graf-independent-patches.json",
+      "source": "artifacts/point3-observability-20261116/graf-independent-patches-complete.json",
+      "sha256": "5d9de8ced290c474d4d59f117332bcace8a2cb0f8e5ad9c1520d04c90b9e334e"
+    },
+    {
+      "file": "graf-independent-preview.json",
+      "source": "artifacts/point3-observability-20261116/graf-independent-preview.json",
+      "sha256": "44aa57c6fa5b0aa94e485c9a35daa82214f1b5548416642fc6029263f9ff41bb"
+    },
+    {
+      "file": "oracle-negative-controls.json",
+      "source": "artifacts/point3-observability-20261116/oracle-negative-controls.json",
+      "sha256": "aff44fbcaba6e1c64c3391990047ed57f598f87a2419370e7f7abc1f16266295"
+    },
+    {
+      "file": "reference-binding.csv",
+      "source": "artifacts/point3-observability-20261116/graf-reference-bound/reference-binding.csv",
+      "sha256": "082c3462ab374a1979c8cbd1c247647b8d282cfc3d581bda20cbc8bb78d71421"
+    },
+    {
+      "file": "reference-role.json",
+      "source": "artifacts/point3-observability-20261116/graf-reference-bound/EVALUATION-ONLY.json",
+      "sha256": "f152d81450da73f01f64b1133c9303d494e63b22686d842bcdf7942d9fce8d5c"
+    },
+    {
+      "file": "graf-reference-pairs.csv",
+      "source": "artifacts/point3-observability-20261116/graf-reference-bound/pairs.csv",
+      "sha256": "437a9c92a8fe3f275037dc1f23558004d7b373d9e84bb8d81eb65998c253eb84"
+    },
+    {
+      "file": "graf-selected-pairs.csv",
+      "source": "artifacts/point3-observability-20261116/graf-cell-review/scene-geometry/native-audit/pairs.csv",
+      "sha256": "e458bd9c8c6bd1f90a3bcda267545d1d632516e34261c86c8f364923eece655a"
+    },
+    {
+      "file": "validation.json",
+      "source": "artifacts/point3-observability-20261116/validation.json",
+      "sha256": "912725084a52318d784670bf311b9520a88eead3be1c86e451f6f1bef37615fc"
+    }
+  ]
+}

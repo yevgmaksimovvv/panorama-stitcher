@@ -57,8 +57,8 @@ inline std::string quote(const std::string &s) {
     return out + '"';
 }
 using Table = std::vector<std::vector<std::string>>;
-inline Table csv(const fs::path &p, std::size_t columns) {
-    require(fs::file_size(p) < 1'000'000, "Oversize native probe metadata");
+inline Table csv(const fs::path &p, std::size_t columns, std::uintmax_t maximum_bytes = 1'000'000) {
+    require(fs::file_size(p) < maximum_bytes, "Oversize native probe metadata");
     std::ifstream in(p);
     std::string line;
     require(bool(std::getline(in, line)) && row(line).size() == columns, "Invalid native probe CSV header");
@@ -70,6 +70,22 @@ inline Table csv(const fs::path &p, std::size_t columns) {
     }
     require(!in.bad(), "Native probe metadata read failed");
     return out;
+}
+struct CameraTable {
+    Table rows;
+    bool division = false;
+};
+inline CameraTable camera_csv(const fs::path &p, std::size_t pinhole_columns) {
+    std::ifstream input(p);
+    std::string header;
+    require(bool(std::getline(input, header)), "Missing camera CSV header");
+    const auto fields = row(header);
+    const bool division = fields.size() == pinhole_columns + 2;
+    require(fields.size() == pinhole_columns ||
+                (division && fields[pinhole_columns] == "division_coefficient" &&
+                 fields[pinhole_columns + 1] == "division_radius_squared"),
+            "Unknown camera sensor-model schema");
+    return {csv(p, fields.size()), division};
 }
 inline double number(const std::string &s) {
     std::size_t n = 0;

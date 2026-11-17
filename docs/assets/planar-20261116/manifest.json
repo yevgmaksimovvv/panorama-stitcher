@@ -1,0 +1,90 @@
+{
+  "generator": "own C++20 source model, fitting, interval certificates, scene selection, independent verifiers and raster evidence",
+  "model_reference": "https://openaccess.thecvf.com/content_cvpr_2015/papers/Kukelova_Radial_Distortion_Homography_2015_CVPR_paper.pdf",
+  "method": "Own nonlinear joint source homographies and division coefficients, not the paper minimal solver",
+  "preview": "Exact parametric inverse, nearest source pixels, conservative whole-source boundary bounds, downscaled diagnostic only; no colour or seam certification",
+  "source": "Oxford/VGG Graf photographs; sources and license notes remain in data/series/manifest.json",
+  "original_eval_homographies_loaded": false,
+  "rgb_acceptance_thresholds_changed": false,
+  "panorama_publication_permitted": false,
+  "files": [
+    {
+      "path": "graf-planar-review.png",
+      "source": "/Users/dmitrijvikulov/Visual_Code_Prjcts/panorama-stitcher/artifacts/point3-planar-20261116/graf-complete-review/scene-geometry/planar-review.png",
+      "bytes": 1096873,
+      "sha256": "95116c108623c5619bb509415ee92d343982510be97d5dc7d354c1c799eaa8ee"
+    },
+    {
+      "path": "graf-native-map.png",
+      "source": "/Users/dmitrijvikulov/Visual_Code_Prjcts/panorama-stitcher/artifacts/point3-planar-20261116/graf-native-map/native-query-map.png",
+      "bytes": 2359178,
+      "sha256": "10b57c3479f8ee1e9cc27f2d85d93767256cc5ff4777eabe7d8d1dc3df3607b3"
+    },
+    {
+      "path": "graf-scene-choice.json",
+      "source": "/Users/dmitrijvikulov/Visual_Code_Prjcts/panorama-stitcher/artifacts/point3-planar-20261116/graf-complete-review/scene-geometry/selection/metrics.json",
+      "bytes": 337,
+      "sha256": "a411aff0e523a6b5e0d101900423c57c183fbd061dbed0bbd84590548be558ff"
+    },
+    {
+      "path": "graf-scene-scores.csv",
+      "source": "/Users/dmitrijvikulov/Visual_Code_Prjcts/panorama-stitcher/artifacts/point3-planar-20261116/graf-complete-review/scene-geometry/selection/family-scores.csv",
+      "bytes": 250,
+      "sha256": "73e6283b6c4ec463ea5e36710fbcf4698fee45ba523eedbeb9916b6b149db9a9"
+    },
+    {
+      "path": "graf-native-pairs.csv",
+      "source": "/Users/dmitrijvikulov/Visual_Code_Prjcts/panorama-stitcher/artifacts/point3-planar-20261116/graf-complete-review/scene-geometry/native-audit/pairs.csv",
+      "bytes": 2686,
+      "sha256": "e458bd9c8c6bd1f90a3bcda267545d1d632516e34261c86c8f364923eece655a"
+    },
+    {
+      "path": "graf-source-maps.csv",
+      "source": "/Users/dmitrijvikulov/Visual_Code_Prjcts/panorama-stitcher/artifacts/point3-planar-20261116/graf-complete-review/scene-geometry/native-audit/source-projective-lenses.csv",
+      "bytes": 1893,
+      "sha256": "bbc544eace583fe4c0bcc742448e4a058b2c8c670b3ec71b7839ba219a868b43"
+    },
+    {
+      "path": "graf-independent-cv.json",
+      "source": "/Users/dmitrijvikulov/Visual_Code_Prjcts/panorama-stitcher/artifacts/point3-planar-20261116/graf-independent-cv/verification.json",
+      "bytes": 302,
+      "sha256": "6d5e63e9ed45e594304ac437c3abde2ca31acdcf05db2ef6e863d2b5dd40af20"
+    },
+    {
+      "path": "graf-independent-native.json",
+      "source": "/Users/dmitrijvikulov/Visual_Code_Prjcts/panorama-stitcher/artifacts/point3-planar-20261116/graf-independent-native/verification.json",
+      "bytes": 417,
+      "sha256": "f6ffda7a8c7d912b151b4d58d3aada3ffa4fc450d54a94013e1e6b008674a1a3"
+    },
+    {
+      "path": "preview.json",
+      "source": "/Users/dmitrijvikulov/Visual_Code_Prjcts/panorama-stitcher/artifacts/point3-planar-20261116/graf-complete-review/scene-geometry/preview.json",
+      "bytes": 322,
+      "sha256": "2e65b26f003dd623d900c2c84bac7e449332311ed79917ecaf2a89827254b61c"
+    },
+    {
+      "path": "plain-fit.json",
+      "source": "/Users/dmitrijvikulov/Visual_Code_Prjcts/panorama-stitcher/artifacts/point3-planar-20261116/graf-plain/model.json",
+      "bytes": 397,
+      "sha256": "83f94d94b44c47c37ed8a1d3d2820fe7114da7eda2f738f2b6f2e0bf1528755a"
+    },
+    {
+      "path": "division-fit.json",
+      "source": "/Users/dmitrijvikulov/Visual_Code_Prjcts/panorama-stitcher/artifacts/point3-planar-20261116/graf-lens/model.json",
+      "bytes": 396,
+      "sha256": "b8580bac56fc3c4095f17446092563430dc2767e40b3fa8b4fd67a059f622fb4"
+    },
+    {
+      "path": "failure-breakdown.json",
+      "source": "summary of retained C++ native observation ledger; metadata counting only",
+      "bytes": 519,
+      "sha256": "d3dc12201f921a3aec4ab10c32fd73cd82e183eb4e443451938e5f1c83064c11"
+    },
+    {
+      "path": "validation.json",
+      "source": "completed build/test logs and independent C++ proof outputs;groups overlap",
+      "bytes": 2474,
+      "sha256": "9a58042998b7ab823a06eebb056d8024e03241beee7187ff22023d3037a33c2c"
+    }
+  ]
+}

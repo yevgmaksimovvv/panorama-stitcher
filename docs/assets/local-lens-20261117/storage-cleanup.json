@@ -1,0 +1,135 @@
+{
+  "at": "2026-11-16T22:04:30Z",
+  "scope": "regenerable CTest image/float-map outputs only",
+  "source_photos_or_weights_deleted": false,
+  "archives_created": false,
+  "directories": [
+    {
+      "path": "build/release/regional-runtime-evidence",
+      "files": 330,
+      "bytes": 334454755
+    },
+    {
+      "path": "build/release/alignment-real",
+      "files": 282,
+      "bytes": 332940127
+    },
+    {
+      "path": "build/release/source-quality-evidence",
+      "files": 192,
+      "bytes": 305293728
+    },
+    {
+      "path": "build/release/quality-evidence",
+      "files": 403,
+      "bytes": 229041492
+    },
+    {
+      "path": "build/release/photometry-evidence",
+      "files": 465,
+      "bytes": 173902650
+    },
+    {
+      "path": "build/release/regions-evidence",
+      "files": 103,
+      "bytes": 154681768
+    },
+    {
+      "path": "build/release/series-graph-evidence",
+      "files": 213,
+      "bytes": 391020913
+    },
+    {
+      "path": "build/debug/adaptive-evidence",
+      "files": 1074,
+      "bytes": 620467067
+    },
+    {
+      "path": "build/debug/regional-composition-evidence",
+      "files": 838,
+      "bytes": 986402745
+    },
+    {
+      "path": "build/debug/regional-runtime-evidence",
+      "files": 567,
+      "bytes": 596322674
+    },
+    {
+      "path": "build/debug/alignment-real",
+      "files": 282,
+      "bytes": 332940127
+    },
+    {
+      "path": "build/debug/source-quality-evidence",
+      "files": 192,
+      "bytes": 305462311
+    },
+    {
+      "path": "build/debug/quality-evidence",
+      "files": 403,
+      "bytes": 229041492
+    },
+    {
+      "path": "build/debug/photometry-evidence",
+      "files": 460,
+      "bytes": 170394028
+    },
+    {
+      "path": "build/debug/regions-evidence",
+      "files": 22,
+      "bytes": 35379937
+    },
+    {
+      "path": "build/debug/series-graph-evidence",
+      "files": 3,
+      "bytes": 6951746
+    },
+    {
+      "path": "build/asan/adaptive-evidence",
+      "files": 2138,
+      "bytes": 1220470499
+    },
+    {
+      "path": "build/asan/regional-composition-evidence",
+      "files": 838,
+      "bytes": 986402745
+    },
+    {
+      "path": "build/asan/regional-runtime-evidence",
+      "files": 567,
+      "bytes": 596322674
+    },
+    {
+      "path": "build/asan/alignment-real",
+      "files": 282,
+      "bytes": 332940127
+    },
+    {
+      "path": "build/asan/source-quality-evidence",
+      "files": 192,
+      "bytes": 305462311
+    },
+    {
+      "path": "build/asan/quality-evidence",
+      "files": 403,
+      "bytes": 229041492
+    },
+    {
+      "path": "build/asan/photometry-evidence",
+      "files": 460,
+      "bytes": 170394028
+    },
+    {
+      "path": "build/asan/regions-evidence",
+      "files": 22,
+      "bytes": 35379937
+    },
+    {
+      "path": "build/asan/series-graph-evidence",
+      "files": 3,
+      "bytes": 6951746
+    }
+  ],
+  "files": 10734,
+  "freed_bytes": 9088063119
+}

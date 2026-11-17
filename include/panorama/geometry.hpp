@@ -17,6 +17,7 @@ struct PointPair {
 };
 using Homography = std::array<double, 9>;
 inline constexpr Homography identity_homography{1, 0, 0, 0, 1, 0, 0, 0, 1};
+inline constexpr double projective_relative_projection_limit = 1e-12;
 
 std::optional<Point2d> project(const Homography &h, Point2d point);
 std::optional<Homography> invert_homography(const Homography &h);

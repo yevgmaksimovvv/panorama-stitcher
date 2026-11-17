@@ -6,15 +6,28 @@
 
 namespace panorama {
 struct SeriesMeshRegistrationConfig {
-    NativeFeatureConfig features;
+    NativeFeatureConfig features = [] {
+        NativeFeatureConfig c;
+        // Allocate the existing per-source spatial budget before matching,
+        // without starving weak cells by the global response peak.
+        c.nms.relative_threshold = 0;
+        return c;
+    }();
     LocalProjectiveConfig model;
-    NativeMeshConstructionConfig mesh;
+    NativeMeshConstructionConfig mesh = [] {
+        NativeMeshConstructionConfig c;
+        // The image-derived H is only a numerical initial value. Every source
+        // node still solves the full local model at the unchanged grid/tolerance.
+        c.warm_start = NativeMeshWarmStart::global_projective;
+        return c;
+    }();
     NativeImageGeometryConfig audit = [] {
         NativeImageGeometryConfig c;
         c.sampling = NativePatchSampling::common_footprint;
         c.descriptor = NativePatchDescriptor::gaussian_grid;
-        c.query_placement = NativeQueryPlacement::source_harris;
+        c.query_placement = NativeQueryPlacement::source_harris_positive;
         c.maximum_inverse_iterations = 256;
+        c.search_support=NativeSearchSupport::acquired_translations;
         return c;
     }();
     bool propose_local_mesh = true; // Explicit global-model experiment; quality gates are unchanged.
@@ -39,8 +52,8 @@ void validate_series_mesh_registration_config(const SeriesMeshRegistrationConfig
 // A shared global bundle is checked before a spatial mesh. Every proposal
 // retains the original measured targets; complex fields also need both the
 // cumulative and incremental guards. Construction alone does not adopt a mesh.
-SeriesMeshRegistration register_series_source_meshes(
-    std::span<const RgbImage> originals, const SeriesPipelineResult &initial,
-    const SeriesMeshRegistrationConfig &config = {},
-    const SeriesPipelineCallback &progress = {});
+SeriesMeshRegistration register_series_source_meshes(std::span<const RgbImage> originals,
+                                                     const SeriesPipelineResult &initial,
+                                                     const SeriesMeshRegistrationConfig &config = {},
+                                                     const SeriesPipelineCallback &progress = {});
 } // namespace panorama

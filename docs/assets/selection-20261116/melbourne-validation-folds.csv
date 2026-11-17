@@ -1,0 +1,7 @@
+family,fold,qualified,training_observations,validation_observations,validation_tracks,starts,selected_start,rank,parameters,training_cost,validation_loss,status
+pinhole,0,1,366,266,162,2,1,25,25,72.704285536368744,1.5682996458240386,qualified_out_of_fit_camera_validation
+pinhole,1,1,458,174,143,2,1,25,25,88.259540834849361,1.5518692835565304,qualified_out_of_fit_camera_validation
+pinhole,2,1,440,192,134,2,1,25,25,90.706884845098372,1.4780391675547009,qualified_out_of_fit_camera_validation
+division,0,1,366,266,162,2,1,32,32,69.855855415427115,1.4621308084426334,qualified_out_of_fit_camera_validation
+division,1,1,458,174,143,2,1,32,32,83.126589209432254,1.4728275208886976,qualified_out_of_fit_camera_validation
+division,2,1,440,192,134,2,1,32,32,82.664678992879217,1.4468120104499362,qualified_out_of_fit_camera_validation

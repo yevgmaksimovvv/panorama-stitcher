@@ -115,8 +115,8 @@ NativeFilterResult filter_native_region(const FloatImage &raw, const NativeFootp
         return out;
     }
     const auto x0 = std::size_t(std::floor(low.x)), y0 = std::size_t(std::floor(low.y)),
-               x1 = std::min(raw.width() - 1, std::size_t(std::floor(high.x)) + 1),
-               y1 = std::min(raw.height() - 1, std::size_t(std::floor(high.y)) + 1);
+               x1 = std::size_t(std::ceil(high.x)),
+               y1 = std::size_t(std::ceil(high.y));
     if (static_cast<long long>(x0) + k.min_x < 0 || static_cast<long long>(y0) + k.min_y < 0 ||
         static_cast<long long>(x1) + k.max_x >= static_cast<long long>(raw.width()) ||
         static_cast<long long>(y1) + k.max_y >= static_cast<long long>(raw.height())) {

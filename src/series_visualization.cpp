@@ -2,6 +2,7 @@
 #include "panorama/detail/raster_canvas.hpp"
 #include "panorama/match_visualization.hpp"
 #include "panorama/series_canvas.hpp"
+#include "panorama/series_refinement.hpp"
 #include <algorithm>
 #include <cmath>
 #include <fstream>
@@ -235,6 +236,30 @@ std::optional<Homography> model(std::span<const Homography> poses, const SeriesE
     return inverse ? multiply_homographies(*inverse, poses[edge.source]) : std::nullopt;
 }
 void write_pair_attempts(const std::filesystem::path &path, const SeriesAlignment &alignment) {
+    std::ofstream selection(path.parent_path() / "feature-selection.csv");
+    selection << std::setprecision(17)
+              << "edge,source,target,attempt,side,level,scale,policy,candidates,local_maxima,selected,"
+                 "descriptors,peak,proposal_threshold,selection_node_visits\n";
+    for (std::size_t e = 0; e < alignment.pairs.size(); ++e)
+        for (std::size_t i = 0; i < alignment.pairs[e].attempts.size(); ++i) {
+            const auto &a = alignment.pairs[e].attempts[i].alignment;
+            for (unsigned side = 0; side < 2; ++side) {
+                const auto &f = side ? a.right : a.left;
+                for (std::size_t l = 0; l < f.pyramid.size(); ++l) {
+                    const auto &p = f.pyramid[l];
+                    selection << e << ',' << alignment.edges.at(e).source << ','
+                              << alignment.edges.at(e).target << ',' << i << ',' << side << ',' << l << ','
+                              << p.scale << ','
+                              << (f.selection == OrientedSelection::adaptive_spatial
+                                      ? "anms_raw_harris_9_over10"
+                                      : "strongest_raw_harris")
+                              << ',' << p.candidates << ',' << p.local_maxima << ',' << p.detections << ','
+                              << p.descriptors << ',' << p.positive_peak << ',' << p.selection_threshold
+                              << ',' << p.selection_node_visits << '\n';
+                }
+            }
+        }
+    finish(selection);
     std::ofstream out(path);
     const auto csv = [&](std::string_view text) {
         out << '"';
@@ -328,6 +353,14 @@ void write_series_geometry(const std::filesystem::path &output, std::span<const 
             throw std::invalid_argument("Invalid diagnostic series edge");
     std::filesystem::create_directories(output / "pairs");
     write_pair_attempts(output / "pair-attempts.csv", run.initial);
+    // Export the actual selected RANSAC inliers separately from the common
+    // diagnostic claims. This is fitting provenance, not native RGB evidence.
+    std::ofstream fitting(output / "coarse-fitting.csv");
+    fitting << std::setprecision(17) << "source,target,sx,sy,tx,ty,weight\n";
+    for (const auto &m : collect_series_fit_matches(run.initial))
+        fitting << m.source << ',' << m.target << ',' << m.points.left.x << ',' << m.points.left.y << ','
+                << m.points.right.x << ',' << m.points.right.y << ',' << m.weight << '\n';
+    finish(fitting);
     SeriesCanvasPreview preview;
     preview.status = "geometry_not_supported";
     if (run.geometry_supported && run.diagnostic_poses.size() == n)

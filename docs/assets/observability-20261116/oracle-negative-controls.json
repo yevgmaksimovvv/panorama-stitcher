@@ -1,0 +1,30 @@
+{
+  "verification_executable": "own C++20 independent common-patch oracle",
+  "driver_scope": "metadata corruption and subprocess orchestration only",
+  "controls": {
+    "distance": {
+      "rejected": true,
+      "reason": "Saved patch distance differs from independent raw-RGB aperture/Gaussian oracle"
+    },
+    "lost_query": {
+      "rejected": true,
+      "reason": "Common oracle source query was lost, duplicated or reordered"
+    },
+    "repeated_query": {
+      "rejected": true,
+      "reason": "Common oracle source query was lost, duplicated or reordered"
+    },
+    "source_identity": {
+      "rejected": true,
+      "reason": "Common oracle source RGB changed"
+    },
+    "operator_version": {
+      "rejected": true,
+      "reason": "Independent oracle only certifies the declared fixed sigma1 common-footprint operator"
+    },
+    "model": {
+      "rejected": true,
+      "reason": "Saved patch distance differs from independent raw-RGB aperture/Gaussian oracle"
+    }
+  }
+}

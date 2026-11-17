@@ -1,4 +1,5 @@
 #include "panorama/local_projective_model.hpp"
+#include "panorama/detail/fixed_point_iteration.hpp"
 #include "panorama/series_graph.hpp"
 #include <algorithm>
 #include <cmath>
@@ -101,7 +102,8 @@ LocalProjectiveEstimate LocalProjectiveModel::estimate(Point2d query) const {
 }
 LocalProjectivePair LocalProjectiveModel::map_pair(std::size_t source, std::size_t target, Point2d p,
                                                    std::size_t maximum_iterations, double tolerance,
-                                                   std::optional<Point2d> initial_reference) const {
+                                                   std::optional<Point2d> initial_reference,
+                                                   bool damp_oscillation) const {
     if (source >= frames_.size() || target >= frames_.size() || source == target || !std::isfinite(p.x) ||
         !std::isfinite(p.y) || p.x < -.5 || p.y < -.5 || p.x > frames_[source].width - .5 ||
         p.y > frames_[source].height - .5 || maximum_iterations == 0 || maximum_iterations > 64 ||
@@ -116,36 +118,39 @@ LocalProjectivePair LocalProjectiveModel::map_pair(std::size_t source, std::size
         out.status = "unbounded_initial_local_chart";
         return out;
     }
-    auto x = *initial;
-    for (std::size_t iteration = 0; iteration < maximum_iterations; ++iteration) {
-        out.local = estimate(x);
-        out.iterations = iteration + 1;
-        if (!out.local.available) {
-            out.status = out.local.status;
-            return out;
-        }
-        const auto next = project(out.local.poses[source], p);
-        if (!next) {
-            out.status = "unbounded_local_reference_point";
-            return out;
-        }
-        out.numerical_update = std::hypot(next->x - x.x, next->y - x.y);
-        if (out.numerical_update <= tolerance) {
-            const auto inv = invert_homography(out.local.poses[target]);
-            const auto q = inv ? project(*inv, *next) : std::nullopt;
-            if (!q) {
-                out.status = "unbounded_local_target_point";
-                return out;
+    std::string_view unavailable = "unbounded_local_reference_point";
+    const auto solved = detail::iterate_fixed_point(
+        *initial, maximum_iterations, tolerance,
+        [&](Point2d x) -> std::optional<Point2d> {
+            out.local = estimate(x);
+            if (!out.local.available) {
+                unavailable = out.local.status;
+                return {};
             }
-            out.available = true;
-            out.status = "numerically_converged_local_projective_pair";
-            out.reference_point = *next;
-            out.target_point = *q;
-            return out;
-        }
-        x = *next;
+            return project(out.local.poses[source], p);
+        },
+        damp_oscillation);
+    out.iterations = solved.iterations;
+    out.damped_updates = solved.damped_updates;
+    out.numerical_update = solved.residual;
+    if (!solved.mapping_available) {
+        out.status = unavailable;
+        return out;
     }
-    out.status = "local_reference_iteration_budget";
+    if (!solved.converged) {
+        out.status = "local_reference_iteration_budget";
+        return out;
+    }
+    const auto inv = invert_homography(out.local.poses[target]);
+    const auto q = inv ? project(*inv, solved.mapped) : std::nullopt;
+    if (!q) {
+        out.status = "unbounded_local_target_point";
+        return out;
+    }
+    out.available = true;
+    out.status = "numerically_converged_local_projective_pair";
+    out.reference_point = solved.mapped;
+    out.target_point = *q;
     return out;
 }
 } // namespace panorama

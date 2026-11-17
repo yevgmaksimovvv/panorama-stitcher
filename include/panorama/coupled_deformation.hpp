@@ -7,11 +7,13 @@ struct CoupledDeformationFrame {
     Homography pose = identity_homography;
     std::optional<LocalDeformation> prior;
     bool field_fixed = false;
+    double division_coefficient = 0;
 };
 struct CoupledDeformationObservation {
     std::size_t source = 0, target = 0;
     Point2d source_point{}, target_point{}; // Original pixel centres; fitting cohort ONLY.
 };
+enum class CoupledFittingError { symmetric_transfer, geometric_reprojection };
 struct CoupledDeformationConfig {
     double new_field_radius = .25, regularization = 1e-4;
     bool refine_global_poses = false;
@@ -20,6 +22,7 @@ struct CoupledDeformationConfig {
     // Zero retains exact least-squares arithmetic. Positive values use a
     // vector Huber loss on symmetric native-pixel RMS, with all rows retained.
     double huber_native_threshold = 0;
+    CoupledFittingError fitting_error = CoupledFittingError::symmetric_transfer;
 };
 struct CoupledDeformationStep {
     double amount = 0, squared_error = 0, objective = 0, maximum_lipschitz_bound = 0;
@@ -44,7 +47,12 @@ struct CoupledDeformationRefinement {
     // Diagnostic ONLY: last UNRESTRICTED full QR step, before certification.
     // Same fixed centres as proposed; these coefficients must NEVER be rendered.
     std::vector<std::vector<Point2d>> last_joint_unproved_coefficients;
-    std::vector<double> fitting_residuals; // Symmetric native pixel RMS / sqrt(reference pixel area).
+    // Transfer RMS, or sqrt(2)*optimal pair correction norm, divided by
+    // sqrt(reference pixel area). Both modes agree for an identity map.
+    std::vector<double> fitting_residuals;
+    // Latent fitting coordinates, NOT new RGB measurements or audit targets.
+    std::vector<PointPair> corrected_fitting_points;
+    double maximum_correction_objective_resolution = 0;
 };
 // Joint Gauss-Newton on SYMMETRIC ORIGINAL-pixel reprojection, invariant to the
 // common projective chart. Own streaming Givens QR; exact projective and
@@ -67,9 +75,21 @@ struct CoupledDeformationRefinement {
 // spatially weighted bundle adjustment. The data objective uses weight^2;
 // every observation still has an UNWEIGHTED exported residual. Empty is the
 // original arithmetic. No zero weight can silently erase a correspondence.
+// geometric_reprojection is available for fixed global poses: each measured
+// pair retains both original coordinates and adds a latent corrected pair.
+// Own local Gauss-Newton point correction and orthogonal QR elimination avoid
+// the perspective-dependent weighting of symmetric transfer error. Numeric
+// stationarity is bounded by coordinate-inverse accuracy; a failed correction
+// refuses the complete proposal, rather than deleting that observation.
 CoupledDeformationRefinement
 refine_coupled_deformations(std::span<const CoupledDeformationFrame> frames,
                             std::span<const CoupledDeformationObservation> fitting, std::size_t reference,
                             const CoupledDeformationConfig &config = {},
                             std::span<const double> row_weights = {});
+// Exact native -> bounded local deformation -> division lens -> projective
+// source chart. These numerical coordinates never extend acquired RGB support.
+// Certificate checks the entire displaced source enclosure, not fit points only.
+bool certify_coupled_source_chart(const CoupledDeformationFrame &frame, const LocalDeformation *field);
+std::optional<Point2d> coupled_source_coordinate(const CoupledDeformationFrame &frame,
+                                                 const LocalDeformation *field, Point2d original);
 } // namespace panorama

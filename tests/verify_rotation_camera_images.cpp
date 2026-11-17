@@ -91,7 +91,8 @@ int main(int argc, char **argv) {
             require(verification::json_root_flag(state, "processing_completed") &&
                         verification::json_root_flag(state, "camera_hypothesis_available"),
                     "Saved camera review is incomplete");
-            const auto rows = csv(root / "cameras.csv", 17);
+            const auto table = camera_csv(root / "cameras.csv", 17);
+            const auto &rows = table.rows;
             require(rows.size() == std::size_t(argc - 3), "Saved camera source slots differ");
             std::vector<RotationCamera> cameras;
             std::vector<RgbImage> images;
@@ -106,7 +107,10 @@ int main(int argc, char **argv) {
                     matrix[k] = number(r[8 + k]);
                 cameras.emplace_back(PinholeIntrinsics{index(r[2]), index(r[3]), number(r[4]), number(r[5]),
                                                        number(r[6]), number(r[7])},
-                                     matrix);
+                                     matrix, table.division ? number(r[17]) : 0);
+                if (table.division)
+                    require(cameras.back().aperture_radius_squared() == number(r[18]),
+                            "Saved division lens normalization changed");
             }
             require(!fs::exists(root / "rgba-verification.json"), "Saved camera RGBA proof already exists");
             const auto checked =

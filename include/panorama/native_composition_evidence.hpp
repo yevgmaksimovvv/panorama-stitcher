@@ -1,11 +1,9 @@
 #pragma once
+#include "panorama/native_cell_index.hpp"
 #include "panorama/native_image_geometry.hpp"
 #include "panorama/series_composition.hpp"
 #include <filesystem>
 namespace panorama {
-enum class NativeCellEvidence : std::uint8_t {
-    no_data, single_view, supported_landmark_cell, measured_drift, unobserved_or_ambiguous
-};
 struct NativeCompositionEvidence {
     std::size_t width = 0, height = 0;
     std::array<std::size_t,5> cell_class_pixels{};

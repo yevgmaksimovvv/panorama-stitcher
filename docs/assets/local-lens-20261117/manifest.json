@@ -1,0 +1,84 @@
+{
+  "generated_at": "2026-11-16T21:57:59Z",
+  "role": "local source model candidates; both full series remain refused",
+  "assets": [
+    {
+      "file": "graf-before.png",
+      "source": "artifacts/point3-local-lens-20261116/graf-before-pair10/native-query-map.png",
+      "sha256": "c15b19d64667140b08a2e3692068168f5ef569aed2c94ad351d320c131bc7f1d"
+    },
+    {
+      "file": "graf-after.png",
+      "source": "artifacts/point3-local-lens-20261116/graf-after-pair10/native-query-map.png",
+      "sha256": "bc61ba3a9eaeb8bc4da6aa9d7da5960b4f9000679c085f793a30ac1262335ae3"
+    },
+    {
+      "file": "graf-proposal-risk.png",
+      "source": "artifacts/point3-local-lens-20261116/graf-ordinary/scene-geometry/local-refinement/planar-landmark-review.png",
+      "sha256": "417aa4643cfe774a77063632ee652ab825057d7881edbce0156a2932ee4160f2"
+    },
+    {
+      "file": "bark-proposal-risk.png",
+      "source": "artifacts/point3-local-lens-20261116/bark-ordinary/scene-geometry/local-refinement/planar-landmark-review.png",
+      "sha256": "f1d106a552f0ab3fe7dda6932436c6ebddbb12b864aa47b5d811c7cf8a1b4d85"
+    },
+    {
+      "file": "graf-independent.json",
+      "source": "artifacts/point3-local-lens-20261116/graf-independent-geometry.json",
+      "sha256": "3805525fead4d3bb9838046f7cc33b29ec2b2afe95598238a2c910686defe61d"
+    },
+    {
+      "file": "bark-independent.json",
+      "source": "artifacts/point3-local-lens-20261116/bark-independent-geometry.json",
+      "sha256": "1c3d575971acf92755c79e3789e760180ec6e8eb8c64b4fca5ca5e3dd7b703a6"
+    },
+    {
+      "file": "negative-controls.json",
+      "source": "artifacts/point3-local-lens-20261116/negative-geometry-controls.json",
+      "sha256": "1fc1e4eec6e68be87ac9e47140b7d8a86131861740b6ccd71c8419e326971909"
+    },
+    {
+      "file": "ordinary-probe-replay.json",
+      "source": "artifacts/point3-local-lens-20261116/ordinary-probe-replay.json",
+      "sha256": "65d83dae4ca57c66069a88f239e83952a02bd56e79c1125c3ba048ea6d1d6956"
+    },
+    {
+      "file": "bark-before.csv",
+      "sha256": "0c50ab7b980552989352f69b869d64566784dde190f8268047a5420643e819d1"
+    },
+    {
+      "file": "bark-decision.json",
+      "sha256": "9f3d5c0ecdf1d89821f7e34d85cfee3980db51827663d56b1212f82dd1f7e2e3"
+    },
+    {
+      "file": "real-series-summary.json",
+      "sha256": "f28b002e9507f6442e4ac568e5e61c1ff2448f7d305c3970a6bf57935b5dd9db"
+    },
+    {
+      "file": "graf-after.csv",
+      "sha256": "88725ccbff1c90c7f0b9696efd7bd8e30238b2ece3089792e4392fdc7d37269d"
+    },
+    {
+      "file": "graf-decision.json",
+      "sha256": "57ae481f8e4e8b5406d5bab2cb7736876828fad941f1adc9f68ff4d90a96bf76"
+    },
+    {
+      "file": "graf-before.csv",
+      "sha256": "e458bd9c8c6bd1f90a3bcda267545d1d632516e34261c86c8f364923eece655a"
+    },
+    {
+      "file": "bark-after.csv",
+      "sha256": "57e6fa55e3ac04c253421e84d680df21d810f43efc550f2268d28348e3215f50"
+    },
+    {
+      "file": "validation.json",
+      "source": "artifacts/point3-local-lens-20261116/validation.json",
+      "sha256": "1264bf3ca8a864a73b2a2434c823c7db935bd1560cfe54689de3098f24fec34d"
+    },
+    {
+      "file": "storage-cleanup.json",
+      "source": "artifacts/point3-local-lens-20261116/build-evidence-cleanup.json",
+      "sha256": "1eb2dccd9d3b08bc445cfbb65be5ee2b4c90175228ea5e596130f3c5d3c36aa6"
+    }
+  ]
+}

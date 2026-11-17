@@ -23,11 +23,14 @@ struct Inputs {
     std::vector<RgbImage> images;
     std::vector<Homography> poses, known_rotations;
     std::vector<double> known_focals;
+    std::vector<double> known_division;
     std::vector<NativeGeometryPair> pairs;
     std::vector<SeriesFitMatch> fitting;
     std::size_t reference = 0;
 };
-inline Inputs controlled(const fs::path &photo, const fs::path &root, bool mirror) {
+inline Inputs controlled(const fs::path &photo, const fs::path &root, bool mirror,
+                         std::span<const double> division = {}) {
+    require(division.empty() || (division.size() == 5 && !mirror), "Invalid controlled lens protocol");
     const auto original = read_rgb8(photo);
     Inputs out;
     out.reference = 2;
@@ -44,10 +47,17 @@ inline Inputs controlled(const fs::path &photo, const fs::path &root, bool mirro
     for (unsigned i = 0; i < 5; ++i) {
         const auto offset = double(i) - 2, fi = (.70 + .08 * i) * w;
         const auto r = rotation(.07 * offset, .02 * std::sin(offset), .015 * offset);
+        const auto beta = division.empty() ? 0 : division[i];
+        require(std::isfinite(beta) && std::abs(beta) < 1, "Invalid known control lens");
+        const long double radius_squared = (long double)w * w / 4 + (long double)h * h / 4;
         RgbImage im{w, h, std::vector<std::uint8_t>(3 * w * h)};
         for (std::size_t y = 0; y < h; ++y)
             for (std::size_t x = 0; x < w; ++x) {
-                const long double u = (x - cx) / fi, v = (y - cy) / fi;
+                // Independent generating equation in long double; no production
+                // camera, division inverse, estimator or fitted output is used.
+                const auto denominator = 1 + (long double)beta *
+                    ((x - cx) * (x - cx) + (y - cy) * (y - cy)) / radius_squared;
+                const long double u = (x - cx) / fi / denominator, v = (y - cy) / fi / denominator;
                 const auto z = r[6] * u + r[7] * v + r[8];
                 const auto sx = fsource * (r[0] * u + r[1] * v + r[2]) / z + (original.width - 1) / 2.L,
                            sy = fsource * (r[3] * u + r[4] * v + r[5]) / z + (original.height - 1) / 2.L;
@@ -70,6 +80,7 @@ inline Inputs controlled(const fs::path &photo, const fs::path &root, bool mirro
         out.images.push_back(std::move(im));
         out.known_rotations.push_back(r);
         out.known_focals.push_back(fi);
+        out.known_division.push_back(beta);
         out.poses.push_back(mul(mul(kr, r), {1 / fi, 0, -cx / fi, 0, 1 / fi, -cy / fi, 0, 0, 1}));
     }
     if (mirror) {
@@ -82,6 +93,7 @@ inline Inputs controlled(const fs::path &photo, const fs::path &root, bool mirro
         out.poses.push_back(mul(out.poses.front(), {-1, 0, double(w - 1), 0, 1, 0, 0, 0, 1}));
         out.known_rotations.push_back(mul(out.known_rotations.front(), {1, 0, 0, 0, -1, 0, 0, 0, -1}));
         out.known_focals.push_back(out.known_focals.front());
+        out.known_division.push_back(out.known_division.front());
     }
     for (std::size_t f = 0; f < out.images.size(); ++f)
         write_rgb_png(root / "input" / ("F" + std::to_string(f) + ".png"), out.images[f]);

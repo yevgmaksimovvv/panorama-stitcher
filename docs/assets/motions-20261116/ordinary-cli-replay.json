@@ -1,0 +1,9 @@
+{
+  "ordinary_cli_motion_points_equal_independently_verified_probe": 1276,
+  "ordinary_cli_motion_clusters_equal_independently_verified_probe": 107,
+  "all_merge_steps_byte_identical": true,
+  "frozen_native_audit_byte_identical": true,
+  "rgb_configuration_byte_identical": true,
+  "motion_discovery_before_rgb": true,
+  "panorama_adopted": false
+}

@@ -7,6 +7,7 @@
 #include "panorama/native_image_geometry_io.hpp"
 #include "panorama/series_area_borders.hpp"
 #include "panorama/rotation_camera_io.hpp"
+#include "panorama/scene_geometry_io.hpp"
 #include <algorithm>
 #include <charconv>
 #include <cmath>
@@ -26,11 +27,13 @@ std::size_t number(std::string_view text) {
 void usage(std::ostream &out) {
     out << "Usage: panorama_align_series OUTPUT_DIR INPUT1.png ... INPUT5.png [up to 15 inputs] [--attempts 0..3] "
            "[--grid-rounds 1..3] [--direct] [--photometry] [--photometry-direct-pairs] [--photometry-rgb-joint] "
-           "[--gradient-features] [--native-mesh] [--native-common-global] [--native-area-borders] [--rotation-camera-review] [--compose] [--review-original-colours] [--source-quality pairwise|focus|off] [--projection auto|planar|cylindrical] "
+           "[--spatial-features] [--gradient-features] [--legacy-features] [--native-mesh] [--native-common-global] [--native-area-borders] [--rotation-camera-review] [--rotation-camera-auto|--rotation-camera-pinhole|--rotation-camera-division] [--compose] [--review-original-colours] [--source-quality pairwise|focus|off] [--projection auto|planar|cylindrical] "
            "[--projection-focal PIXELS]\n"
         << "Own C++ RGB-only pair matching, graph and guarded geometry updates. No reference files or pretrained "
            "models.\n"
         << "OUTPUT_DIR must be new or empty. PNG/JPEG sRGB8, <=8M pixels each / <=32M total.\n"
+        << "Default source features: exact Harris ANMS (9/10) and our 128-component gradient descriptor. "
+           "--legacy-features restores strongest-response selection and intensity patches for comparison.\n"
         << "Diagnostic geometry only: no final panorama, spherical coverage or calibrated series reliability.\n"
         << "--direct enables an experimental third proposal; every update still requires both guards.\n"
         << "--native-mesh validates global source maps first, then proposes local-projective meshes only if needed. "
@@ -39,6 +42,8 @@ void usage(std::ostream &out) {
            "8px search and global bundle only. It keeps all ordinary native acceptance gates.\n"
         << "--gradient-features uses our 4x4x8 gradient-histogram descriptor with the existing source Harris "
            "pyramid and unchanged mutual/ratio/geometry gates. It does not use an initial pose for matching.\n"
+        << "--spatial-features uses exact source-only adaptive suppression at the same absolute response floor "
+           "and point budget. Matching and geometry acceptance gates are unchanged.\n"
         << "--photometry estimates a common RGB gauge and writes photometry/ evidence; still no final panorama.\n"
         << "--photometry-direct-pairs is an explicit calibration-geometry experiment, not an automatic fallback.\n"
         << "--photometry-rgb-joint replays the legacy joint RGB clipping policy; per-channel validity is the default.\n"
@@ -52,12 +57,22 @@ void usage(std::ostream &out) {
            "normalized-focus ablation, off disables quality-driven source changes.\n"
         << "--native-area-borders adds a guarded area-border review after composition; it requests native meshes, "
            "uses a no-feather baseline and preserves the original geometry/publication gates. Planar exact global homographies and native meshes are supported.\n"
-        << "--rotation-camera-review jointly refines centred square-pixel cameras and per-source focals on image matches, "
+        << "--rotation-camera-review selects pinhole or division lenses by grouped spatial out-of-fit validation, "
+           "then jointly refines centred square-pixel cameras and per-source focals on all image matches, "
            "tests existing graph hypotheses as bounded training starts when projective geometry is refused, "
            "rechecks ORIGINAL RGB and positive depth, and writes a sampled-direction diagnostic. "
            "It never grants spherical coverage, colour/seam certification or panorama publication.\n"
         << "Refused geometry, colour or seam gates never write a permitted panorama candidate. No 360 coverage is "
            "implied.\n"
+        << "--rotation-camera-auto explicitly requests that automatic family choice (the review default). "
+           "No qualified validation means refusal, with no RGB search over families.\n"
+        << "--scene-geometry-review compares rotation and projective plane families with/without division lenses "
+           "on the same held-out tracks, then audits one selected model. It writes exact-map diagnostic views; "
+           "final parametric colour/seam composition is not integrated and cannot be combined with other rendering modes.\n"
+        << "--rotation-camera-pinhole fixes zero distortion for an explicit comparison; "
+           "--rotation-camera-division fixes the family and fits one invertible division-lens coefficient per source. "
+           "It uses the same image correspondences, fixed native gates and one training-selected RGB audit; "
+           "it does not calibrate fisheye cameras or grant panorama publication.\n"
         << "composition/panorama-framed.png is an exact rectangular presentation crop; the full union, float RGB "
            "and source/coverage evidence remain separate and unchanged.\n"
         << "Exit 0 means processing completed, not that geometry was accepted; inspect root geometry_supported in "
@@ -81,6 +96,9 @@ int panorama::run_align_series(std::span<const std::string_view> args, std::ostr
         bool native_mesh_enabled = false;
         bool area_borders_enabled = false;
         bool camera_review_enabled = false;
+        bool scene_review_enabled = false;
+        bool automatic_camera_model = true;
+        RotationCameraBundleConfig camera_bundle_config;
         SeriesMeshRegistrationConfig native_config;
         SeriesCompositionConfig composition_config;
         SeriesPhotometryConfig colour_config;
@@ -90,6 +108,20 @@ int panorama::run_align_series(std::span<const std::string_view> args, std::ostr
             const auto option = args[i];
             if (option == "--rotation-camera-review") {
                 camera_review_enabled = true;
+            } else if (option == "--scene-geometry-review") {
+                scene_review_enabled = true;
+            } else if (option == "--rotation-camera-division") {
+                camera_review_enabled = true;
+                automatic_camera_model = false;
+                camera_bundle_config.refine_division_lenses = true;
+            } else if (option == "--rotation-camera-pinhole") {
+                camera_review_enabled = true;
+                automatic_camera_model = false;
+                camera_bundle_config.refine_division_lenses = false;
+            } else if (option == "--rotation-camera-auto") {
+                camera_review_enabled = true;
+                automatic_camera_model = true;
+                camera_bundle_config.refine_division_lenses = false;
             } else if (option == "--native-area-borders") {
                 area_borders_enabled = native_mesh_enabled = composition_enabled = photometry_enabled = true;
                 composition_config.feather_radius = 0;
@@ -100,6 +132,11 @@ int panorama::run_align_series(std::span<const std::string_view> args, std::ostr
                 composition_config.review_forced_native_border_conflicts = true;
             } else if (option == "--gradient-features") {
                 config.pairs.base.features.descriptor = OrientedDescriptor::gradient_histogram;
+            } else if (option == "--legacy-features") {
+                config.pairs.base.features.selection = OrientedSelection::strongest_response;
+                config.pairs.base.features.descriptor = OrientedDescriptor::intensity_patch;
+            } else if (option == "--spatial-features") {
+                config.pairs.base.features.selection = OrientedSelection::adaptive_spatial;
             } else if (option == "--source-quality") {
                 if (++i == args.size())
                     throw std::invalid_argument("Missing source-quality mode");
@@ -175,6 +212,8 @@ int panorama::run_align_series(std::span<const std::string_view> args, std::ostr
                 names.push_back(option);
         }
         validate_series_pipeline_config(config);
+        if(scene_review_enabled&&(composition_enabled||native_mesh_enabled||camera_review_enabled||photometry_enabled))
+            throw std::invalid_argument("Scene geometry diagnostics must run separately; exact parametric colour/seam composition is not integrated yet");
         validate_series_composition_config(composition_config);
         validate_series_mesh_registration_config(native_config);
         if (native_mesh_enabled && colour_config.sampling_geometry == SeriesPhotometryGeometry::direct_pairs)
@@ -278,12 +317,30 @@ int panorama::run_align_series(std::span<const std::string_view> args, std::ostr
                 out.flush();
                 camera_review = review_rotation_camera_hypotheses(
                     images, seeds, render_geometry.diagnostic_poses, camera_pairs, fitting_matches,
-                    render_geometry.initial.graph.reference, progress);
+                    render_geometry.initial.graph.reference, progress, camera_bundle_config, automatic_camera_model);
+            }
+        }
+        std::optional<SceneGeometryReview> scene_review;
+        if(scene_review_enabled) {
+            const auto matches=collect_series_fit_matches(result.initial);
+            if(!matches.empty()&&result.diagnostic_poses.size()==images.size()) {
+                std::vector<std::vector<Homography>> seeds;
+                if(result.geometry_supported)seeds.push_back(result.diagnostic_poses);
+                else for(const auto &h:result.initial.graph.hypotheses)seeds.push_back(h.to_reference);
+                if(!seeds.empty()) {
+                    std::vector<NativeGeometryPair> pairs;for(const auto &e:result.initial.edges)pairs.push_back({std::min(e.source,e.target),std::max(e.source,e.target),e.mandatory_pair_gates_passed});
+                    scene_review=review_scene_geometry(images,seeds,result.diagnostic_poses,pairs,matches,result.initial.graph.reference,
+                        [&](auto done,auto total){out<<"scene_native_rgb "<<done<<'/'<<total<<'\n';out.flush();},result.initial.edges);
+                }
             }
         }
         if (!fs::is_empty(target))
             throw std::runtime_error("Series output changed during processing; no files overwritten");
         write_series_geometry(target, images, names, result, config);
+        if(scene_review_enabled) {
+            if(scene_review){write_scene_geometry_review(target/"scene-geometry",images,*scene_review);out<<"Scene geometry review: "<<scene_review->status<<"; publication not upgraded.\n";}
+            else{fs::create_directories(target/"scene-geometry");std::ofstream meta(target/"scene-geometry/metrics.json");meta<<"{\"completed\":true,\"status\":\"refused_initial_image_geometry\",\"native_image_supported\":false,\"publication_permitted\":false}\n";meta.close();if(!meta)throw std::runtime_error("Cannot write scene geometry refusal");}
+        }
         if (camera_review) {
             write_rotation_camera_review(target / "rotation-camera-review", images, *camera_review);
             out << "Rotation camera review: " << camera_review->status
@@ -318,7 +375,9 @@ int panorama::run_align_series(std::span<const std::string_view> args, std::ostr
                           ? "gaussian_grid_v1"
                           : "pixel_values")
                   << '"' << ",\"native_query_placement\":\""
-                  << (native_config.audit.query_placement == NativeQueryPlacement::source_harris
+                  << (native_config.audit.query_placement == NativeQueryPlacement::source_harris_positive
+                          ? "source_harris_positive_v1"
+                      : native_config.audit.query_placement == NativeQueryPlacement::source_harris
                           ? "source_harris_v1"
                           : "grid_centres")
                   << '"' << ",\"landmark_support_is_dense_pixel_certification\":false"
@@ -328,7 +387,11 @@ int panorama::run_align_series(std::span<const std::string_view> args, std::ostr
                           : "point_pixel_values")
                   << "\",\"local_mesh_proposal_enabled\":" << native_config.propose_local_mesh
                   << ",\"source_grid_step_px\":" << native_config.mesh.grid_step
-                  << ",\"maximum_frame_vertices\":" << native_config.mesh.maximum_frame_vertices
+                  << ",\"numerical_mesh_warm_start\":\""
+                  << (native_config.mesh.warm_start == NativeMeshWarmStart::global_projective
+                          ? "global_projective"
+                          : "common_lattice")
+                  << '"' << ",\"maximum_frame_vertices\":" << native_config.mesh.maximum_frame_vertices
                   << ",\"maximum_lattice_vertices\":" << native_config.mesh.maximum_lattice_vertices
                   << ",\"source_solver_iterations\":" << native_config.mesh.maximum_iterations
                   << ",\"source_solver_tolerance_px\":" << native_config.mesh.tolerance_pixels
@@ -338,6 +401,18 @@ int panorama::run_align_series(std::span<const std::string_view> args, std::ostr
             if (!state)
                 throw std::runtime_error("Cannot write native mesh state");
             std::ofstream observations(target / "native-features.csv");
+            if (native->construction.failure) {
+                const auto &f = *native->construction.failure;
+                std::ofstream detail(target / "native-mesh-failure.json");
+                detail << std::setprecision(17) << "{\"frame\":" << f.frame << ",\"vertex\":" << f.vertex
+                       << ",\"source_x\":" << f.source_point.x << ",\"source_y\":" << f.source_point.y
+                       << ",\"iterations\":" << f.iterations << ",\"last_fixed_point_update\":" << f.residual
+                       << ",\"solver_status\":\"" << f.solver_status
+                       << "\",\"partial_mesh_adopted\":false}\n";
+                detail.flush();
+                if (!detail)
+                    throw std::runtime_error("Cannot write native mesh failure witness");
+            }
             observations << std::setprecision(17) << "source,target,sx,sy,tx,ty\n";
             for (const auto &o : native->features.observations)
                 observations << o.source << ',' << o.target << ',' << o.source_point.x << ','
@@ -493,6 +568,15 @@ int panorama::run_align_series(std::span<const std::string_view> args, std::ostr
                   << ",\"native_area_transitions_supported\":" << area_transitions_supported
                   << ",\"native_area_review_status\":\"" << area_review_status << '"'
                   << ",\"rotation_camera_review_requested\":" << camera_review_enabled
+                  << ",\"scene_geometry_review_requested\":" << scene_review_enabled
+                  << ",\"scene_geometry_review_completed\":" << (scene_review_enabled&&(!scene_review||scene_review->completed))
+                  << ",\"scene_geometry_native_image_supported\":" << (scene_review&&scene_review->image_supported)
+                  << ",\"scene_geometry_local_refinement_attempted\":" << (scene_review&&bool(scene_review->local_refinement))
+                  << ",\"scene_geometry_local_refinement_adopted\":" << (scene_review&&scene_review->local_adopted)
+                  << ",\"scene_geometry_selected_source_map\":\"" << (!scene_review?"none":scene_review->rotation?"rotation_camera":
+                      !scene_review->native.source_meshes.empty()?"local_source_mesh":scene_review->projective?"projective_lens":"none") << '"'
+                  << ",\"rotation_camera_division_requested\":" << camera_bundle_config.refine_division_lenses
+                  << ",\"rotation_camera_automatic_model_requested\":" << (camera_review_enabled && automatic_camera_model)
                   << ",\"rotation_camera_review_completed\":" << (camera_review&&camera_review->completed)
                   << ",\"rotation_camera_native_image_supported\":" << (camera_review&&camera_review->image_supported)
                   << ",\"spherical_direction_review_available\":" << (camera_review&&camera_review->model.available)

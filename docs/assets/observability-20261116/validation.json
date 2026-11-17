@@ -1,0 +1,23 @@
+{
+  "updated_at": "2026-11-16T20:01:23Z",
+  "release": {
+    "passed": 24,
+    "total": 24,
+    "seconds": 9.26
+  },
+  "debug": {
+    "passed": 8,
+    "total": 8,
+    "seconds": 0.69
+  },
+  "asan_ubsan": {
+    "passed": 8,
+    "total": 8,
+    "seconds": 0.6
+  },
+  "groups_overlap": true,
+  "full_repository_suite_claimed": false,
+  "rgb_thresholds_changed": false,
+  "oracle_negative_controls": 6,
+  "preview_pixels_independently_verified": 718080
+}

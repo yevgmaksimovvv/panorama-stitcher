@@ -1,4 +1,5 @@
 #include "panorama/oriented_matching.hpp"
+#include "panorama/adaptive_nonmaxima.hpp"
 #include <algorithm>
 #include <cmath>
 #include <limits>
@@ -34,12 +35,16 @@ void validate_image(const FloatImage &image) {
 }
 } // namespace
 void validate_oriented_config(const OrientedConfig &c) {
-    if (c.descriptor != OrientedDescriptor::intensity_patch && c.descriptor != OrientedDescriptor::gradient_histogram)
+    if (c.selection != OrientedSelection::strongest_response && c.selection != OrientedSelection::adaptive_spatial)
+        throw std::invalid_argument("Invalid oriented source selection policy");
+    if (c.descriptor != OrientedDescriptor::intensity_patch &&
+        c.descriptor != OrientedDescriptor::gradient_histogram)
         throw std::invalid_argument("Invalid oriented descriptor kind");
     if (c.scales.empty() || c.scales.size() > 4 || c.scales.front() != 1 || c.maximum_detections < 4 ||
-        c.maximum_detections > 1000 || c.patch_radius < 4 || c.patch_radius > 32 || !std::isfinite(c.minimum_stddev) ||
-        c.minimum_stddev <= 0 || c.minimum_stddev > 0.5 || !std::isfinite(c.grouping_radius) ||
-        c.grouping_radius < 0.5 || c.grouping_radius > 8 || c.maximum_orientations < 1 || c.maximum_orientations > 2)
+        c.maximum_detections > 1000 || c.patch_radius < 4 || c.patch_radius > 32 ||
+        !std::isfinite(c.minimum_stddev) || c.minimum_stddev <= 0 || c.minimum_stddev > 0.5 ||
+        !std::isfinite(c.grouping_radius) || c.grouping_radius < 0.5 || c.grouping_radius > 8 ||
+        c.maximum_orientations < 1 || c.maximum_orientations > 2)
         throw std::invalid_argument("Invalid oriented feature configuration");
     double previous = 0;
     for (auto s : c.scales) {
@@ -154,6 +159,7 @@ OrientedFeatures extract_oriented_features(const FloatImage &input, const Orient
     validate_image(input);
     OrientedFeatures result;
     result.descriptor = c.descriptor;
+    result.selection = c.selection;
     const auto margin = static_cast<std::size_t>(std::ceil(std::sqrt(2.0) * c.patch_radius)) + 3;
     std::size_t total_pixels = 0;
     for (auto s : c.scales) {
@@ -174,9 +180,39 @@ OrientedFeatures extract_oriented_features(const FloatImage &input, const Orient
             const auto maps = harris_response(image);
             NmsConfig nc;
             nc.border = margin;
-            nc.maximum_points =
-                c.maximum_detections / c.scales.size() + (level < c.maximum_detections % c.scales.size() ? 1 : 0);
-            return suppress_nonmaxima(maps.response, nc).points;
+            nc.maximum_points = c.maximum_detections / c.scales.size() +
+                                (level < c.maximum_detections % c.scales.size() ? 1 : 0);
+            const auto wanted = nc.maximum_points;
+            if (c.selection == OrientedSelection::adaptive_spatial) {
+                // Enumerate positive local maxima BEFORE spatial budget
+                // allocation. The old absolute floor is retained; no camera,
+                // matching outcome or per-image relative peak fraction enters.
+                nc.relative_threshold = 0;
+                nc.maximum_points = 1; // Full local-maxima mask is not truncated.
+            }
+            const auto nms = suppress_nonmaxima(maps.response, nc);
+            auto &stats = result.pyramid.back();
+            stats.candidates = nms.candidate_count;
+            stats.local_maxima = nms.local_maximum_count;
+            stats.positive_peak = nms.positive_peak;
+            stats.selection_threshold = nms.threshold;
+            if (c.selection == OrientedSelection::strongest_response)
+                return nms.points;
+            AdaptiveNonmaxConfig selection;
+            selection.maximum_points = wanted;
+            if (nms.local_maximum_count > selection.maximum_candidates)
+                throw std::length_error("Spatial feature candidate work budget exhausted");
+            std::vector<Keypoint> candidates;
+            candidates.reserve(nms.local_maximum_count);
+            for (std::size_t y = 0; y < maps.response.height(); ++y)
+                for (std::size_t x = 0; x < maps.response.width(); ++x)
+                    if (nms.local_maxima.at(x, y) > 0)
+                        candidates.push_back({x, y, maps.response.at(x, y)});
+            auto selected = select_adaptive_nonmaxima(candidates, selection);
+            stats.selection_node_visits = selected.node_visits;
+            if (!selected.completed)
+                throw std::length_error("Spatial feature radius work budget exhausted");
+            return selected.points;
         }();
         const auto smooth = gaussian_blur(image, 1);
         const auto gradients = sobel(smooth);

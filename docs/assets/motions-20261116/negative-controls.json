@@ -1,0 +1,21 @@
+{
+  "driver": "metadata corruption only; all geometry/clustering verification is own C++20",
+  "controls": {
+    "hypothesis": {
+      "rejected": true,
+      "reason": "MSS hypothesis does not explain its own original fitting rows"
+    },
+    "merge": {
+      "rejected": true,
+      "reason": "Saved J-linkage merge differs from independent exhaustive best Jaccard pair"
+    },
+    "raw_identity": {
+      "rejected": true,
+      "reason": "Motion source query identity changed"
+    },
+    "lens": {
+      "rejected": true,
+      "reason": "MSS hypothesis does not explain its own original fitting rows"
+    }
+  }
+}

@@ -1,0 +1,21 @@
+{
+  "driver_scope": "metadata corruption only; C++ oracle performs pixel and domain verification",
+  "controls": {
+    "bounds": {
+      "rejected": true,
+      "reason": "Recorded acquired search bounds differ from original-pixel stencil/filter inequalities"
+    },
+    "sides": {
+      "rejected": true,
+      "reason": "Recorded acquisition boundary side differs"
+    },
+    "missing_descriptor_domain": {
+      "rejected": true,
+      "reason": "Missing acquired search domain"
+    },
+    "policy": {
+      "rejected": true,
+      "reason": "Unknown acquired search policy"
+    }
+  }
+}

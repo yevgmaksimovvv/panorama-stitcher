@@ -1,4 +1,5 @@
 #include "panorama/rotation_camera_bundle.hpp"
+#include "panorama/division_lens.hpp"
 #include <algorithm>
 #include <cmath>
 #include <limits>
@@ -122,11 +123,13 @@ struct Layout {
     std::size_t frames, reference;
     bool shared;
     std::size_t rotations() const { return 3 * (frames - 1); }
-    std::size_t parameters() const { return rotations() + (shared ? 1 : frames); }
+    bool division = false;
+    std::size_t parameters() const { return rotations() + (shared ? 1 : frames) + (division ? frames : 0); }
     std::size_t rotation(std::size_t f, unsigned axis) const {
         return 3 * (f < reference ? f : f - 1) + axis;
     }
     std::size_t focal(std::size_t f) const { return rotations() + (shared ? 0 : f); }
+    std::size_t lens(std::size_t f) const { return rotations() + (shared ? 1 : frames) + f; }
 };
 double evaluate(std::span<const RotationCamera> cameras, std::span<const SeriesFitMatch> matches,
                 const Layout &layout, double huber, std::vector<double> *normal = nullptr,
@@ -150,8 +153,8 @@ double evaluate(std::span<const RotationCamera> cameras, std::span<const SeriesF
         const auto e = rotation_camera_residual(cameras[m.source], cameras[m.target], m.points);
         if (!e.valid)
             return std::numeric_limits<double>::infinity();
-        std::array<std::size_t, 8> index{};
-        std::array<bool, 8> active{};
+        std::array<std::size_t, 10> index{};
+        std::array<bool, 10> active{};
         for (unsigned j = 0; j < 3; ++j) {
             if (m.source != layout.reference) {
                 index[j] = layout.rotation(m.source, j);
@@ -165,6 +168,11 @@ double evaluate(std::span<const RotationCamera> cameras, std::span<const SeriesF
         index[6] = layout.focal(m.source);
         index[7] = layout.focal(m.target);
         active[6] = active[7] = true;
+        if (layout.division) {
+            index[8] = layout.lens(m.source);
+            index[9] = layout.lens(m.target);
+            active[8] = active[9] = true;
+        }
         for (unsigned direction = 0; direction < 2; ++direction) {
             const auto r = 2 * direction;
             const auto length = std::hypot(e.residual[r], e.residual[r + 1]);
@@ -172,12 +180,12 @@ double evaluate(std::span<const RotationCamera> cameras, std::span<const SeriesF
             if (!normal)
                 continue;
             const auto weight = m.weight * (length <= huber ? 1 : huber / length);
-            for (unsigned a = 0; a < 8; ++a)
+            for (unsigned a = 0; a < 10; ++a)
                 if (active[a]) {
                     accumulate(*gradient, gradient_compensation, index[a],
                                weight * (e.jacobian[r][a] * e.residual[r] +
                                          e.jacobian[r + 1][a] * e.residual[r + 1]));
-                    for (unsigned b = 0; b < 8; ++b)
+                    for (unsigned b = 0; b < 10; ++b)
                         if (active[b])
                             accumulate(*normal, normal_compensation, index[a] * n + index[b],
                                        weight * (e.jacobian[r][a] * e.jacobian[r][b] +
@@ -204,16 +212,30 @@ RotationCameraResidual rotation_camera_residual(const RotationCamera &a, const R
         const auto p = reverse ? points.right : points.left, expected = reverse ? points.left : points.right;
         const auto &ka = from.intrinsics(), &kb = to.intrinsics();
         const auto &ra = from.camera_to_world(), &rb = to.camera_to_world();
-        const V native{(p.x - ka.cx) / ka.fx, (p.y - ka.cy) / ka.fy, 1};
+        const Point2d offset{p.x - ka.cx, p.y - ka.cy};
+        const auto source_rho = (offset.x * offset.x + offset.y * offset.y) / from.aperture_radius_squared();
+        const auto source_denominator = 1 + from.division_coefficient() * source_rho;
+        const V native{(p.x - ka.cx) / ka.fx / source_denominator, (p.y - ka.cy) / ka.fy / source_denominator,
+                       1};
         const auto world = transform(ra, native), q = transform(rb, world, true);
         if (!(q[2] > 0) || !std::isfinite(q[2]))
             return out;
         const auto x = q[0] / q[2], y = q[1] / q[2];
+        const auto projection = division_native_offset({kb.fx * x, kb.fy * y}, to.aperture_radius_squared(),
+                                                       to.division_coefficient());
+        if (!projection)
+            return out;
         const unsigned row = 2 * reverse;
-        out.residual[row] = kb.fx * x + kb.cx - expected.x;
-        out.residual[row + 1] = kb.fy * y + kb.cy - expected.y;
+        out.residual[row] = projection->offset.x + kb.cx - expected.x;
+        out.residual[row + 1] = projection->offset.y + kb.cy - expected.y;
+        const auto distort_derivative = [&](Point2d d) {
+            if (to.division_coefficient() == 0)
+                return d;
+            const auto &j = projection->jacobian;
+            return Point2d{j[0][0] * d.x + j[0][1] * d.y, j[1][0] * d.x + j[1][1] * d.y};
+        };
         const auto derivative = [&](V d) {
-            return Point2d{kb.fx * (d[0] - x * d[2]) / q[2], kb.fy * (d[1] - y * d[2]) / q[2]};
+            return distort_derivative({kb.fx * (d[0] - x * d[2]) / q[2], kb.fy * (d[1] - y * d[2]) / q[2]});
         };
         const std::array<V, 3> cross{
             {{0, -world[2], world[1]}, {world[2], 0, -world[0]}, {-world[1], world[0], 0}}};
@@ -228,8 +250,18 @@ RotationCameraResidual rotation_camera_residual(const RotationCamera &a, const R
         const auto d = derivative(transform(rb, transform(ra, {-native[0], -native[1], 0}), true));
         out.jacobian[row][reverse ? 7 : 6] = d.x;
         out.jacobian[row + 1][reverse ? 7 : 6] = d.y;
-        out.jacobian[row][reverse ? 6 : 7] = kb.fx * x;
-        out.jacobian[row + 1][reverse ? 6 : 7] = kb.fy * y;
+        const auto focal = distort_derivative({kb.fx * x, kb.fy * y});
+        out.jacobian[row][reverse ? 6 : 7] = focal.x;
+        out.jacobian[row + 1][reverse ? 6 : 7] = focal.y;
+        const auto source_lens =
+            derivative(transform(rb,
+                                 transform(ra, {-native[0] * source_rho / source_denominator,
+                                                -native[1] * source_rho / source_denominator, 0}),
+                                 true));
+        out.jacobian[row][reverse ? 9 : 8] = source_lens.x;
+        out.jacobian[row + 1][reverse ? 9 : 8] = source_lens.y;
+        out.jacobian[row][reverse ? 8 : 9] = projection->coefficient_derivative.x;
+        out.jacobian[row + 1][reverse ? 8 : 9] = projection->coefficient_derivative.y;
     }
     for (unsigned r = 0; r < 4; ++r) {
         if (!std::isfinite(out.residual[r]))
@@ -241,9 +273,12 @@ RotationCameraResidual rotation_camera_residual(const RotationCamera &a, const R
     out.valid = true;
     return out;
 }
-RotationCamera increment_rotation_camera(const RotationCamera &camera, Direction3d delta, double log_focal) {
+RotationCamera increment_rotation_camera(const RotationCamera &camera, Direction3d delta, double log_focal,
+                                         double division_increment) {
     if (!std::isfinite(delta.x) || !std::isfinite(delta.y) || !std::isfinite(delta.z) ||
-        !std::isfinite(log_focal) || std::hypot(delta.x, delta.y, delta.z) > 1 || std::abs(log_focal) > 1)
+        !std::isfinite(log_focal) || !std::isfinite(division_increment) ||
+        std::hypot(delta.x, delta.y, delta.z) > 1 || std::abs(log_focal) > 1 ||
+        std::abs(division_increment) > 1)
         throw std::invalid_argument("Invalid local camera increment");
     const auto t = delta.x * delta.x + delta.y * delta.y + delta.z * delta.z;
     const auto a = t < 1e-8 ? 1 - t / 6 + t * t / 120 - t * t * t / 5040
@@ -258,7 +293,8 @@ RotationCamera increment_rotation_camera(const RotationCamera &camera, Direction
     auto k = camera.intrinsics();
     k.fx *= std::exp(log_focal);
     k.fy *= std::exp(log_focal);
-    return RotationCamera(k, orthogonal_roundoff(multiply(exp, camera.camera_to_world())));
+    return RotationCamera(k, orthogonal_roundoff(multiply(exp, camera.camera_to_world())),
+                          camera.division_coefficient() + division_increment);
 }
 std::vector<Homography> rotation_camera_pose_matrices(std::span<const RotationCamera> cameras,
                                                       std::size_t reference) {
@@ -273,12 +309,13 @@ std::vector<Homography> rotation_camera_pose_matrices(std::span<const RotationCa
 void validate_rotation_camera_bundle_config(const RotationCameraBundleConfig &c) {
     if (c.maximum_iterations < 1 || c.maximum_iterations > 100 || c.maximum_damping_trials < 1 ||
         c.maximum_damping_trials > 16 || c.maximum_matches < 16 || c.maximum_matches > 200000 ||
-        !std::isfinite(c.huber_pixels) || c.huber_pixels <= 0 ||
-        c.huber_pixels > 10 || !std::isfinite(c.initial_damping) || c.initial_damping <= 0 ||
-        c.initial_damping > 1 || !std::isfinite(c.maximum_rotation_increment) ||
-        c.maximum_rotation_increment <= 0 || c.maximum_rotation_increment > .25 ||
-        !std::isfinite(c.maximum_log_focal_increment) || c.maximum_log_focal_increment <= 0 ||
-        c.maximum_log_focal_increment > .25 || !std::isfinite(c.minimum_focal_ratio) ||
+        !std::isfinite(c.huber_pixels) || c.huber_pixels <= 0 || c.huber_pixels > 10 ||
+        !std::isfinite(c.initial_damping) || c.initial_damping <= 0 || c.initial_damping > 1 ||
+        !std::isfinite(c.maximum_rotation_increment) || c.maximum_rotation_increment <= 0 ||
+        c.maximum_rotation_increment > .25 || !std::isfinite(c.maximum_log_focal_increment) ||
+        c.maximum_log_focal_increment <= 0 || c.maximum_log_focal_increment > .25 ||
+        !std::isfinite(c.minimum_focal_ratio) || !std::isfinite(c.maximum_division_increment) ||
+        c.maximum_division_increment <= 0 || c.maximum_division_increment > .25 ||
         !std::isfinite(c.maximum_focal_ratio) || c.minimum_focal_ratio < .01 || c.maximum_focal_ratio > 100 ||
         c.minimum_focal_ratio >= c.maximum_focal_ratio)
         throw std::invalid_argument("Invalid rotation-camera bundle context/configuration");
@@ -310,7 +347,7 @@ RotationCameraBundle refine_rotation_cameras(std::span<const RotationCamera> ini
                     "Shared-normalized-focal bundle needs shared initial normalized intrinsics");
         }
     }
-    const Layout layout{initial.size(), reference, c.shared_normalized_focal};
+    const Layout layout{initial.size(), reference, c.shared_normalized_focal, c.refine_division_lenses};
     out.parameters = layout.parameters();
     std::vector<std::size_t> parent(initial.size());
     std::iota(parent.begin(), parent.end(), 0);
@@ -398,7 +435,7 @@ RotationCameraBundle refine_rotation_cameras(std::span<const RotationCamera> ini
             out.converged = true;
             break;
         }
-        bool moved = false, domain_blocked = false;
+        bool moved = false, focal_blocked = false, lens_blocked = false;
         for (std::size_t trial = 0; trial < c.maximum_damping_trials; ++trial) {
             auto a = scaled;
             for (std::size_t i = 0; i < n; ++i)
@@ -420,6 +457,9 @@ RotationCameraBundle refine_rotation_cameras(std::span<const RotationCamera> ini
                 }
                 reduction =
                     std::max(reduction, std::abs(step[layout.focal(f)]) / c.maximum_log_focal_increment);
+                if (layout.division)
+                    reduction =
+                        std::max(reduction, std::abs(step[layout.lens(f)]) / c.maximum_division_increment);
             }
             for (auto &v : step)
                 v /= reduction;
@@ -428,6 +468,7 @@ RotationCameraBundle refine_rotation_cameras(std::span<const RotationCamera> ini
                 increment = std::max(increment, std::abs(v));
             std::vector<RotationCamera> candidate;
             bool bounds = true;
+            bool trial_lens_bound = false;
             for (std::size_t f = 0; f < initial.size(); ++f) {
                 Direction3d rot{0, 0, 0};
                 if (f != reference) {
@@ -442,25 +483,32 @@ RotationCameraBundle refine_rotation_cameras(std::span<const RotationCamera> ini
                     k.fy * factor / dim < c.minimum_focal_ratio ||
                     k.fy * factor / dim > c.maximum_focal_ratio) {
                     bounds = false;
+                    focal_blocked = true;
+                    ++out.focal_domain_rejections;
+                    break;
+                }
+                const auto lens_increment = layout.division ? step[layout.lens(f)] : 0;
+                const auto beta = cameras[f].division_coefficient() + lens_increment;
+                if (!division_lens_domain_supported(cameras[f].aperture_radius_squared(), beta)) {
+                    bounds = false;
+                    lens_blocked = trial_lens_bound = true;
+                    ++out.lens_domain_rejections;
                     break;
                 }
                 if (f == reference) {
                     k.fx *= factor;
                     k.fy *= factor;
-                    candidate.emplace_back(k, cameras[f].camera_to_world());
+                    candidate.emplace_back(k, cameras[f].camera_to_world(), beta);
                 } else
-                    candidate.push_back(increment_rotation_camera(cameras[f], rot, step[layout.focal(f)]));
+                    candidate.push_back(
+                        increment_rotation_camera(cameras[f], rot, step[layout.focal(f)], lens_increment));
             }
             const auto next = bounds ? evaluate(candidate, matches, layout, c.huber_pixels)
                                      : std::numeric_limits<double>::infinity();
-            if (!bounds) {
-                domain_blocked = true;
-                ++out.focal_domain_rejections;
-            }
             const bool accepted = std::isfinite(next) && next < cost;
             out.steps.push_back({iteration, trial, damping, std::isfinite(next) ? next : -1, increment,
                                  accepted,
-                                 !bounds                ? "focal_domain_bound"
+                                 !bounds ? (trial_lens_bound ? "lens_domain_bound" : "focal_domain_bound")
                                  : !std::isfinite(next) ? "unresolved_trial_projection"
                                  : accepted             ? "accepted"
                                                         : "no_cost_decrease"});
@@ -472,34 +520,42 @@ RotationCameraBundle refine_rotation_cameras(std::span<const RotationCamera> ini
                 moved = true;
                 if (increment < 1e-9 || decrease < 1e-10 * (1 + cost)) {
                     out.focal_domain_limited =
-                        domain_blocked || (out.focal_domain_rejections && damping > c.initial_damping);
-                    out.numerically_stalled = !out.focal_domain_limited && damping > c.initial_damping;
-                    out.converged = !out.focal_domain_limited && !out.numerically_stalled;
+                        focal_blocked || (out.focal_domain_rejections && damping > c.initial_damping);
+                    out.lens_domain_limited =
+                        lens_blocked || (out.lens_domain_rejections && damping > c.initial_damping);
+                    out.numerically_stalled =
+                        !out.focal_domain_limited && !out.lens_domain_limited && damping > c.initial_damping;
+                    out.converged =
+                        !out.focal_domain_limited && !out.lens_domain_limited && !out.numerically_stalled;
                 }
                 damping = std::max(1e-12, damping * .3);
                 break;
             }
             if (increment < 1e-10) {
                 out.focal_domain_limited =
-                    domain_blocked || (out.focal_domain_rejections && damping > c.initial_damping);
-                out.numerically_stalled = !out.focal_domain_limited;
+                    focal_blocked || (out.focal_domain_rejections && damping > c.initial_damping);
+                out.lens_domain_limited =
+                    lens_blocked || (out.lens_domain_rejections && damping > c.initial_damping);
+                out.numerically_stalled = !out.focal_domain_limited && !out.lens_domain_limited;
                 break;
             }
             damping *= 10;
         }
-        if (out.converged || out.focal_domain_limited || out.numerically_stalled || !moved)
+        if (out.converged || out.focal_domain_limited || out.lens_domain_limited || out.numerically_stalled ||
+            !moved)
             break;
     }
     out.final_cost = cost;
     out.improved_fit = out.accepted_steps && cost < out.initial_cost;
     out.proposed = std::move(cameras);
     out.proposed_poses = rotation_camera_pose_matrices(out.proposed, reference);
-    out.status = out.focal_domain_limited  ? "camera_bundle_focal_domain_limited_proposal"
-                 : out.numerically_stalled ? "camera_bundle_numerically_stalled_proposal"
-                 : out.improved_fit        ? (out.converged ? "camera_bundle_converged_proposal"
-                                                            : "camera_bundle_finite_improving_proposal")
-                 : out.converged           ? "camera_bundle_stationary_unchanged"
-                                           : "camera_bundle_no_improving_step";
+    out.status = out.lens_domain_limited    ? "camera_bundle_lens_domain_limited_proposal"
+                 : out.focal_domain_limited ? "camera_bundle_focal_domain_limited_proposal"
+                 : out.numerically_stalled  ? "camera_bundle_numerically_stalled_proposal"
+                 : out.improved_fit         ? (out.converged ? "camera_bundle_converged_proposal"
+                                                             : "camera_bundle_finite_improving_proposal")
+                 : out.converged            ? "camera_bundle_stationary_unchanged"
+                                            : "camera_bundle_no_improving_step";
     return out;
 }
 } // namespace panorama
