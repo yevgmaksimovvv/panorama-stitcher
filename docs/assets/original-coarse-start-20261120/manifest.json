@@ -1,0 +1,134 @@
+{
+  "prepared/pairs.csv": {
+    "bytes": 1216,
+    "sha256": "45bc0f90ddd60a2256d0e66964afaa193fa6fa0e3c3ef83111df3043bfc2e166"
+  },
+  "prepared/metrics.json": {
+    "bytes": 665,
+    "sha256": "e8ced6c9b7a6c13efd81f3ecb5052d774d3175c9072c888ea27c98d05105ba73"
+  },
+  "prepared/native-scene-frozen-pairs.csv": {
+    "bytes": 1721,
+    "sha256": "2b426a2ba78e7726b2c95427810b65082da285128c5343a95d340be6f34e630e"
+  },
+  "prepared/native-reanchor-observations.csv": {
+    "bytes": 96464,
+    "sha256": "4700482f39a53835da2faaaf90dc7809ac4f622c87651a7d25544f494f727e9c"
+  },
+  "prepared/surface-review.png": {
+    "bytes": 560767,
+    "sha256": "20d9651a1a484cf377964469003e7ce109ab5477da74d7c5cfd41689172d7c0c"
+  },
+  "prepared/native-candidate-points.csv": {
+    "bytes": 72122,
+    "sha256": "f1347cc396b5f49f3f1c27eb4f2778e16284ad5757f92bb69af6843a410cc8d1"
+  },
+  "prepared/growth.csv": {
+    "bytes": 449927,
+    "sha256": "4796a24082a2edfb399a7a21e1fdc905f2e3562cd8c025b43970911738f0b757"
+  },
+  "prepared/comparison.json": {
+    "bytes": 651,
+    "sha256": "9a29a51ef53749740797600c2912d7061fdba71e9701b8b38e0fc1d216024262"
+  },
+  "prepared/native-candidate-cameras.csv": {
+    "bytes": 2851,
+    "sha256": "07849c31230078f4f15d0bd344a5ec2c8fd31098a1f2f78c638ad43e5fc388b2"
+  },
+  "prepared/native-scene-frozen-points.csv": {
+    "bytes": 475103,
+    "sha256": "f94ceab45288d564dd9662810997a2c192e5e1bd38125b052f10fa2054e14d5a"
+  },
+  "prepared/native-reanchor-tracks.csv": {
+    "bytes": 13429,
+    "sha256": "f70139d2d0dfd14cf86131b3df641e90f56b7b11680193b3faada565b4d76b48"
+  },
+  "prepared/observations.csv": {
+    "bytes": 851126,
+    "sha256": "6bcbb689671626f3192806d569bb4ff26dfb53f557276483648d3c04544cedd7"
+  },
+  "prepared/native-refit.json": {
+    "bytes": 390,
+    "sha256": "451b851579acda4df5af8d27b1443b68fa3edc43255f0367015060e03e7943fd"
+  },
+  "direct-native/metrics.json": {
+    "bytes": 665,
+    "sha256": "a225436e0a522dd2d91c6da500e71684087922c62cc7ae17082a9250cb722c84"
+  },
+  "direct-native/native-reanchor-observations.csv": {
+    "bytes": 85418,
+    "sha256": "88f5188b93cc7fd723e764fb11918d691514569bd61d274b1ea42c43c7ff961d"
+  },
+  "direct-native/comparison.json": {
+    "bytes": 658,
+    "sha256": "a66fb8ac1fb9ae70c902db44b5555f37788f111dca02633feea773e0ba0a039f"
+  },
+  "direct-native/native-refit.json": {
+    "bytes": 610,
+    "sha256": "17f1d6bbeafc0e6817868dacb52376b01b120fdfb738ebf324f1e38ef9c746b5"
+  },
+  "native/pairs.csv": {
+    "bytes": 1080,
+    "sha256": "c265dfb2320967710e994a4d3189c7b73a4019fe8bfc62fcf6efe8841c7f7985"
+  },
+  "native/metrics.json": {
+    "bytes": 665,
+    "sha256": "c321c0517ec23bed2b840ae4d3d5f2b9693e2736c147bd5e769f63f610dd45ae"
+  },
+  "native/native-mixed-input.csv": {
+    "bytes": 200168,
+    "sha256": "1a4eaa3adcdb85953094e64e07f6d0889662902d86dd2d7a901f2698c6fa5c3a"
+  },
+  "native/native-scene-frozen-pairs.csv": {
+    "bytes": 1692,
+    "sha256": "b6d85c6cef4cbd2f89be2741951c30d0937f481bd721ce8798efad57378d5108"
+  },
+  "native/native-reanchor-observations.csv": {
+    "bytes": 85663,
+    "sha256": "0a47e1f7238f52ec0f7954a3c593e62bd1d01930a778ee6ea8178d5db1eeac33"
+  },
+  "native/surface-review.png": {
+    "bytes": 586016,
+    "sha256": "36252946177741dfabe7dea38cbed68544c5bbeae650c0d0069724deea1bafdd"
+  },
+  "native/native-candidate-points.csv": {
+    "bytes": 72701,
+    "sha256": "3b92c08c13ae8cfbc11f6f296fc8aebbe351af30eb4d3d23e89f592ffc9c9473"
+  },
+  "native/growth.csv": {
+    "bytes": 504250,
+    "sha256": "7748de86e1dbc1f8dd04b1a9deaa05b7da1da32ce299e0f0abe623058ceea223"
+  },
+  "native/comparison.json": {
+    "bytes": 662,
+    "sha256": "ac40386aadd519e2a405ac624a4cd982ea21eb34f5b76948acfa53403e788d60"
+  },
+  "native/native-candidate-cameras.csv": {
+    "bytes": 2858,
+    "sha256": "692fce03c1d1dcc5afd28a80abd89f87fb4bd296639cd096cfe06b333d88f389"
+  },
+  "native/native-reanchor-starts.csv": {
+    "bytes": 47044,
+    "sha256": "331bb7a7ceeebb4f1b2e82afc94b235f1c91b9fd9d8650308366e3c0c2223104"
+  },
+  "native/native-scene-frozen-points.csv": {
+    "bytes": 641600,
+    "sha256": "4a50119251af658d03d719b743004374a1f8b1bacd755e250caa0ec63871ecc1"
+  },
+  "native/native-reanchor-tracks.csv": {
+    "bytes": 13461,
+    "sha256": "ff1ac649b5fef96942fd986a85de8cb9ce57e0d52759bd335468a73a14745277"
+  },
+  "native/observations.csv": {
+    "bytes": 893420,
+    "sha256": "d97f937784642eea5aad7c9d4d1f0f81a7ca9668e9632160f9d7ceef167c07e9"
+  },
+  "native/native-refit.json": {
+    "bytes": 677,
+    "sha256": "c06fe62ba2ae8fec6efa07c3becc3ac7227c7971f58e186b5dba56a0e54a4a61"
+  },
+  "validation.json": {
+    "bytes": 2768,
+    "sha256": "78a13f1c05a3b724494b4a804198b8ecaeb69f0a12e156d83c1fe68bc54c48da"
+  }
+}

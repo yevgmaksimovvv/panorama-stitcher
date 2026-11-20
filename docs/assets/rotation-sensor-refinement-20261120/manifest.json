@@ -1,0 +1,70 @@
+{
+  "durlach-before-pairs.csv": {
+    "bytes": 2303,
+    "sha256": "8b3a4bd1dd498c17c44d6151ace8f79fe8627833514c88d8b524859c051538f2"
+  },
+  "passta-blue-after-pairs.csv": {
+    "bytes": 3326,
+    "sha256": "b9e597fc3e0b8f37d9bfaf037f299f312575c3b399a0f26849d7f91918fef937"
+  },
+  "passta-blue-frozen-pairs.csv": {
+    "bytes": 1258,
+    "sha256": "630e8a4ecd7267bdef771ad1926fb0117ad72800967f3866b6aaf624fb7395da"
+  },
+  "durlach-independent.json": {
+    "bytes": 272,
+    "sha256": "e80c468e6ef3a23d72d4f6551b072bfe7382bc05e4311c35144c51a726bd298d"
+  },
+  "durlach-after-pairs.csv": {
+    "bytes": 2101,
+    "sha256": "e90982fd88081ad069d179802269db3a72e69d76f59ea7c70ad410cbab1ce6da"
+  },
+  "durlach-after/native-query-map.png": {
+    "bytes": 2397694,
+    "sha256": "92b0a191335028538641e89916bb925ee01112f7c557d98f60e5819a54dee3aa"
+  },
+  "durlach-after/counts.csv": {
+    "bytes": 153,
+    "sha256": "f8b84de943bc64141e26217ce4b162637c320932625ae127f2b220cc1252cfbc"
+  },
+  "validation.json": {
+    "bytes": 2629,
+    "sha256": "0a8ed1f36d73f83c9c9d7972915f09395e6f4def318d0272a0d5bd7663ade6f8"
+  },
+  "passta-blue-before-pairs.csv": {
+    "bytes": 3365,
+    "sha256": "fa417ee0412ddec6afdacdf4bd6f28752a4011cd3e06d11bb217c8c01cb5b065"
+  },
+  "passta-blue-metrics.json": {
+    "bytes": 630,
+    "sha256": "894a3a27d37c5ff55941123cb915abc37f7511f4f4fa5ad92b8740e77f6465cc"
+  },
+  "durlach-metrics.json": {
+    "bytes": 626,
+    "sha256": "56502a492acbe327f996c719ab04c2874cad0edf0fe42bc8d34723b6428ba47d"
+  },
+  "passta-blue-after/native-query-map.png": {
+    "bytes": 1047034,
+    "sha256": "95d34e266ffbdd53ceccde7d78ff185a87f8c543edf326a200292dd05f45b27a"
+  },
+  "passta-blue-after/counts.csv": {
+    "bytes": 153,
+    "sha256": "f39a56f405a42a77997b9f42f600bbfcae9c7a9134417b26739d9f265231bfa7"
+  },
+  "durlach-before/native-query-map.png": {
+    "bytes": 2398694,
+    "sha256": "45d35c6a0b7622295428b2ea839fb63a5da891614dd52905b525251fe1bb8428"
+  },
+  "durlach-before/counts.csv": {
+    "bytes": 152,
+    "sha256": "3022c82b695480a056e582449d1c6ff87eb919c759cdba283e01b01eda435a6d"
+  },
+  "passta-blue-independent.json": {
+    "bytes": 275,
+    "sha256": "87aa69dd75ddcf36c619b2ed3b2fd765ba3ada2f168386de7bd21712fd029ea4"
+  },
+  "durlach-frozen-pairs.csv": {
+    "bytes": 817,
+    "sha256": "afcf58ee142b9b253070c606d0e0983eeaab9e2f75b5d54b105dfe492ec6e4fb"
+  }
+}

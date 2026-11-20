@@ -1,0 +1,53 @@
+{
+  "stage": "original_rgb_triplet_discovery_and_multiview_only_position_check",
+  "native_panorama_gates_changed": false,
+  "initial_rotations_and_lenses_fixed": true,
+  "third_pair_sampling_uses_measured_previous_pixel": true,
+  "maximum_two_path_disagreement_px": 1,
+  "planned_audit_centre_reservation_px": 12,
+  "cli_only_core_build_verified": true,
+  "release_tests_passed": 26,
+  "asan_ubsan_tests_passed": 6,
+  "three_real_runs_byte_identical_on_repeat": true,
+  "frame_swap_refused_before_export": true,
+  "controls": {
+    "discovered_three_view_tracks_without_prior_pair": true,
+    "all_three_rgb_measurements_required": true,
+    "measured_endpoints_outside_the_frozen_audit_reservations": true,
+    "blank_third_image_refused": true,
+    "antipodal_third_camera_no_common_fit_queries": true,
+    "analytic_centres_transfer_to_heldout_two_view_point": true
+  },
+  "scenes": {
+    "durlach": {
+      "input_manifest": "../../../data/series/durlach-saumarkt-manifest.json",
+      "dimensions": [2560, 1920],
+      "prior_track_extension": "../scene-tracks-position-20261120/durlach/extended/metrics.json",
+      "direct": "durlach/direct-triplets/metrics.json",
+      "combined": "durlach/combined/metrics.json",
+      "combined_position": "durlach/combined/position-seed.json",
+      "multiview_only_position": "durlach/multiview-only/position-seed.json",
+      "two_view_holdout": "durlach/multiview-only/two-view-holdout.json"
+    },
+    "passta_blue": {
+      "input_manifest": "../../../data/series/passta-horizontal-manifest.json",
+      "dimensions": [1280, 1920],
+      "prior_track_extension": "../scene-tracks-position-20261120/passta-blue/extended/metrics.json",
+      "direct": "passta-blue/direct-triplets/metrics.json",
+      "combined": "passta-blue/combined/metrics.json",
+      "combined_position": "passta-blue/combined/position-seed.json",
+      "multiview_only_position": "passta-blue/multiview-only/position-seed.json",
+      "two_view_holdout": "passta-blue/multiview-only/two-view-holdout.json"
+    },
+    "passta_lunch": {
+      "input_manifest": "../../../data/series/passta-horizontal-manifest.json",
+      "prepared_dimensions": [816, 1224],
+      "prior_track_extension": "passta-lunch/extended/metrics.json",
+      "direct": "passta-lunch/direct-triplets/metrics.json",
+      "combined": "passta-lunch/combined/metrics.json",
+      "combined_position": "passta-lunch/combined/position-seed.json",
+      "multiview_only_position": "passta-lunch/multiview-only/position-seed.json",
+      "two_view_holdout": "passta-lunch/multiview-only/two-view-holdout.json"
+    }
+  }
+}

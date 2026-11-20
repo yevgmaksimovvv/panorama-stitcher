@@ -1,0 +1,47 @@
+{
+  "stage": "reciprocal_inverse_depth_growth",
+  "primary_source": "https://www.cs.cmu.edu/~rcollins/Pub/iuw96_multi.html",
+  "scene": "PASSTA Lunch Room",
+  "input_manifest": "../../../data/series/passta-horizontal-manifest.json",
+  "joint_camera_fit": "../joint-scene-bundle-20261120/validation.json",
+  "prior_depth_audit": "../depth-surface-20261120/validation.json",
+  "source_order_and_all_12_required_pairs_kept": true,
+  "fitting_dimensions": [816, 1224],
+  "native_independent_audit_dimensions": [3648, 5472],
+  "domain": "Finite inverse optical depth range of active fitted landmarks observed in each camera. 64 uniform intervals and deterministic local refinement. The bounded domain is not extrapolated.",
+  "rgb_training": "Source Harris maxima using the existing Gaussian descriptor and native texture, ambiguity, distance and reciprocal-return limits.",
+  "reservation": "Reject new centres in the 12 working-pixel reservation around every frozen audit centre in both views, with the exact acquired-pixel lift.",
+  "prior_surface_policy": "Keep existing nearest surface hits in each source chart. Use extended triangles only for unmodelled rays and require reciprocal 3D agreement in the other view.",
+  "native_panorama_thresholds_changed": false,
+  "produced_panorama": false,
+  "release_tests_passed": 18,
+  "asan_ubsan_tests_passed": 8,
+  "cli_only_core_build_verified": true,
+  "prepared_and_native_repeated_byte_identical": true,
+  "reserved_centre_mutation_refused_by_verifier": true,
+  "controls": {
+    "known_plane_depth_recovered": true,
+    "same_camera_centre_refused": true,
+    "outside_calibrated_depth_range_refused": true,
+    "blank_target_refused": true,
+    "periodic_ambiguous_pattern_refused": true,
+    "original_surface_preserved_across_extended_occlusion_conflict": true
+  },
+  "results": {
+    "prepared": {
+      "metrics": "prepared/metrics.json",
+      "before_after": "prepared/comparison.json",
+      "growth_attempts": "prepared/growth.csv",
+      "raw_rgb_checks": "prepared/observations.csv",
+      "unguarded_comparison": "unguarded-prepared.json"
+    },
+    "native": {
+      "metrics": "native/metrics.json",
+      "before_after": "native/comparison.json",
+      "growth_attempts": "native/growth.csv",
+      "raw_rgb_checks": "native/observations.csv",
+      "unguarded_comparison": "unguarded-native.json",
+      "visual": "native/surface-review.png"
+    }
+  }
+}

@@ -1,0 +1,94 @@
+{
+  "durlach/joint-crossfit/metrics.json": {
+    "bytes": 324,
+    "sha256": "e487f476099ccc5f07114a261d019743061346f647333185e6645da465afd817"
+  },
+  "durlach/joint-crossfit/fitting-track-ids.csv": {
+    "bytes": 13227,
+    "sha256": "84e82a10116ae2aa169f71030b20510b572b84d07cb0b8b4d0790d3712837701"
+  },
+  "durlach/joint-crossfit/two-view-holdout.csv": {
+    "bytes": 60497,
+    "sha256": "ec90c402b95fb240dfbeb48d7dd6f861d9f8e3cb8a593923bca33b1088bb06e5"
+  },
+  "durlach/joint-crossfit/folds.csv": {
+    "bytes": 563,
+    "sha256": "9517733f605f0bf7e39303784fe8a17545379fa7e8ff8fab1026a12e9559d89f"
+  },
+  "durlach/joint-bundle/metrics.json": {
+    "bytes": 668,
+    "sha256": "6da67f0df614ccfa8508fb4228b60a5e3a431aaf2dbbb0ba49f34d432bfbc688"
+  },
+  "durlach/joint-bundle/two-view-holdout.csv": {
+    "bytes": 58814,
+    "sha256": "c0e58a7c00524a6b0deb3dd232dd518c94567f53d1c062b0b4db44e3b2b35b2d"
+  },
+  "validation.json": {
+    "bytes": 2829,
+    "sha256": "41be8523a9956050dd6c8c74f2a30a72644416f3a03bdc44b4937fb9804e7e85"
+  },
+  "passta-lunch/joint-crossfit/metrics.json": {
+    "bytes": 401,
+    "sha256": "379576b7046c796833eeefc3872dccadf6b9af64732a57f46ca9ec3aa1e5f8af"
+  },
+  "passta-lunch/joint-crossfit/heldout-review.png": {
+    "bytes": 574311,
+    "sha256": "9fcbfb75a6588a24c3e56f545e8d79efc039bdfe35a9e9c016f5b86171b9487a"
+  },
+  "passta-lunch/joint-crossfit/fitting-track-ids.csv": {
+    "bytes": 23337,
+    "sha256": "b9ffd74146f8530f6070a05e2946492bb103ae4493c1384a1d5af313a3f82bb6"
+  },
+  "passta-lunch/joint-crossfit/fold-0-rig.csv": {
+    "bytes": 2824,
+    "sha256": "ce09b99a22098da917358fc8da688cf418721e3ab8b61f9b7ae878349c3b411e"
+  },
+  "passta-lunch/joint-crossfit/fold-1-rig.csv": {
+    "bytes": 2843,
+    "sha256": "505eca88f9b7fd83eec2b5be82829e334d1f18699616af4dae57df49a7f62997"
+  },
+  "passta-lunch/joint-crossfit/two-view-holdout.csv": {
+    "bytes": 89853,
+    "sha256": "3ef02ef41e4e0e98b148c6af5b982cd523e0381b9182e6b3d4edad3f202c1bdb"
+  },
+  "passta-lunch/joint-crossfit/folds.csv": {
+    "bytes": 698,
+    "sha256": "94613bcace01e295b26ef509f92090ef3594a09cf3a7012ad95da4309c3c8857"
+  },
+  "passta-lunch/joint-crossfit/fold-2-rig.csv": {
+    "bytes": 2830,
+    "sha256": "bc84ecdd2968d129c02b22cbce8ed5d9a5d62fd686328cd5838e3081e6396969"
+  },
+  "passta-lunch/joint-bundle/metrics.json": {
+    "bytes": 731,
+    "sha256": "35223478bd4a389268a7a7d41e9f0f08507b3482b831742ea0c4d36de183b998"
+  },
+  "passta-lunch/joint-bundle/two-view-holdout.csv": {
+    "bytes": 77744,
+    "sha256": "765790e51a563bda5a6d9972b63459d707fe5c63c3bf1ab6ffb17d31930f04b7"
+  },
+  "passta-blue/joint-crossfit/metrics.json": {
+    "bytes": 327,
+    "sha256": "e0189cc3ec6f83b968965648adb05a277507c439cd4db721a0c96abdcb0342b6"
+  },
+  "passta-blue/joint-crossfit/fitting-track-ids.csv": {
+    "bytes": 17791,
+    "sha256": "7f189610df8442ecca37745a7e659bad3b11bacc5ac2c7818d0ca99615e81059"
+  },
+  "passta-blue/joint-crossfit/two-view-holdout.csv": {
+    "bytes": 80271,
+    "sha256": "13896dbaba9f6c0b7d365edcff69c8880cf77cd7d748ecf9b5e634a5bdf69f5f"
+  },
+  "passta-blue/joint-crossfit/folds.csv": {
+    "bytes": 668,
+    "sha256": "d318493a066568f4ff8ebe9c284c914f720e4f3624ad37cb62890e07df39506a"
+  },
+  "passta-blue/joint-bundle/metrics.json": {
+    "bytes": 670,
+    "sha256": "7aa720955702f713d76ca9df82ac5184e5f728b5b38046a34b2f9d7a3d0c92a8"
+  },
+  "passta-blue/joint-bundle/two-view-holdout.csv": {
+    "bytes": 75224,
+    "sha256": "49ce9f33d1c9188a8467cfb9bbfdb6b904008ceb69f5c6c2de02fbf1cb498d36"
+  }
+}

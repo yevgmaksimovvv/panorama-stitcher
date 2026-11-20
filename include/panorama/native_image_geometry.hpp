@@ -131,6 +131,16 @@ std::vector<NativeGeometryObservation> measure_native_mapped_points(
     const NativeCoordinateMap &forward, const NativeCoordinateMap &backward,
     const NativeImageGeometryConfig &config = {}, std::optional<std::size_t> channel = {},
     std::optional<Homography> frozen_sampling_reference = {});
+struct NativeMappedPointQuery {
+    Point2d source;
+    NativeCoordinateMap forward, backward;
+};
+// Per-query maps for finite 3D patch planes. Convert the two source images
+// to the shared intensity representation once for the entire batch.
+std::vector<NativeGeometryObservation> measure_native_mapped_queries(
+    const RgbImage &source, const RgbImage &target, std::span<const NativeMappedPointQuery> queries,
+    const NativeImageGeometryConfig &config = {}, std::optional<std::size_t> channel = {},
+    std::optional<Homography> frozen_sampling_reference = {});
 struct NativeBorderObservation {
     NativeGeometryObservation point;
     std::size_t window_radius = 12;

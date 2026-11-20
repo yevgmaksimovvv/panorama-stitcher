@@ -1,0 +1,41 @@
+{
+  "stage": "native_rgb_depth_transfer_residual",
+  "scene": "PASSTA Lunch Room",
+  "input_manifest": "../../../data/series/passta-horizontal-manifest.json",
+  "prior_protected_depth": "../protected-depth-growth-20261120/validation.json",
+  "camera_and_scene_geometry_fixed": true,
+  "fit": "An aperture-interior compact field in the second sensor. Fixed occupied 32 by 24 grid, radius 0.125, existing no-fold and inverse certificates.",
+  "centres": "The original validation query centres are fixed. Training query centres can be proposed from prepared RGB, but matching and residual fitting run at the input RGB resolution. Both cameras avoid the frozen audit-centre reservations.",
+  "acceptance": "Preserve all original geometric projections, eligible measurements and verified matches. Reproject every previously measured target, keep the bounds and do not increase median or P95. Require a material improvement. Refused candidates preserve the prior output.",
+  "native_panorama_thresholds_changed": false,
+  "produced_panorama": false,
+  "release_tests_passed": 20,
+  "asan_ubsan_tests_passed": 10,
+  "cli_only_core_build_verified": true,
+  "both_real_rgb_and_refinement_ledgers_reproducible": true,
+  "controls": {
+    "known_compact_displacement_recovered_at_unseen_pixel": true,
+    "same_field_used_for_reverse": true,
+    "acquired_border_preserved": true,
+    "frozen_target_substitution_refused": true,
+    "loss_of_prior_rgb_confirmation_refused": true,
+    "forged_native_acceptance_refused_by_replay": true,
+    "forged_reserved_residual_anchor_refused_by_replay": true
+  },
+  "results": {
+    "prepared": {
+      "rgb_dimensions": [816, 1224],
+      "metrics": "prepared/metrics.json",
+      "comparison": "prepared/comparison.json",
+      "pair_decisions": "prepared/refinement-pairs.csv",
+      "closing_pair_review": "prepared/refinement-review.png"
+    },
+    "native": {
+      "rgb_dimensions": [3648, 5472],
+      "metrics": "native/metrics.json",
+      "comparison": "native/comparison.json",
+      "pair_decisions": "native/refinement-pairs.csv",
+      "closing_pair_review": "native/refinement-review.png"
+    }
+  }
+}

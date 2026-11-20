@@ -1,0 +1,98 @@
+{
+  "native/pairs.csv": {
+    "bytes": 1080,
+    "sha256": "c265dfb2320967710e994a4d3189c7b73a4019fe8bfc62fcf6efe8841c7f7985"
+  },
+  "native/metrics.json": {
+    "bytes": 673,
+    "sha256": "0074a634499332a675d0e307b58d6dac27c070ad8eb1df478ab6c1cdd0702e13"
+  },
+  "native/native-scene-frozen-pairs.csv": {
+    "bytes": 1692,
+    "sha256": "b6d85c6cef4cbd2f89be2741951c30d0937f481bd721ce8798efad57378d5108"
+  },
+  "native/surface-review.png": {
+    "bytes": 586016,
+    "sha256": "36252946177741dfabe7dea38cbed68544c5bbeae650c0d0069724deea1bafdd"
+  },
+  "native/growth.csv": {
+    "bytes": 504250,
+    "sha256": "7748de86e1dbc1f8dd04b1a9deaa05b7da1da32ce299e0f0abe623058ceea223"
+  },
+  "native/comparison.json": {
+    "bytes": 365,
+    "sha256": "f67d72199bdd0aa4d1b2d8f9d64ee064c749c8065ba375408041d09db75cb101"
+  },
+  "native/verified-losses.csv": {
+    "bytes": 963,
+    "sha256": "0ef4a8410712ac207666707cfb6deff44199c18dbc791b2faa64c92e31795c2b"
+  },
+  "native/attribution-observations.csv": {
+    "bytes": 383347,
+    "sha256": "b248e1a09d949dc1208c06d760d0cff038a9eb3f667bd3ffaf508e55a4219393"
+  },
+  "native/attribution-pairs.csv": {
+    "bytes": 2348,
+    "sha256": "2ddc581f0efa59fd27ffeff104685cafab3e068a26fb917319657980097830d9"
+  },
+  "native/native-scene-frozen-points.csv": {
+    "bytes": 641600,
+    "sha256": "4a50119251af658d03d719b743004374a1f8b1bacd755e250caa0ec63871ecc1"
+  },
+  "native/closing-loss.png": {
+    "bytes": 46148,
+    "sha256": "19a6e7990f72f3548b0e9cdb6321cd441a1d22d04cc58b9363c3fc529889934e"
+  },
+  "native/observations.csv": {
+    "bytes": 893420,
+    "sha256": "d97f937784642eea5aad7c9d4d1f0f81a7ca9668e9632160f9d7ceef167c07e9"
+  },
+  "conditioned-native/pairs.csv": {
+    "bytes": 1047,
+    "sha256": "249ebbd46131e5d2ee41dfbe48d487f75dea94498fed93befcdc47cf79ba968f"
+  },
+  "conditioned-native/metrics.json": {
+    "bytes": 665,
+    "sha256": "06c910b7de12edc044c55b8ca71de068f62f4b9c44a5251aec2dbf4f5edef498"
+  },
+  "conditioned-native/native-scene-frozen-pairs.csv": {
+    "bytes": 1704,
+    "sha256": "5e0afd2daf2b96ac7f81d4f7be765555ce685ac296a4300623e008835730c4bd"
+  },
+  "conditioned-native/native-rank-refit.json": {
+    "bytes": 423,
+    "sha256": "90e99127d24e3031db1cf77d3a1d5e07458d20446d6d7c3fbbaa9f9d2fa5587b"
+  },
+  "conditioned-native/surface-review.png": {
+    "bytes": 585893,
+    "sha256": "cc232032973723efbd0243ecd71d79d078fabdf76b77ac73ffb6b8cae30e23c2"
+  },
+  "conditioned-native/native-candidate-points.csv": {
+    "bytes": 72423,
+    "sha256": "0405be18d705af6d81c6e3bec28a5ed3760436c542913fb7d49ff579748c5c60"
+  },
+  "conditioned-native/growth.csv": {
+    "bytes": 504250,
+    "sha256": "7748de86e1dbc1f8dd04b1a9deaa05b7da1da32ce299e0f0abe623058ceea223"
+  },
+  "conditioned-native/comparison.json": {
+    "bytes": 657,
+    "sha256": "3f5540a9ce129d56e4fd1aa045fc3e58550b029afb460e4622bd292c15e41044"
+  },
+  "conditioned-native/native-candidate-cameras.csv": {
+    "bytes": 2846,
+    "sha256": "0bf5646c9e1c48c5d384aa4c1bf2f984b058b9ff29f001b2ae04222ca2d66660"
+  },
+  "conditioned-native/native-scene-frozen-points.csv": {
+    "bytes": 641346,
+    "sha256": "355b870219719e591bad0572458e1798bdd540b25ef451711e00fec30b5d0d87"
+  },
+  "conditioned-native/observations.csv": {
+    "bytes": 893278,
+    "sha256": "c2b17f613f5bc20aa095d88023f93da32556bb9636c0de1353983184249d483c"
+  },
+  "validation.json": {
+    "bytes": 2220,
+    "sha256": "500bbbe68e04f114338b98e9b9e9fd477cdfc2890515fb8864aa5907420085fb"
+  }
+}

@@ -1,8 +1,11 @@
 #include "native_probe_io.hpp"
+#include "panorama/coupled_deformation.hpp"
 #include "panorama/native_image_geometry_io.hpp"
 #include "panorama/rotation_camera_io.hpp"
 #include "panorama/rotation_loop.hpp"
+#include "panorama/rotation_sensor_map.hpp"
 #include "panorama/detail/native_harris_queries.hpp"
+#include "reference_camera_projection.hpp"
 #include "sha256.hpp"
 #include <algorithm>
 #include <chrono>
@@ -488,6 +491,99 @@ void guard() {
     after.source_cameras[1] = increment_rotation_camera(after.source_cameras[1], {.01, 0, 0}, 0);
     rejects([&] { (void)assess_native_refinement(before, after); });
 }
+void sensor_refinement() {
+    const auto f = fixture();
+    auto cameras = f.cameras;
+    for (const auto i : {4u, 5u})
+        cameras[i] = RotationCamera(cameras[i].intrinsics(), cameras[i].camera_to_world(), i == 4 ? -.05 : .1);
+    std::vector<CoupledDeformationFrame> frames;
+    for (std::size_t i = 0; i < cameras.size(); ++i)
+        frames.push_back({241, 161, f.poses[i], {}, i != 5, cameras[i].division_coefficient()});
+
+    const Point2d centre{7.5 / 32, 12.5 / 24};
+    const Point2d coefficient{.014, -.012};
+    constexpr double radius = .125;
+    const auto reference_warp = [&](Point2d p) {
+        const long double u = (p.x + .5L) / 241, v = (p.y + .5L) / 161;
+        const auto r = std::hypot(u - centre.x, v - centre.y) / radius;
+        const auto remaining = std::max(0.L, 1 - r);
+        const auto kernel = std::pow(remaining, 4) * (4 * r + 1);
+        return Point2d{double(p.x + 241 * coefficient.x * kernel), double(p.y + 161 * coefficient.y * kernel)};
+    };
+    const auto reference_pair = [&](Point2d p) {
+        return verification::reference_camera_projection(cameras[5], cameras[4], reference_warp(p));
+    };
+    std::vector<CoupledDeformationObservation> fitting;
+    for (int y = 55; y <= 111; y += 4)
+        for (int x = 33; x <= 81; x += 4) {
+            const Point2d p{double(x), double(y)};
+            fitting.push_back({5, 4, p, reference_pair(p)});
+        }
+    CoupledDeformationConfig config;
+    config.new_field_radius = radius;
+    const auto fit = refine_coupled_deformations(frames, fitting, 0, config, {}, cameras);
+    require(fit.available && fit.fitting_residuals.size() == fitting.size() && fit.proposed_poses == f.poses &&
+                fit.proposed[5] && certify_rotation_sensor_field(*fit.proposed[5]),
+            "Physical local fitting failed to recover a certified field behind the global reference camera");
+    const auto &field = *fit.proposed[5];
+    double old_squared = 0, new_squared = 0;
+    std::size_t held_out = 0;
+    for (double y = 57.3; y < 111; y += 5)
+        for (double x = 35.7; x < 80; x += 5) {
+            const Point2d p{x, y};
+            const auto q = reference_pair(p);
+            const auto rigid = map_rotation_sensor_pair(cameras[5], cameras[4], nullptr, nullptr, p, 64);
+            const auto proposed = map_rotation_sensor_pair(cameras[5], cameras[4], &field, nullptr, p, 64);
+            require(rigid && proposed, "Held-out physical observation became unobservable");
+            const auto inverse = map_rotation_sensor_pair(cameras[4], cameras[5], nullptr, &field, *proposed, 64);
+            require(inverse && std::hypot(inverse->x - x, inverse->y - y) < 1e-7,
+                    "Deformed camera ray did not invert back to the same acquired pixel");
+            old_squared += std::pow(rigid->x - q.x, 2) + std::pow(rigid->y - q.y, 2);
+            new_squared += std::pow(proposed->x - q.x, 2) + std::pow(proposed->y - q.y, 2);
+            ++held_out;
+        }
+    require(std::sqrt(new_squared / held_out) < .06 && new_squared < old_squared / 100,
+            "Recovered field did not improve independent subpixel sensor correspondences");
+    for (const Point2d p : {Point2d{-.5, 82}, Point2d{240.5, 82}, Point2d{56, -.5}, Point2d{56, 160.5}}) {
+        const auto q = deform_image_coordinate(&field, 241, 161, p);
+        require(q.x == p.x && q.y == p.y, "Physical sensor field moved an acquired aperture border");
+    }
+    const Point2d p{centre.x * 241 - .5, centre.y * 161 - .5};
+    bool unproved = false;
+    require(!map_rotation_sensor_pair(cameras[5], cameras[0], &field, nullptr, p, 64, &unproved) && !unproved,
+            "The field classified an invisible ray as a numerical inverse failure");
+    require(!map_rotation_sensor_pair(cameras[4], cameras[5], nullptr, &field, reference_pair(p), 1, &unproved) &&
+                unproved, "An exhausted sensor inverse was classified as missing acquisition");
+
+    // These original frames contain no sensor warp. The same audit and
+    // frozen target guard must see a field that worsens their geometry.
+    const std::vector<NativeGeometryPair> pairs{{4, 5, true}};
+    const auto native_config = rotation_camera_native_config();
+    const auto base = audited(f, f.cameras, f.poses, pairs);
+    std::vector<std::optional<LocalDeformation>> fields(cameras.size());
+    fields[5] = field;
+    const auto changed = audit_native_image_geometry(f.images, f.poses, pairs, native_config, {},
+                                                    fields, {}, f.poses, f.cameras);
+    const auto frozen = assess_native_refinement(base, changed);
+    require(!frozen.nonregressing && !frozen.points.empty() && frozen.newly_exceeded_frozen_points > 0,
+            "Frozen audit did not detect an unjustified field on the rigid analytic image fixture");
+    const auto root = fs::temp_directory_path() /
+                      ("panorama-sensor-map-" + std::to_string(std::chrono::steady_clock::now().time_since_epoch().count()));
+    write_native_image_geometry(root, f.images, f.poses, changed, native_config, true);
+    require(fs::exists(root / "source-cameras.csv") && fs::exists(root / "deformation-coefficients.csv"),
+            "Sensor review omitted a source-map snapshot");
+    auto crossing = field;
+    crossing.centres[0].x = .02;
+    require(certify_local_deformation(crossing) && !certify_rotation_sensor_field(crossing),
+            "Global injectivity alone unexpectedly proved aperture-boundary identity");
+    fields[5] = std::move(crossing);
+    rejects([&] {
+        (void)audit_native_image_geometry(f.images, f.poses, pairs, native_config, {}, fields, {}, f.poses, f.cameras);
+    });
+    fs::remove_all(root);
+    std::cout << "Held-out RMS " << std::sqrt(old_squared / held_out) << " -> "
+              << std::sqrt(new_squared / held_out) << " px, " << held_out << " points\n";
+}
 void point_reference(const fs::path &output) {
     require(!output.empty() && !fs::exists(output), "Point-camera oracle needs a new explicit output");
     const auto f = fixture();
@@ -567,6 +663,8 @@ int main(int argc, char **argv) {
             statistics();
         else if (name == "guard")
             guard();
+        else if (name == "sensor_refinement")
+            sensor_refinement();
         else if (name == "writer")
             writer();
         else if (name == "query_completion")

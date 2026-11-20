@@ -1,0 +1,51 @@
+{
+  "stage": "rotation_sensor_refinement",
+  "native_acceptance_thresholds_changed": false,
+  "sensor_kernel_radius_aperture_fraction": 0.125,
+  "fitting_input": "all original camera bundle fitting rows and their existing weights",
+  "heldout_policy": "the original RGB grid, sampling reference and required pairs remain fixed; all baseline measured targets are replayed",
+  "spherical_renderer": "fixed calibrated cameras",
+  "release_tests_passed": 17,
+  "asan_ubsan_tests_passed": 3,
+  "cli_only_build_verified": true,
+  "analytic_control": {
+    "heldout_points": 99,
+    "rigid_rms_px": 0.820788,
+    "sensor_field_rms_px": 0.0000197781,
+    "positive_depth_pair_behind_global_reference": true,
+    "identity_at_all_four_sensor_edges": true,
+    "wrong_sensor_field_on_rigid_analytic_rgb_refused_by_frozen_target_guard": true,
+    "crossing_kernel_refused_by_audit_and_offline_verifier": true,
+    "inverse_exhaustion_distinguished_from_missing_acquisition": true
+  },
+  "scenes": {
+    "durlach": {
+      "input_manifest": "../../../data/series/durlach-saumarkt-manifest.json",
+      "options": ["--rotation-loop-review", "--loop-optics", "division", "--loop-shared-division", "--loop-fit-closure", "--loop-local-geometry-review"],
+      "original_frame_count": 9,
+      "repeat_cli_exit_code": 0,
+      "all_output_files_byte_identical_on_repeat": true,
+      "rigid_observation_ledger_byte_identical_to_prior_run": true,
+      "rigid_pairs": "durlach-before-pairs.csv",
+      "field_pairs": "durlach-after-pairs.csv",
+      "frozen_pairs": "durlach-frozen-pairs.csv",
+      "proposal": "durlach-metrics.json",
+      "independent_geometric_replay": "durlach-independent.json",
+      "closing_pair_visuals": ["durlach-before/native-query-map.png", "durlach-after/native-query-map.png"]
+    },
+    "passta_blue": {
+      "input_manifest": "../../../data/series/passta-horizontal-manifest.json",
+      "options": ["--rotation-loop-review", "--loop-optics", "division", "--loop-shared-division", "--loop-shared-focal", "--loop-fit-closure", "--loop-local-geometry-review"],
+      "original_frame_count": 15,
+      "repeat_cli_exit_code": 0,
+      "all_output_files_byte_identical_on_repeat": true,
+      "rigid_observation_ledger_byte_identical_to_prior_run": true,
+      "rigid_pairs": "passta-blue-before-pairs.csv",
+      "field_pairs": "passta-blue-after-pairs.csv",
+      "frozen_pairs": "passta-blue-frozen-pairs.csv",
+      "proposal": "passta-blue-metrics.json",
+      "independent_geometric_replay": "passta-blue-independent.json",
+      "closing_pair_visuals": ["passta-blue-after/native-query-map.png"]
+    }
+  }
+}

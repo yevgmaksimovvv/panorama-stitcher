@@ -1,0 +1,4 @@
+fold,multiview_fitting,two_view_fitting,two_view_heldout,initialized_tracks,initialized_observations,position_status,bundle_status,rank,parameters,accepted_steps,rank_rejected_trials,loss_before,loss_after,replayed_loss,replayed_observations
+0,0,524,315,0,0,refused_insufficient_finite_track_constraints,refused_no_initial_scene,0,47,0,0,-1,-1,-1,0
+1,0,557,282,0,0,refused_insufficient_finite_track_constraints,refused_no_initial_scene,0,47,0,0,-1,-1,-1,0
+2,0,597,242,0,0,refused_insufficient_finite_track_constraints,refused_no_initial_scene,0,47,0,0,-1,-1,-1,0

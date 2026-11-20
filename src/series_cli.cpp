@@ -8,6 +8,7 @@
 #include "panorama/series_area_borders.hpp"
 #include "panorama/rotation_camera_io.hpp"
 #include "panorama/rotation_loop.hpp"
+#include "panorama/rotation_sensor_refinement.hpp"
 #include "panorama/spherical_composition.hpp"
 #include "panorama/scene_geometry_io.hpp"
 #include "panorama/native_geometry.hpp"
@@ -28,6 +29,47 @@ std::size_t number(std::string_view text) {
         throw std::invalid_argument("Invalid series budget value");
     return value;
 }
+void write_sensor_refinement(const std::filesystem::path &root, std::span<const panorama::RgbImage> images,
+                             const panorama::RotationSensorRefinementReview &review) {
+    std::filesystem::create_directory(root);
+    std::ofstream metrics(root / "metrics.json");
+    const auto &fit = review.fitting;
+    metrics << std::boolalpha << std::setprecision(17)
+            << "{\"status\":\"" << review.status << "\",\"training_status\":\"" << fit.status
+            << "\",\"training_stop\":\"" << fit.optimization_status
+            << "\",\"training_rows\":" << review.fitting_rows << ",\"unknowns\":" << fit.unknowns
+            << ",\"accepted_steps\":" << fit.iterations << ",\"certified_fields\":" << review.certified_fields
+            << ",\"initial_training_objective\":" << fit.initial_objective
+            << ",\"final_training_objective\":" << fit.final_objective
+            << ",\"native_audit_performed\":" << review.native.has_value()
+            << ",\"native_image_alignment_supported\":" << (review.native && review.native->image_alignment_supported)
+            << ",\"image_supported\":" << review.image_supported;
+    if (review.native)
+        panorama::write_native_image_geometry(root / "native-audit", images, review.native->original_poses,
+                                              *review.native, review.native->configuration, false);
+    if (review.frozen) {
+        const auto &guard = *review.frozen;
+        metrics << ",\"frozen_nonregressing\":" << guard.nonregressing
+                << ",\"frozen_material_gain\":" << guard.material_gain
+                << ",\"frozen_points\":" << guard.points.size()
+                << ",\"missing_eligible\":" << guard.missing_eligible
+                << ",\"missing_matches\":" << guard.missing_matches
+                << ",\"regressed_pairs\":" << guard.regressed_pairs
+                << ",\"newly_exceeded_frozen_points\":" << guard.newly_exceeded_frozen_points;
+        std::ofstream frozen(root / "frozen-pairs.csv");
+        frozen << std::setprecision(17) << "pair,points,median_before,median_after,p95_before,p95_after,regressed\n";
+        for (const auto &pair : guard.pairs)
+            frozen << pair.pair << ',' << pair.points << ',' << pair.median_before << ',' << pair.median_after
+                   << ',' << pair.p95_before << ',' << pair.p95_after << ',' << int(pair.regressed) << '\n';
+        frozen.close();
+        if (!frozen)
+            throw std::runtime_error("Cannot write frozen sensor-pair evidence");
+    }
+    metrics << ",\"adopted\":false,\"panorama_permitted\":false}\n";
+    metrics.close();
+    if (!metrics)
+        throw std::runtime_error("Cannot write sensor refinement metrics");
+}
 void usage(std::ostream &out) {
     out << "Usage: panorama_align_series OUTPUT_DIR INPUT1.png ... INPUT5.png [up to 15 inputs] [--attempts 0..3] "
            "[--grid-rounds 1..3] [--direct] [--photometry] [--photometry-direct-pairs] [--photometry-rgb-joint] "
@@ -47,6 +89,8 @@ void usage(std::ostream &out) {
         << "--loop-shared-division fits one normalized distortion coefficient for fixed loop optics in division mode.\n"
         << "--loop-refine-anchors remeasures working descriptor anchors on reserved original-RGB fitting points.\n"
         << "--loop-weight-working-anchors scales remaining working-grid precisions to original-pixel units.\n"
+        << "--loop-local-geometry-review fits bounded sensor deformations on the loop bundle rows and audits them "
+           "separately on the original RGB.\n"
         << "--loop-spherical-review writes a periodic 2:1 composition diagnostic for the bound loop cameras.\n"
         << "Default source features: exact Harris ANMS (9/10) and our 128-component gradient descriptor. "
            "--legacy-features restores strongest-response selection and intensity patches for comparison.\n"
@@ -115,6 +159,7 @@ int panorama::run_align_series(std::span<const std::string_view> args, std::ostr
         bool scene_review_enabled = false;
         bool loop_review_enabled = false;
         bool loop_spherical_review = false;
+        bool loop_local_geometry_review = false;
         bool loop_fit_closure = false;
         bool loop_shared_focal = false;
         bool loop_shared_division = false;
@@ -138,6 +183,8 @@ int panorama::run_align_series(std::span<const std::string_view> args, std::ostr
                 loop_review_enabled = true;
             } else if (option == "--loop-spherical-review") {
                 loop_spherical_review = true;
+            } else if (option == "--loop-local-geometry-review") {
+                loop_local_geometry_review = true;
             } else if (option == "--loop-fit-closure") {
                 loop_fit_closure = true;
             } else if (option == "--loop-shared-focal") {
@@ -267,6 +314,8 @@ int panorama::run_align_series(std::span<const std::string_view> args, std::ostr
             throw std::invalid_argument("Shared loop focal length requires ordered loop review");
         if (loop_spherical_review && !loop_review_enabled)
             throw std::invalid_argument("Spherical composition review requires ordered loop review");
+        if (loop_local_geometry_review && !loop_review_enabled)
+            throw std::invalid_argument("Sensor refinement review requires ordered loop review");
         if (loop_shared_division && (!loop_review_enabled || loop_optics != "division"))
             throw std::invalid_argument("Shared loop distortion requires ordered loop review and division optics");
         if (loop_refine_anchors && !loop_review_enabled)
@@ -438,6 +487,7 @@ int panorama::run_align_series(std::span<const std::string_view> args, std::ostr
             return PointPair{*left, *right};
         };
         std::optional<RotationCameraImageReview> loop_cameras;
+        RotationSensorRefinementReview sensor_review;
         std::optional<RotationClosureTraining> closure_training;
         std::vector<RotationAnchorWeight> loop_working_weights;
         bool loop_seed_uses_closure = false;
@@ -504,6 +554,16 @@ int panorama::run_align_series(std::span<const std::string_view> args, std::ostr
                 loop_cameras = review_rotation_camera_hypotheses(scene_images, seeds, seed,
                     training.pairs, training.matches, 0, progress, loop_model, loop_optics == "auto");
                 loop_evidence = assess_rotation_loop(*loop_cameras);
+                if (loop_local_geometry_review) {
+                    out << "loop_sensor_training\n";
+                    out.flush();
+                    sensor_review = review_rotation_sensor_refinement(scene_images, *loop_cameras,
+                        [&](auto done, auto count) {
+                            out << "loop_sensor_native_rgb " << done << '/' << count << '\n';
+                            out.flush();
+                        });
+                    out << "loop_sensor_result " << sensor_review.status << '\n';
+                }
             }
         }
         if(scene_review_enabled) {
@@ -573,6 +633,8 @@ int panorama::run_align_series(std::span<const std::string_view> args, std::ostr
             if (loop_spherical_review)
                 write_spherical_loop_review(folder / "spherical-review", scene_images,
                                             loop_cameras ? &*loop_cameras : nullptr);
+            if (loop_local_geometry_review)
+                write_sensor_refinement(folder / "sensor-refinement", scene_images, sensor_review);
             std::ofstream edges(folder / "links.csv"), review(folder / "metrics.json");
             edges << "first,second,training_inliers,pair_geometry_accepted,held_out\n";
             for (std::size_t i = 0; i < loop_training->adjacent_inliers.size(); ++i)
@@ -632,6 +694,7 @@ int panorama::run_align_series(std::span<const std::string_view> args, std::ostr
                    << ",\"closure_fitting_matches\":" << closing_matches
                    << ",\"closing_pair_supported\":" << loop_evidence.closing_pair_supported
                    << ",\"camera_native_audit_performed\":" << (loop_cameras && loop_cameras->native.processing_completed)
+                   << ",\"sensor_refinement_requested\":" << loop_local_geometry_review
                    << ",\"training_matches\":" << loop_training->matches.size()
                    << ",\"native_anchor_refinement_requested\":" << loop_refine_anchors
                    << ",\"native_anchor_rows\":" << loop_training->anchor_updates.size()

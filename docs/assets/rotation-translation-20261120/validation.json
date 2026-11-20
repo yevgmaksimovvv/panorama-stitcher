@@ -1,0 +1,56 @@
+{
+  "stage": "pairwise_camera_translation_at_fixed_orientations",
+  "primary_source": "https://www.cambridge.org/core/books/abs/multiple-view-geometry-in-computer-vision/twoview-geometry/757259029F181321D06251D4B8F64CEC",
+  "method": "Native-pixel Sampson loss on epipolar plane constraints, signed training cheirality, independent bidirectional RGB correspondences and closest-ray midpoint reprojection.",
+  "comparison_error": "maximum of the two original-pixel midpoint corrections; the rigid midpoint is the ray bisector",
+  "comparison_threshold_px": 2,
+  "fitting_and_validation_separation": "Exclude fitting centres within 12 pixels of an audit source centre for the same pair in either image. Flag audit matches whose measured endpoints are still near surviving fit centres. This separates centres and is not a proof of disjoint adaptive descriptor footprints.",
+  "spatial_repeat": "Fit on each parity of a 4x4 source checkerboard after excluding aliases across both endpoint sets. Compare signed baseline directions.",
+  "camera_orientations_and_intrinsics_fixed": true,
+  "baseline_scale_recovered": false,
+  "panorama_acceptance_changed": false,
+  "release_tests_passed": 10,
+  "asan_ubsan_tests_passed": 4,
+  "cli_only_core_build_verified": true,
+  "all_three_runs_byte_identical_on_repeat": true,
+  "swapped_original_photo_rejected_before_export": true,
+  "controls": {
+    "translated_heldout_points": 77,
+    "translated_mean_rigid_correction_px": 14.7159,
+    "translated_mean_translation_correction_px": 4.26143e-13,
+    "minority_outliers_in_training_retained": true,
+    "pure_rotation_returns_no_baseline": true,
+    "opposite_translation_refused_on_all_29_test_points": true,
+    "calibration_bias_no_true_translation": {
+      "known_yaw_bias_radians": 0.01,
+      "apparent_translation_support": 77,
+      "heldout_points": 77
+    }
+  },
+  "series": {
+    "durlach": {
+      "input_manifest": "../../../data/series/durlach-saumarkt-manifest.json",
+      "full_input_resolution": [2560, 1920],
+      "pairs": 9,
+      "shown_pair": [3, 4],
+      "pairs_csv": "durlach/pairs.csv",
+      "audit_replay_csv": "durlach/observations.csv"
+    },
+    "passta_blue": {
+      "input_manifest": "../../../data/series/passta-horizontal-manifest.json",
+      "full_input_resolution": [1280, 1920],
+      "pairs": 15,
+      "shown_pair": [5, 6],
+      "pairs_csv": "passta-blue/pairs.csv",
+      "audit_replay_csv": "passta-blue/observations.csv"
+    },
+    "passta_lunch": {
+      "input_manifest": "../../../data/series/passta-horizontal-manifest.json",
+      "prepared_audit_resolution": [816, 1224],
+      "pairs": 12,
+      "shown_pair": [0, 11],
+      "pairs_csv": "passta-lunch/pairs.csv",
+      "audit_replay_csv": "passta-lunch/observations.csv"
+    }
+  }
+}

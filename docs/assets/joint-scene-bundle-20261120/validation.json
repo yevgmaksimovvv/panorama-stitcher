@@ -1,0 +1,52 @@
+{
+  "stage": "joint_fixed_optics_bundle_adjustment",
+  "method": "Analytic native-pixel Jacobians, Huber loss, landmark Schur elimination, local SO(3) increments and rank checks on the undamped reduced normal.",
+  "gauge": "Fix the reference rotation and centre, and the largest initial centre offset coordinate.",
+  "active_fitting_policy": "Keep exactly the initialized positive-depth tracks and all their observations in every accepted step. Record missing tracks. Reject candidates that lose acquired projection or numerical rank.",
+  "holdout_policy": "Complete two-view tracks held out from centre initialization and joint optimization in one of three fixed spatial folds. Initial rotations and optics are shared priors.",
+  "maximum_accepted_steps_per_run": 50,
+  "native_panorama_acceptance_thresholds_changed": false,
+  "new_panorama_model_adopted": false,
+  "release_tests_passed": 34,
+  "asan_ubsan_tests_passed": 8,
+  "cli_only_core_build_verified": true,
+  "three_real_runs_byte_identical_on_repeat": true,
+  "swapped_frame_rejected_before_export": true,
+  "analytic_control": {
+    "trained_cameras": 5,
+    "initialized_landmarks": 63,
+    "omitted_landmarks_preserved_as_missing": 1,
+    "huber_loss_before": 5252.1,
+    "huber_loss_after": 1.21244e-16,
+    "unseen_two_view_pixel_correction": 2.15929e-10,
+    "projection_jacobians_checked_with_division_lens": true,
+    "unobserved_camera_refused_before_update": true,
+    "withheld_track_ids_absent_from_their_own_fitting_folds": true
+  },
+  "scenes": {
+    "durlach": {
+      "input_manifest": "../../../data/series/durlach-saumarkt-manifest.json",
+      "input_pixel_dimensions": [2560, 1920],
+      "combined_tracks": "../direct-triplets-20261120/durlach/combined/tracks.csv",
+      "multiview_only": "durlach/joint-bundle/metrics.json",
+      "crossfit": "durlach/joint-crossfit/metrics.json"
+    },
+    "passta_blue": {
+      "input_manifest": "../../../data/series/passta-horizontal-manifest.json",
+      "input_pixel_dimensions": [1280, 1920],
+      "combined_tracks": "../direct-triplets-20261120/passta-blue/combined/tracks.csv",
+      "multiview_only": "passta-blue/joint-bundle/metrics.json",
+      "crossfit": "passta-blue/joint-crossfit/metrics.json"
+    },
+    "passta_lunch": {
+      "input_manifest": "../../../data/series/passta-horizontal-manifest.json",
+      "prepared_input_pixel_dimensions": [816, 1224],
+      "combined_tracks": "../direct-triplets-20261120/passta-lunch/combined/tracks.csv",
+      "multiview_only": "passta-lunch/joint-bundle/metrics.json",
+      "crossfit": "passta-lunch/joint-crossfit/metrics.json",
+      "rank_losing_trials_rejected": 12,
+      "accepted_training_observations_reprojected_by_independent_camera_evaluator": 5328,
+      "heldout_visual": "passta-lunch/joint-crossfit/heldout-review.png"
+    }
+  }
+}

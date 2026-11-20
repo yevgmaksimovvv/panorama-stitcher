@@ -1,0 +1,41 @@
+{
+  "stage": "native_refit_factor_replay_and_conditional_rank",
+  "scene": "PASSTA Lunch Room",
+  "rgb_dimensions": [3648, 5472],
+  "input_manifest": "../../../data/series/passta-horizontal-manifest.json",
+  "prior_audit": "../protected-depth-growth-20261120/validation.json",
+  "archived_refit": "../original-coarse-start-20261120/validation.json",
+  "factor_replay": "Rebuild the same kind of bounded surface for prior and changed cameras crossed with prior and changed 3D positions. Compare both directions at the original fixed RGB centres. The factor effect includes changes in the projected triangle geometry.",
+  "original_reference_and_scale_verified": true,
+  "archived_full_refit_rgb_and_growth_ledgers_reproduced_byte_identically": true,
+  "factor_query_tampering_refused": true,
+  "rank_method": "At rank deficit exactly one, select a prior centre coordinate whose principal minor of the initial undamped scaled normal has full rank and the strongest minimum pivot. Hold that coordinate throughout the fit. Retain the ordinary no-rank-loss rules for trial steps.",
+  "native_panorama_thresholds_changed": false,
+  "produced_panorama": false,
+  "new_geometry_adopted": false,
+  "release_tests_passed": 22,
+  "asan_ubsan_tests_passed": 12,
+  "cli_only_core_build_verified": true,
+  "rank_controls": {
+    "two_separate_scale_components_refused_by_default": true,
+    "single_prior_coordinate_fixes_conditional_rank": true,
+    "held_centre_coordinate_unchanged": true,
+    "unobserved_camera_not_hidden_by_single_anchor": true
+  },
+  "results": {
+    "attribution": {
+      "comparison": "native/comparison.json",
+      "scene_rows": "native/attribution-observations.csv",
+      "pair_guards": "native/attribution-pairs.csv",
+      "lost_rgb_witnesses": "native/verified-losses.csv",
+      "closing_detail": "native/closing-loss.png"
+    },
+    "conditioned_native": {
+      "native_rank_refit": "conditioned-native/native-rank-refit.json",
+      "metrics": "conditioned-native/metrics.json",
+      "comparison": "conditioned-native/comparison.json",
+      "pair_guards": "conditioned-native/native-scene-frozen-pairs.csv",
+      "frozen_audit": "conditioned-native/native-scene-frozen-points.csv"
+    }
+  }
+}

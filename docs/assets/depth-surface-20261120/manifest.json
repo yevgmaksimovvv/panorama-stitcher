@@ -1,0 +1,38 @@
+{
+  "prepared/pairs.csv": {
+    "bytes": 1222,
+    "sha256": "69915b4053e6b374ddd721346a5c0dd2b189fb7f36434462443305b58a195948"
+  },
+  "prepared/metrics.json": {
+    "bytes": 367,
+    "sha256": "9380cd2c58b78fb08ef341849555c560411e6ad62ce19447df0d5579e51fe762"
+  },
+  "prepared/surface-review.png": {
+    "bytes": 560814,
+    "sha256": "328206476d19a8c031aea31bf659a8e670d5b567a76a2bfd2948850ce60ebc2f"
+  },
+  "prepared/observations.csv": {
+    "bytes": 851004,
+    "sha256": "4181a81d6a007410f09b4062c9c715d3f1d6c0d3a7519ef8790f363af91b67ee"
+  },
+  "native/pairs.csv": {
+    "bytes": 1077,
+    "sha256": "d1ca7aa1294728f7e2c49108323c7dc60bb979732b71d45fa3e1d30b1e23d110"
+  },
+  "native/metrics.json": {
+    "bytes": 367,
+    "sha256": "96accc34cb42cadc9272433f01a9a8d94bb20f35d95bffb63b4d7088228507a5"
+  },
+  "native/surface-review.png": {
+    "bytes": 603184,
+    "sha256": "8db3156d43f431451d8f2834151acd036ad5a43f634d25b727791ad830091d7a"
+  },
+  "native/observations.csv": {
+    "bytes": 893174,
+    "sha256": "8db0eb4acaf26162efa86073cd4610340db856f0fbb582ba72a3c9041ceed805"
+  },
+  "validation.json": {
+    "bytes": 2207,
+    "sha256": "f31656e4536d628cddd0bf1704aed9a5a476fe06702e93fca644f8dfb154b3bb"
+  }
+}

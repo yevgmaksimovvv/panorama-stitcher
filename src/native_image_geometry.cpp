@@ -1,14 +1,17 @@
 #include "panorama/native_image_geometry.hpp"
+#include "panorama/scene_depth_sweep.hpp"
 #include "panorama/detail/native_local_minima.hpp"
 #include "panorama/detail/native_descriptor_filter.hpp"
 #include "panorama/detail/native_search_domain.hpp"
 #include "panorama/detail/native_harris_queries.hpp"
 #include "panorama/native_footprint.hpp"
 #include "panorama/harris.hpp"
+#include "panorama/rotation_sensor_map.hpp"
 #include <algorithm>
 #include <cmath>
 #include <limits>
 #include <numeric>
+#include <ranges>
 #include <stdexcept>
 
 namespace panorama {
@@ -652,8 +655,11 @@ void validate_config(const NativeImageGeometryConfig &c) {
         throw std::invalid_argument("Invalid native image-geometry audit configuration");
 }
 } // namespace
-std::vector<std::optional<Point2d>> detail::native_harris_queries(
-    const RgbImage &image, const NativeImageGeometryConfig &config) {
+namespace {
+template<class Group>
+std::vector<std::optional<Point2d>> native_harris_grouped(
+    const RgbImage &image, const NativeImageGeometryConfig &config, std::size_t groups,
+    const Group &group, const std::function<bool(Point2d)> &eligible) {
     validate_config(config);
     const auto area = checked_area(image.width, image.height);
     if (!uses_source_harris_queries(config.query_placement) || area > maximum_original_image_pixels ||
@@ -668,8 +674,9 @@ std::vector<std::optional<Point2d>> detail::native_harris_queries(
     suppression.relative_threshold = 0;
     const auto border = suppression.border = std::max(suppression.border, harris_support_border(detector));
     const auto halo = border + suppression.radius;
-    std::vector<std::optional<Point2d>> selected(config.columns * config.rows);
+    std::vector<std::optional<Point2d>> selected(groups);
     std::vector<float> strength(selected.size(), -std::numeric_limits<float>::infinity());
+    float peak = -std::numeric_limits<float>::infinity();
     if (image.width <= 2 * border || image.height <= 2 * border)
         return selected;
     const auto end_x = image.width - border, end_y = image.height - border;
@@ -687,25 +694,48 @@ std::vector<std::optional<Point2d>> detail::native_harris_queries(
                     const auto offset = (yy - top) * width + xx - left;
                     if (maxima.local_maxima.pixels()[offset] <= 0)
                         continue;
-                    const auto cell = yy * config.rows / image.height * config.columns +
-                                      xx * config.columns / image.width;
                     const auto value = maps.response.pixels()[offset];
-                    const auto old = selected[cell];
+                    peak = std::max(peak, value);
+                    const Point2d point{double(xx), double(yy)};
+                    const auto cell = group(point);
+                    if (!cell)
+                        continue;
+                    if (*cell >= groups)
+                        throw std::invalid_argument("Native fitted witness group is out of bounds");
+                    const auto old = selected[*cell];
                     const bool earlier = old && (yy < old->y || (yy == old->y && xx < old->x));
-                    if (value > strength[cell] || (value == strength[cell] && earlier)) {
-                        strength[cell] = value;
-                        selected[cell] = Point2d{double(xx), double(yy)};
+                    if ((value > strength[*cell] || (value == strength[*cell] && earlier)) &&
+                        (!eligible || eligible(point))) {
+                        strength[*cell] = value;
+                        selected[*cell] = point;
                     }
                 }
         }
     // A weaker candidate never suppresses a stronger one. The global positive
     // peak survives local NMS, so apply the historical relative cutoff once.
-    const auto peak = *std::max_element(strength.begin(), strength.end());
     if (relative > 0 && peak > 0)
         for (std::size_t i = 0; i < selected.size(); ++i)
             if (strength[i] < relative * peak)
                 selected[i].reset();
     return selected;
+}
+} // namespace
+std::vector<std::optional<Point2d>> detail::native_harris_queries(
+    const RgbImage &image, const NativeImageGeometryConfig &config,
+    const std::function<bool(Point2d)> &eligible) {
+    return native_harris_grouped(image,config,config.columns*config.rows,[&](Point2d p) {
+        return std::optional(std::size_t(p.y)*config.rows/image.height*config.columns+
+                             std::size_t(p.x)*config.columns/image.width);
+    },eligible);
+}
+std::vector<std::optional<Point2d>> detail::native_grouped_harris_queries(
+    const RgbImage &image,const NativeImageGeometryConfig &config,std::size_t groups,
+    const std::function<std::optional<std::size_t>(Point2d)> &group) {
+    if (groups > 16384 || !group)
+        throw std::invalid_argument("Invalid bounded native witness plan");
+    if (!groups)
+        return {};
+    return native_harris_grouped(image,config,groups,group,{});
 }
 void validate_native_image_geometry_config(const NativeImageGeometryConfig &config) { validate_config(config); }
 std::vector<NativeGeometryObservation> measure_native_pair_points(const RgbImage &source,
@@ -754,12 +784,16 @@ measure_native_pair_points(const RgbImage &source, const RgbImage &target, const
     return measure_native_mapped_points(source,target,locations,forward,backward,c,channel,
         c.sampling == NativePatchSampling::common_footprint ? std::optional<Homography>(h) : std::nullopt);
 }
-std::vector<NativeGeometryObservation>
-measure_native_mapped_points(const RgbImage &source,const RgbImage &target,
-                              std::span<const Point2d> locations,
-                              const NativeCoordinateMap &forward,const NativeCoordinateMap &backward,
-                              const NativeImageGeometryConfig &c,std::optional<std::size_t> channel,
-                              std::optional<Homography> frozen_reference) {
+namespace {
+struct NativeMappedQueryRef {
+    Point2d source;
+    const NativeCoordinateMap &forward, &backward;
+};
+template<class Query>
+std::vector<NativeGeometryObservation> measure_native_mapped_impl(
+    const RgbImage &source,const RgbImage &target,std::size_t count,const Query &query,
+    const NativeImageGeometryConfig &c,std::optional<std::size_t> channel,
+    std::optional<Homography> frozen_reference) {
     validate_config(c);
     const bool common = c.sampling == NativePatchSampling::common_footprint;
     if (common != frozen_reference.has_value() || c.query_placement != NativeQueryPlacement::grid_centres)
@@ -768,7 +802,7 @@ measure_native_mapped_points(const RgbImage &source,const RgbImage &target,
     if (common && !inverse_reference) throw std::invalid_argument("Singular mapped-query sampling reference");
     auto descriptor_domain = c;
     descriptor_domain.patch_radius += descriptor_border(c);
-    if(!forward || !backward || locations.empty() || locations.size()>4096 ||
+    if(!count || count>4096 ||
        (channel && c.channel && channel!=c.channel))
         throw std::invalid_argument("Invalid mapped native operator/maps/queries");
     if(!channel) channel=c.channel;
@@ -780,12 +814,15 @@ measure_native_mapped_points(const RgbImage &source,const RgbImage &target,
     }
     const auto a = native_intensity(source, channel), b = native_intensity(target, channel);
     std::vector<NativeGeometryObservation> result;
-    result.reserve(locations.size());
-    for (std::size_t i = 0; i < locations.size(); ++i) {
+    result.reserve(count);
+    for (std::size_t i = 0; i < count; ++i) {
+        const auto [location,forward,backward] = query(i);
+        if (!forward || !backward)
+            throw std::invalid_argument("Missing per-query native transfer");
         NativeGeometryObservation o;
         o.cell = i;
         o.target = 1;
-        o.source_point = locations[i];
+        o.source_point = location;
         if (!std::isfinite(o.source_point.x) || !std::isfinite(o.source_point.y) ||
             std::abs(o.source_point.x) > 1e9 || std::abs(o.source_point.y) > 1e9)
             throw std::invalid_argument("Nonfinite or unbounded native source query");
@@ -900,6 +937,238 @@ measure_native_mapped_points(const RgbImage &source,const RgbImage &target,
     }
     return result;
 }
+} // namespace
+
+std::vector<NativeGeometryObservation>
+measure_native_mapped_points(const RgbImage &source,const RgbImage &target,
+                              std::span<const Point2d> locations,
+                              const NativeCoordinateMap &forward,const NativeCoordinateMap &backward,
+                              const NativeImageGeometryConfig &config,std::optional<std::size_t> channel,
+                              std::optional<Homography> frozen_reference) {
+    return measure_native_mapped_impl(source,target,locations.size(),[&](std::size_t i) {
+        return NativeMappedQueryRef{locations[i],forward,backward};
+    },config,channel,frozen_reference);
+}
+std::vector<NativeGeometryObservation> measure_native_mapped_queries(
+    const RgbImage &source,const RgbImage &target,std::span<const NativeMappedPointQuery> queries,
+    const NativeImageGeometryConfig &config,std::optional<std::size_t> channel,
+    std::optional<Homography> frozen_reference) {
+    return measure_native_mapped_impl(source,target,queries.size(),[&](std::size_t i) {
+        return NativeMappedQueryRef{queries[i].source,queries[i].forward,queries[i].backward};
+    },config,channel,frozen_reference);
+}
+namespace {
+double sweep_dot(Direction3d a, Direction3d b) { return a.x*b.x+a.y*b.y+a.z*b.z; }
+struct SweepMinimum {
+    Point2d target{};
+    Direction3d base{};
+    double inverse = 0, score = infinity;
+    std::string_view status = "unobserved_depth";
+};
+SweepMinimum inverse_depth_minimum(const FloatImage &source, const FloatImage &target,
+                                   const RotationCamera &a, const RotationCamera &b,
+                                   Direction3d centre_delta, Point2d query, InverseDepthRange range,
+                                   const Homography &chart, const NativeImageGeometryConfig &config) {
+    SweepMinimum result;
+    const auto footprint = footprint_at(chart,query);
+    bool unresolved = false;
+    const auto patch = footprint_source_patch(source,query,footprint,config,unresolved);
+    if (!patch || patch->deviation < config.minimum_stddev || patch->corner < config.minimum_corner_fraction) {
+        result.status = unresolved ? "sweep_sampling_unproved" : "sweep_source_unusable";
+        return result;
+    }
+    const auto axis = a.optical_axis();
+    const auto ray = [&](Point2d p) -> std::optional<Direction3d> {
+        const auto d = a.original_direction(p);
+        if (!d)
+            return {};
+        const auto z = sweep_dot(axis,*d);
+        if (!(z > 0))
+            return {};
+        return Direction3d{d->x/z,d->y/z,d->z/z};
+    };
+    const auto base = ray(query);
+    if (!base)
+        return result;
+    result.base = *base;
+    const auto project_ray = [&](Direction3d direction, double rho) {
+        const Direction3d p{direction.x+rho*centre_delta.x,direction.y+rho*centre_delta.y,
+                            direction.z+rho*centre_delta.z};
+        return std::hypot(p.x,p.y,p.z)>1e-12 ? b.original_coordinate(p) : std::nullopt;
+    };
+
+    const auto border = descriptor_border(config);
+    const int radius = int(config.patch_radius+border);
+    const auto side = std::size_t(2*radius+1), output_side = 2*config.patch_radius+1;
+    std::vector<Direction3d> rays;
+    rays.reserve(side*side);
+    const auto &s = footprint.source_basis;
+    for (int y = -radius; y <= radius; ++y)
+        for (int x = -radius; x <= radius; ++x) {
+            const auto d = ray({query.x+s[0]*x+s[1]*y,query.y+s[2]*x+s[3]*y});
+            if (!d)
+                return result;
+            rays.push_back(*d);
+        }
+    std::vector<double> raw(rays.size()), horizontal(side*output_side), values(patch->values.size());
+    const auto evaluate = [&](double rho) {
+        SweepMinimum candidate;
+        candidate.inverse = rho;
+        const auto p = project_ray(*base,rho);
+        if (!p)
+            return candidate;
+        candidate.target = *p;
+        for (std::size_t i = 0; i < rays.size(); ++i) {
+            const auto q = project_ray(rays[i],rho);
+            if (!q)
+                return candidate;
+            raw[i] = interpolate(target,*q);
+            if (!std::isfinite(raw[i]))
+                return candidate;
+        }
+        // This sweep proposes depth on the frozen Gaussian sample lattice.
+        // The separate native audit later integrates the target footprint.
+        project_descriptor(*patch,raw,side,horizontal,values);
+        const auto mean = std::accumulate(values.begin(),values.end(),0.)/values.size();
+        double variance = 0;
+        for (const auto value : values)
+            variance += (value-mean)*(value-mean);
+        if (variance < config.minimum_stddev*config.minimum_stddev*values.size())
+            return candidate;
+        const auto scale = 1/std::sqrt(variance);
+        candidate.score = 0;
+        for (std::size_t i = 0; i < values.size(); ++i) {
+            const auto residual = (values[i]-mean)*scale-patch->values[i];
+            candidate.score += residual*residual;
+        }
+        return candidate;
+    };
+    constexpr std::size_t intervals = 64;
+    const auto step = (range.near-range.far)/intervals;
+    std::array<SweepMinimum,intervals+1> grid;
+    for (std::size_t i = 0; i <= intervals; ++i)
+        grid[i] = evaluate(i == intervals ? range.near : range.far+i*step);
+    const auto first = std::ranges::find_if(grid,[](const auto &v){ return std::isfinite(v.score); });
+    if (first == grid.end())
+        return result;
+    const auto last = std::ranges::find_if(grid | std::views::reverse,
+        [](const auto &v){ return std::isfinite(v.score); });
+    if (std::hypot(first->target.x-last->target.x,first->target.y-last->target.y) < config.maximum_p95_drift) {
+        result.status = "depth_parallax_unobservable";
+        return result;
+    }
+
+    struct Basin { SweepMinimum v; bool boundary; double coarse_gap; };
+    std::vector<Basin> basins;
+    for (std::size_t i = 0; i <= intervals; ++i) {
+        const auto &v = grid[i];
+        if (!std::isfinite(v.score) || (i && grid[i-1].score < v.score) ||
+            (i < intervals && grid[i+1].score < v.score))
+            continue;
+        const bool boundary = i == 0 || i == intervals || !std::isfinite(grid[i-1].score) ||
+                              !std::isfinite(grid[i+1].score);
+        Basin basin{v,boundary,infinity};
+        if (!boundary) {
+            const auto [low,high] = std::pair{grid[i-1].inverse,grid[i+1].inverse};
+            basin.coarse_gap = std::max(std::hypot(grid[i-1].target.x-v.target.x,grid[i-1].target.y-v.target.y),
+                                       std::hypot(grid[i+1].target.x-v.target.x,grid[i+1].target.y-v.target.y));
+            double delta = .5*step;
+            for (unsigned round = 0; round < 10; ++round, delta *= .5) {
+                const auto a = evaluate(std::max(low,basin.v.inverse-delta));
+                const auto b = evaluate(std::min(high,basin.v.inverse+delta));
+                if (a.score < basin.v.score)
+                    basin.v = a;
+                if (b.score < basin.v.score)
+                    basin.v = b;
+            }
+        }
+        basins.push_back(basin);
+    }
+    const auto best = std::ranges::min_element(basins,{},[](const auto &x){ return x.v.score; });
+    if (best == basins.end())
+        return result;
+    result = best->v;
+    result.base = *base;
+    if (best->boundary) {
+        result.status = "depth_search_boundary";
+        return result;
+    }
+    if (best->coarse_gap > config.maximum_p95_drift) {
+        result.status = "depth_search_resolution_unproved";
+        return result;
+    }
+    if (result.score > config.maximum_patch_distance*config.maximum_patch_distance) {
+        result.status = "depth_rgb_mismatch";
+        return result;
+    }
+    for (const auto &other : basins)
+        if (std::hypot(other.v.target.x-result.target.x,other.v.target.y-result.target.y) >= 1.5 &&
+            (other.v.score <= result.score+1e-8 ||
+             result.score > config.uniqueness_ratio*config.uniqueness_ratio*other.v.score)) {
+            result.status = "depth_ambiguous";
+            return result;
+        }
+    result.status = "depth_minimum";
+    return result;
+}
+} // namespace
+
+std::vector<SceneDepthSweepObservation> sweep_scene_depth(
+    const RgbImage &source, const RgbImage &target,
+    const RotationCamera &a, const RotationCamera &b,
+    Direction3d ca, Direction3d cb, InverseDepthRange source_range, InverseDepthRange target_range,
+    const Homography &chart, std::span<const Point2d> locations, const NativeImageGeometryConfig &config) {
+    validate_native_image_geometry_config(config);
+    const auto inverse = invert_homography(chart);
+    const auto valid_range = [](InverseDepthRange r) {
+        return r.far > 0 && r.near > r.far && std::isfinite(r.near) &&
+               std::isfinite(1/r.far);
+    };
+    if (config.sampling != NativePatchSampling::common_footprint ||
+        config.descriptor != NativePatchDescriptor::gaussian_grid || !inverse ||
+        !valid_range(source_range) || !valid_range(target_range) || locations.size() > 2048 ||
+        source.width != a.intrinsics().width || source.height != a.intrinsics().height ||
+        target.width != b.intrinsics().width || target.height != b.intrinsics().height ||
+        !std::isfinite(std::hypot(ca.x-cb.x,ca.y-cb.y,ca.z-cb.z)))
+        throw std::invalid_argument("Invalid finite-bound scene depth sweep");
+    std::vector<SceneDepthSweepObservation> out;
+    if (locations.empty())
+        return out;
+    const auto first = native_intensity(source,config.channel), second = native_intensity(target,config.channel);
+    for (const auto p : locations) {
+        SceneDepthSweepObservation row;
+        row.source = p;
+        const auto forward = inverse_depth_minimum(first,second,a,b,{ca.x-cb.x,ca.y-cb.y,ca.z-cb.z},
+                                                    p,source_range,chart,config);
+        row.status = forward.status;
+        if (std::isfinite(forward.score)) {
+            row.target = forward.target;
+            row.inverse_depth = forward.inverse;
+            row.forward_distance = std::sqrt(forward.score);
+        }
+        if (forward.status == "depth_minimum") {
+            const auto reverse = inverse_depth_minimum(second,first,b,a,{cb.x-ca.x,cb.y-ca.y,cb.z-ca.z},
+                                                        row.target,target_range,*inverse,config);
+            if (std::isfinite(reverse.score))
+                row.reverse_distance = std::sqrt(reverse.score);
+            row.status = "depth_reciprocal_unconfirmed";
+            if (reverse.status == "depth_minimum") {
+                row.roundtrip = std::hypot(reverse.target.x-p.x,reverse.target.y-p.y);
+                if (row.roundtrip <= config.maximum_roundtrip) {
+                    const Direction3d world{ca.x+forward.base.x/forward.inverse,ca.y+forward.base.y/forward.inverse,
+                                            ca.z+forward.base.z/forward.inverse};
+                    if (std::isfinite(std::hypot(world.x,world.y,world.z))) {
+                        row.landmark = world;
+                        row.status = "depth_reciprocal_confirmed";
+                    }
+                }
+            }
+        }
+        out.push_back(std::move(row));
+    }
+    return out;
+}
+
 std::vector<NativeBorderObservation>
 measure_native_border_points(const RgbImage &source, const RgbImage &target, const Homography &h,
                              std::span<const Point2d> locations, const NativeImageGeometryConfig &c,
@@ -1104,7 +1373,7 @@ NativeImageGeometryAudit audit_native_image_geometry(
     if (!cameras.empty()) {
         if (!meshes.empty() ||
             std::any_of(deformations.begin(), deformations.end(),
-                        [](const auto &d) { return d.has_value(); }) ||
+                        [](const auto &d) { return d && !certify_rotation_sensor_field(*d); }) ||
             !rotation_camera_pose_context_matches(cameras, poses))
             throw std::invalid_argument(
                 "Camera native audit needs one consistent physical source map per original");
@@ -1257,6 +1526,15 @@ NativeImageGeometryAudit audit_native_image_geometry(
                             }
                         }
                         if (!out.source_cameras.empty()) {
+                            if (fa || fb) {
+                                bool inverse_unproved = false;
+                                const auto q = map_rotation_sensor_pair(out.source_cameras[a], out.source_cameras[b],
+                                                                         fa, fb, p, c.maximum_inverse_iterations,
+                                                                         &inverse_unproved);
+                                unproved_mapping |= inverse_unproved;
+                                outside_camera_target |= !q && !inverse_unproved;
+                                return q;
+                            }
                             const auto ray = out.source_cameras[a].original_direction(p);
                             const auto q =
                                 ray ? out.source_cameras[b].original_coordinate(*ray) : std::nullopt;

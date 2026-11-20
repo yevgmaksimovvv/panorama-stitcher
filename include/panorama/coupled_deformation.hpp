@@ -82,6 +82,8 @@ struct CoupledDeformationRefinement {
 // the perspective-dependent weighting of symmetric transfer error. Numeric
 // stationarity is bounded by coordinate-inverse accuracy; a failed correction
 // refuses the complete proposal, rather than deleting that observation.
+// With owned physical cameras, pair transfers use positive-depth relative
+// rotation. All newly added kernel support stays inside the sensor aperture.
 CoupledDeformationRefinement
 refine_coupled_deformations(std::span<const CoupledDeformationFrame> frames,
                             std::span<const CoupledDeformationObservation> fitting, std::size_t reference,

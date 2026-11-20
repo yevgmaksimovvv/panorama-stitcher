@@ -1,4 +1,5 @@
 #include "panorama/rotation_camera_bundle.hpp"
+#include "panorama/detail/normal_rank.hpp"
 #include "panorama/division_lens.hpp"
 #include <algorithm>
 #include <cmath>
@@ -94,30 +95,6 @@ bool solve(std::vector<double> a, std::span<const double> g, std::vector<double>
             return false;
     }
     return true;
-}
-std::pair<std::size_t, double> rank(std::vector<double> a, std::size_t n) {
-    double minimum = 1;
-    const auto tolerance = 64 * std::numeric_limits<double>::epsilon() * n;
-    for (std::size_t k = 0; k < n; ++k) {
-        auto best = k;
-        for (std::size_t j = k + 1; j < n; ++j)
-            if (a[j * n + j] > a[best * n + best])
-                best = j;
-        const auto pivot = a[best * n + best];
-        if (!std::isfinite(pivot) || pivot <= tolerance)
-            return {k, minimum};
-        minimum = std::min(minimum, pivot);
-        if (best != k) {
-            for (std::size_t j = 0; j < n; ++j)
-                std::swap(a[k * n + j], a[best * n + j]);
-            for (std::size_t i = 0; i < n; ++i)
-                std::swap(a[i * n + k], a[i * n + best]);
-        }
-        for (std::size_t i = k + 1; i < n; ++i)
-            for (std::size_t j = k + 1; j < n; ++j)
-                a[i * n + j] -= a[i * n + k] * a[k * n + j] / pivot;
-    }
-    return {n, minimum};
 }
 struct Layout {
     std::size_t frames, reference;
@@ -434,7 +411,7 @@ RotationCameraBundle refine_rotation_cameras(std::span<const RotationCamera> ini
             for (std::size_t j = 0; j < n; ++j)
                 scaled[i * n + j] = normal[i * n + j] / scale[i] / scale[j];
         }
-        const auto [r, pivot] = rank(scaled, n);
+        const auto [r, pivot] = detail::normal_rank(scaled, n);
         out.numerical_rank = r;
         out.minimum_scaled_pivot = pivot;
         if (r != n) {

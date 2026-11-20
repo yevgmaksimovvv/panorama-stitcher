@@ -1,0 +1,52 @@
+{
+  "stage": "multiview_tracks_and_fixed_rotation_position_initialization",
+  "native_panorama_acceptance_gates_changed": false,
+  "loop_rotations_and_lenses_fixed": true,
+  "joint_nonlinear_bundle_adjustment_run": false,
+  "grouping_radius_original_px": 3,
+  "third_view_agreement_original_px": 1,
+  "planned_audit_centre_reservation_original_px": 12,
+  "release_tests_passed": 20,
+  "asan_ubsan_tests_passed": 4,
+  "cli_only_core_build_verified": true,
+  "both_original_runs_byte_identical_on_repeat": true,
+  "swapped_original_rejected_before_any_export": true,
+  "analytic_controls": {
+    "translated_cameras": 5,
+    "shared_3d_points": 64,
+    "numerical_rank": 11,
+    "reprojection_p95_px": 1.02476e-13,
+    "recovered_all_camera_centres_and_depths_up_to_scale": true,
+    "pure_rotation_did_not_create_finite_depth": true,
+    "two_view_ring_rank_bound_and_requirement": [10, 11],
+    "transitive_inconsistent_same_frame_track_refused": true,
+    "blank_third_frame_refused": true
+  },
+  "durlach": {
+    "input_manifest": "../../../data/series/durlach-saumarkt-manifest.json",
+    "original_frames": 9,
+    "original_dimensions": [2560, 1920],
+    "confirmed_third_frames": 0,
+    "attempted_third_frames": 1678,
+    "ordered_triplets_with_common_sampled_directions": 2,
+    "baseline_metrics": "durlach/baseline/metrics.json",
+    "extended_metrics": "durlach/extended/metrics.json",
+    "position": "durlach/extended/position-seed.json",
+    "attempts": "durlach/attempts.csv",
+    "sampled_acquisition": "durlach/acquisition-triplets.csv"
+  },
+  "passta_blue": {
+    "input_manifest": "../../../data/series/passta-horizontal-manifest.json",
+    "original_frames": 15,
+    "original_dimensions": [1280, 1920],
+    "confirmed_third_frames": 4,
+    "attempted_third_frames": 2132,
+    "ordered_triplets_with_common_sampled_directions": 13,
+    "baseline_metrics": "passta-blue/baseline/metrics.json",
+    "extended_metrics": "passta-blue/extended/metrics.json",
+    "position": "passta-blue/extended/position-seed.json",
+    "attempts": "passta-blue/attempts.csv",
+    "sampled_acquisition": "passta-blue/acquisition-triplets.csv",
+    "visual": "passta-blue/track-example.png"
+  }
+}

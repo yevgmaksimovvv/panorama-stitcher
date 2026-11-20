@@ -1,0 +1,13 @@
+pair,first,second,anchors,kernels,fit_status,decision,old_matches,new_matches,old_within,new_within,lost_surface,lost_eligible,lost_matches,lost_within,lost_frozen,new_exceedances,frozen_median_before,frozen_median_after,frozen_p95_before,frozen_p95_after
+0,0,11,11,4,injective_smooth_local_proposal,depth_residual_pair_gain,11,11,11,11,0,0,0,0,0,0,0.30882425832156568,0.25139697811415856,0.42881785360173408,0.37244016567497518
+1,0,1,7,0,refused_depth_residual_fitting_row_budget,no_certified_residual_candidate,0,0,0,0,0,0,0,0,0,0,-1,-1,-1,-1
+2,1,2,0,0,refused_depth_residual_fitting_row_budget,no_certified_residual_candidate,0,0,0,0,0,0,0,0,0,0,-1,-1,-1,-1
+3,2,3,8,6,injective_smooth_local_proposal,refused_depth_rgb_regression,6,7,6,6,0,0,0,0,0,0,0.47883568302449631,0.59996935465429491,0.75409601994529263,0.87180868730916905
+4,3,4,19,15,injective_smooth_local_proposal,refused_depth_rgb_regression,4,4,4,4,0,0,0,0,0,0,0.32337329797272718,0.33655353251613834,0.33619341204516529,0.8924591881531645
+5,4,5,64,43,injective_smooth_local_proposal,refused_depth_rgb_regression,8,8,8,8,0,0,0,0,0,0,0.21183391767371712,0.25228406550698218,0.59790754051011819,0.61228098732830272
+6,5,6,36,21,injective_smooth_local_proposal,refused_depth_rgb_regression,17,17,17,17,0,0,0,0,0,0,0.1794955137047973,0.35348125793710833,0.56077197099009302,0.56972589070227686
+7,6,7,37,32,injective_smooth_local_proposal,refused_depth_rgb_regression,19,19,19,19,0,0,0,0,0,0,0.41850692335324546,0.48806773421635741,1.449361275464758,0.7140257666811034
+8,7,8,11,7,injective_smooth_local_proposal,depth_residual_pair_gain,2,2,2,2,0,0,0,0,0,0,1.1963419968198232,0.4597319344375268,1.1963419968198232,0.4597319344375268
+9,8,9,49,25,injective_smooth_local_proposal,refused_depth_rgb_regression,11,11,11,9,0,0,0,2,0,2,0.47140482648644377,0.65153026024876592,0.98883782737971893,2.7091603152165642
+10,9,10,26,14,injective_smooth_local_proposal,refused_depth_rgb_regression,6,7,6,5,0,1,0,2,0,2,0.35337678212574702,1.0651642505821579,0.79956810295365988,2.6326213606548774
+11,10,11,8,5,injective_smooth_local_proposal,depth_residual_pair_gain,5,5,5,5,0,0,0,0,0,0,0.56222002906400081,0.40260603350929797,0.60875429006007042,0.54107880127006713

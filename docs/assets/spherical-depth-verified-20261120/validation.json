@@ -1,0 +1,43 @@
+{
+  "stage": "depth_projection_to_spherical_rgb_with_explicit_missing_surface",
+  "scene": "PASSTA Lunch Room",
+  "input_manifest": "../../../data/series/passta-horizontal-manifest.json",
+  "prior_protected_depth": "../protected-depth-growth-20261120/validation.json",
+  "original_rgb_dimensions": [3648, 5472],
+  "spherical_dimensions": [1024, 512],
+  "projection_origin": "Reference camera centre F0 in the protected depth model",
+  "emission_rule": "Nearest bounded surface; reciprocal world point in two native views; at least one independent RGB witness on the selected facet; original linear RGB agreement within 0.06. Emit the sampled colour of one acquired photo. Unconfirmed and conflicting directions remain transparent.",
+  "facet_witness_rule": "Strongest eligible Harris maximum per retained facet proposed from prepared RGB, followed by original-resolution patch measurement, prior 2 px check, reciprocal match and fitting-centre exclusions in both images.",
+  "native_rgb_thresholds_changed": false,
+  "prior_depth_query_and_growth_ledgers_byte_identical": true,
+  "maximum_original_images_resident_in_composition": 2,
+  "maximum_original_images_resident_in_verifier": 1,
+  "independently_replayed_original_source_pairs": 3961,
+  "continuous_sphere_coverage_proved": false,
+  "panorama_permitted": false,
+  "release_tests_passed": 20,
+  "asan_ubsan_tests_passed": 12,
+  "cli_only_core_build_verified": true,
+  "controls": {
+    "analytic_rear_surface_spans_periodic_wrap": true,
+    "unseen_pole_keeps_no_rgb": true,
+    "unwitnessed_foreground_blocks_farther_colour": true,
+    "conflicting_pairs_at_equal_depth_refused": true,
+    "tampered_original_sample_coordinate_refused": true
+  },
+  "results": {
+    "baseline": {
+      "metrics": "baseline/metrics.json",
+      "rgba": "baseline/depth-diagnostic-rgba.png",
+      "visual": "baseline/depth-review.png"
+    },
+    "additional_facet_witnesses": {
+      "metrics": "native/spherical-depth/metrics.json",
+      "verification": "native/spherical-depth/verification-complete.json",
+      "facet_query_ledger": "native/facet-witnesses.csv",
+      "original_coordinate_ledger": "native/spherical-depth/rgb-samples.csv",
+      "rgba": "native/spherical-depth/depth-diagnostic-rgba.png",
+      "visual": "native/spherical-depth/depth-review.png"
+    }
+  }
+}

@@ -1,0 +1,86 @@
+{
+  "native/pairs.csv": {
+    "bytes": 1078,
+    "sha256": "3437e7c5bc4fe39380ff9758b19ef0660e419ff69a15d69b5b00ecb232f94522"
+  },
+  "native/metrics.json": {
+    "bytes": 491,
+    "sha256": "edfc8f043e5480b69fffaad12c4bac72f68c5ef629c2d2bddc96f31433ef8477"
+  },
+  "native/spherical-depth/verification-complete.json": {
+    "bytes": 528,
+    "sha256": "30cdffbb19cf0eea12e4e7eeda8263900c59e3969dcf77acdac3108d0a0d8136"
+  },
+  "native/spherical-depth/metrics.json": {
+    "bytes": 373,
+    "sha256": "775ef4ef72c0218d0149bfb360cb279b928b959897b0c615f21318d3517e23d2"
+  },
+  "native/spherical-depth/depth-diagnostic-rgba.png": {
+    "bytes": 39790,
+    "sha256": "12dee8f8b5768a2fb5f82e7c56a6cc783a8bb137f9ff77f7b16ad2cf1ec01575"
+  },
+  "native/spherical-depth/depth-review.png": {
+    "bytes": 71822,
+    "sha256": "f7490ec4e7820d0833a2e4bc6a4d4c18728d8930f4376816ad3c54e122ab1839"
+  },
+  "native/spherical-depth/surface-status.png": {
+    "bytes": 30583,
+    "sha256": "7d52450c2a75e7de542273a4f0f38a08245534d7c48b6d59c51e257c0c6a99a1"
+  },
+  "native/spherical-depth/original-images.csv": {
+    "bytes": 424,
+    "sha256": "3e451a6d0749c019b647af3e6ae8dd5c4aee93f127edc22caf13dc601e0e7a07"
+  },
+  "native/spherical-depth/verification.json": {
+    "bytes": 448,
+    "sha256": "e1d5600ec58886c17b88f5fbe736e1be24f0aaa04bedaed1b3b3e46d31a0d610"
+  },
+  "native/spherical-depth/source-evidence.png": {
+    "bytes": 19490,
+    "sha256": "82ee08dcd9e87379ab4139d94a9787b24d529407d60cb1abd011fd1e367443a1"
+  },
+  "native/spherical-depth/rgb-samples.csv": {
+    "bytes": 343893,
+    "sha256": "7e76431696ba8af1f2f4dae92e1f67d7da48906a737fb548ea5f727af02e5d23"
+  },
+  "native/surface-review.png": {
+    "bytes": 586099,
+    "sha256": "b5d908ff272b2614c3a240dcbbeccb7b6ed425460909d065d4d8b803783e4913"
+  },
+  "native/growth.csv": {
+    "bytes": 504250,
+    "sha256": "7748de86e1dbc1f8dd04b1a9deaa05b7da1da32ce299e0f0abe623058ceea223"
+  },
+  "native/facet-witnesses.csv": {
+    "bytes": 104411,
+    "sha256": "e860883da11b03818d818f5abd81b5a8d34822ecff5665814422e1af9229a127"
+  },
+  "native/observations.csv": {
+    "bytes": 893375,
+    "sha256": "4d547901c38387396239364ef3edf48e136da551936fcdd2b6d1f557bd133c17"
+  },
+  "baseline/metrics.json": {
+    "bytes": 372,
+    "sha256": "80b3eb11a8311698ced7f6afcd49640e3a5a80dd4e18bb94f092a721d22a1cc2"
+  },
+  "baseline/depth-diagnostic-rgba.png": {
+    "bytes": 30029,
+    "sha256": "9e871e48f72e0beb781168806b27c1aa3f0a3b3ba3e09c52a4e7a1f59752d7fb"
+  },
+  "baseline/depth-review.png": {
+    "bytes": 60526,
+    "sha256": "aea5a27004e6c4c9bf647bc52d274fe4e2843cd5d3c341ef9a32483a7c42f76f"
+  },
+  "baseline/surface-status.png": {
+    "bytes": 27651,
+    "sha256": "1de3a980ff58a125512038d55adda652b0216eb0134d443f964382672eceffe9"
+  },
+  "baseline/source-evidence.png": {
+    "bytes": 17560,
+    "sha256": "511f6e5755819f729542ca8e110d962ac65e26d437b2e1ed222aa5c59bf73823"
+  },
+  "validation.json": {
+    "bytes": 2322,
+    "sha256": "68180c6874a9fd3407c8459442e01f6d018f04db92c1c4763681fa76e3384ee8"
+  }
+}

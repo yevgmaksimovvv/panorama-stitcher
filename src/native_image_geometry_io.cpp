@@ -1,4 +1,5 @@
 #include "panorama/native_image_geometry_io.hpp"
+#include "panorama/rotation_sensor_map.hpp"
 #include "panorama/mesh_io.hpp"
 #include "panorama/harris.hpp"
 #include "panorama/codecs.hpp"
@@ -136,7 +137,9 @@ void write_native_image_geometry(const std::filesystem::path &root, std::span<co
                 throw std::invalid_argument("Native projective lens export source context changed");}
     }
     if (!audit.source_cameras.empty()) {
-        if (!audit.source_meshes.empty() || !audit.source_deformations.empty() ||
+        if (!audit.source_meshes.empty() ||
+            std::any_of(audit.source_deformations.begin(), audit.source_deformations.end(),
+                        [](const auto &d) { return d && !certify_rotation_sensor_field(*d); }) ||
             !rotation_camera_pose_context_matches(audit.source_cameras, poses))
             throw std::invalid_argument("Native camera export map context differs");
         for (std::size_t f = 0; f < images.size(); ++f) {
@@ -352,6 +355,10 @@ void write_native_image_geometry(const std::filesystem::path &root, std::span<co
                 if(!audit.source_projective_lenses.empty())
                     return map_projective_lens_pair(audit.source_projective_lenses[selected->source],audit.source_projective_lenses[selected->target],p);
                 if (!audit.source_cameras.empty()) {
+                    if (sf || tf)
+                        return map_rotation_sensor_pair(audit.source_cameras[selected->source],
+                                                        audit.source_cameras[selected->target], sf, tf, p,
+                                                        c.maximum_inverse_iterations);
                     const auto ray = audit.source_cameras[selected->source].original_direction(p);
                     return ray ? audit.source_cameras[selected->target].original_coordinate(*ray)
                                : std::nullopt;
@@ -380,7 +387,8 @@ void write_native_image_geometry(const std::filesystem::path &root, std::span<co
             sheet.text(24, 974, "SOURCE ORIGINAL", 2);
             sheet.text(580, 974,
                        !audit.source_projective_lenses.empty() ? "TARGET WITH PROJECTIVE LENS MAP"
-                       : !audit.source_cameras.empty()  ? "TARGET WITH PHYSICAL CAMERA RAYS"
+                       : !audit.source_cameras.empty()  ? sf || tf ? "TARGET WITH DEFORMED CAMERA RAYS"
+                                                                  : "TARGET WITH PHYSICAL CAMERA RAYS"
                        : !audit.source_meshes.empty() ? "TARGET WITH ORIGINAL SOURCE MESH"
                        : sf || tf                     ? "TARGET WITH H AND LOCAL FIELDS"
                                                       : "TARGET WARPED WITH H ONLY",
@@ -443,6 +451,8 @@ void write_native_image_geometry(const std::filesystem::path &root, std::span<co
          << ",\"source_mesh_warp\":" << (audit.source_meshes.empty() ? "false" : "true")
          << ",\"source_mesh_snapshot_exported\":" << (audit.source_meshes.empty() ? "false" : "true")
          << ",\"source_camera_warp\":" << (!audit.source_cameras.empty() ? "true" : "false")
+         << ",\"camera_sensor_field_warp\":"
+         << (!audit.source_cameras.empty() && !audit.source_deformations.empty() ? "true" : "false")
          << ",\"source_projective_lens_warp\":" << (!audit.source_projective_lenses.empty() ? "true" : "false")
          << ",\"source_camera_snapshot_exported\":" << (!audit.source_cameras.empty() ? "true" : "false")
          << ",\"division_lens_snapshot_exported\":"

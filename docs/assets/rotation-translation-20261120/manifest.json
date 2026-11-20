@@ -1,0 +1,42 @@
+{
+  "durlach/pairs.csv": {
+    "bytes": 2667,
+    "sha256": "3ae8f51a2835d573038cd798f0502623037eb46026ab50f11b8344f9d8c1634e"
+  },
+  "durlach/translation-review.png": {
+    "bytes": 1444085,
+    "sha256": "98fa930941dd19e19aa4f11d354c11aaf8496b2d052d83644ca9b2da2c33dd46"
+  },
+  "durlach/observations.csv": {
+    "bytes": 95318,
+    "sha256": "64c38ebfac131e534358a021b8b385a351d69566fffbd142bc8f921a97ae5618"
+  },
+  "validation.json": {
+    "bytes": 2777,
+    "sha256": "0a601b2182c14e9b15c364e35b34c0903f82d0353f684f0182679fa52d43f4bf"
+  },
+  "passta-lunch/pairs.csv": {
+    "bytes": 3451,
+    "sha256": "b26c1c5b536c03d862e648ba0f15d01aee3dfd3901edd10f41436da1e1f832f5"
+  },
+  "passta-lunch/translation-review.png": {
+    "bytes": 551625,
+    "sha256": "6cb7d4cc498664911a28fb4e34ab56e777b4eaffc314dd239b9b1e9a2b8bc06a"
+  },
+  "passta-lunch/observations.csv": {
+    "bytes": 238779,
+    "sha256": "2b4b1ab7cf9e54905f9ea0c9619733e2fc651c3dfc6570f4df646d3ee698a104"
+  },
+  "passta-blue/pairs.csv": {
+    "bytes": 3970,
+    "sha256": "cd126574c2e7d701721ea005bcd45c50e7a645c973a01b4bd93c7df920f00fff"
+  },
+  "passta-blue/translation-review.png": {
+    "bytes": 664816,
+    "sha256": "e4a0c6361c62c98941dcace703ec195780dbfb69ccdd22f2b672ef79e996db23"
+  },
+  "passta-blue/observations.csv": {
+    "bytes": 164741,
+    "sha256": "25fde8914f42a6480e63612240c151de3c14c753816c523b2aae105b1ac29f11"
+  }
+}

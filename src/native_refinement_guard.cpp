@@ -1,4 +1,5 @@
 #include "panorama/native_refinement_guard.hpp"
+#include "panorama/rotation_sensor_map.hpp"
 #include <algorithm>
 #include <cmath>
 #include <stdexcept>
@@ -24,6 +25,13 @@ double error(const NativeGeometryObservation &o, const NativeImageGeometryAudit 
         if(!audit.source_projective_lenses.empty())
             return map_projective_lens_pair(audit.source_projective_lenses[from],audit.source_projective_lenses[to],p);
         if (!audit.source_cameras.empty()) {
+            if (!audit.source_deformations.empty()) {
+                const auto &source_field = audit.source_deformations[from], &target_field = audit.source_deformations[to];
+                return map_rotation_sensor_pair(audit.source_cameras[from], audit.source_cameras[to],
+                                                source_field ? &*source_field : nullptr,
+                                                target_field ? &*target_field : nullptr, p,
+                                                audit.configuration.maximum_inverse_iterations);
+            }
             const auto ray = audit.source_cameras[from].original_direction(p);
             return ray ? audit.source_cameras[to].original_coordinate(*ray) : std::nullopt;
         }
@@ -78,7 +86,7 @@ NativeRefinementGuard assess_native_refinement(const NativeImageGeometryAudit &b
             }
         }
         require(audit->source_cameras.empty() ||
-                (audit->source_meshes.empty() && audit->source_deformations.empty() &&
+                (audit->source_meshes.empty() &&
                  rotation_camera_pose_context_matches(audit->source_cameras, audit->original_poses)));
         for (std::size_t f = 0; f < audit->source_cameras.size(); ++f) {
             const auto &k = audit->source_cameras[f].intrinsics();
@@ -94,9 +102,12 @@ NativeRefinementGuard assess_native_refinement(const NativeImageGeometryAudit &b
                 audit->source_meshes[f].height()==audit->original_sizes[f][1]);
         require(audit->source_deformations.empty() ||
                 audit->source_deformations.size() == audit->original_sizes.size());
-        for (const auto &field : audit->source_deformations)
-            if (field)
+        for (const auto &field : audit->source_deformations) {
+            if (field && !audit->source_cameras.empty())
+                require(certify_rotation_sensor_field(*field));
+            else if (field)
                 (void)local_displacement(*field, {.5, .5});
+        }
     }
     const auto grid = base.columns * base.rows;
     NativeRefinementGuard out;

@@ -1,0 +1,55 @@
+{
+  "stage": "native_rgb_reanchor_and_mixed_resolution_scene_refit",
+  "scene": "PASSTA Lunch Room",
+  "input_manifest": "../../../data/series/passta-horizontal-manifest.json",
+  "prior_protected_depth": "../protected-depth-growth-20261120/validation.json",
+  "fixed_camera_intrinsics": true,
+  "method": "Batched reciprocal native RGB measurements through one physical plane per source anchor. A coarse-image displacement initializes a second original-resolution search only when the direct original measurement was not accepted.",
+  "mixed_resolution_weights": "The Huber objective uses residual divided by the acquired pixel scale of each observation. Only newly validated original positions get scale 1. This is a pixel-sampling uncertainty model.",
+  "native_panorama_thresholds_changed": false,
+  "new_camera_model_adopted": false,
+  "produced_panorama": false,
+  "release_tests_passed": 21,
+  "asan_ubsan_tests_passed": 11,
+  "cli_only_core_build_verified": true,
+  "prepared_refit_and_frozen_ledgers_repeated_byte_identically": true,
+  "direct_original_remeasurements_repeated_byte_identically": true,
+  "controls": {
+    "independent_plane_depths_in_one_native_batch_recovered": true,
+    "behind_camera_plane_refused": true,
+    "parallel_bearings_refused": true,
+    "pixel_lift_with_matching_uncertainty_preserves_bundle_objective": true,
+    "reserved_native_observation_mutation_refused": true,
+    "archived_match_drift_mutation_refused": true,
+    "all_direct_original_measurements_preserved_by_coarse_start": true
+  },
+  "results": {
+    "direct_native": {
+      "rgb_dimensions": [3648, 5472],
+      "native_refit": "direct-native/native-refit.json",
+      "metrics": "direct-native/metrics.json",
+      "comparison": "direct-native/comparison.json",
+      "original_observations": "direct-native/native-reanchor-observations.csv"
+    },
+    "coarse_started_native": {
+      "rgb_dimensions": [3648, 5472],
+      "native_refit": "native/native-refit.json",
+      "metrics": "native/metrics.json",
+      "comparison": "native/comparison.json",
+      "original_observations": "native/native-reanchor-observations.csv",
+      "coarse_starts": "native/native-reanchor-starts.csv",
+      "candidate_cameras": "native/native-candidate-cameras.csv",
+      "mixed_observations": "native/native-mixed-input.csv",
+      "pair_guards": "native/native-scene-frozen-pairs.csv",
+      "frozen_audit": "native/native-scene-frozen-points.csv",
+      "visual": "native/surface-review.png"
+    },
+    "prepared": {
+      "rgb_dimensions": [816, 1224],
+      "native_refit": "prepared/native-refit.json",
+      "metrics": "prepared/metrics.json",
+      "comparison": "prepared/comparison.json",
+      "pair_guards": "prepared/native-scene-frozen-pairs.csv"
+    }
+  }
+}

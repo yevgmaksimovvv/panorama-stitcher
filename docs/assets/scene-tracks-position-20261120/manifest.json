@@ -1,0 +1,122 @@
+{
+  "durlach/acquisition-triplets.csv": {
+    "bytes": 210,
+    "sha256": "f92fd3578dc2a26d22bee039454f55a8b2b1056a800cb8615e79b12c24231f4f"
+  },
+  "durlach/added.csv": {
+    "bytes": 33,
+    "sha256": "bce9f8d1c34fbbc8ec4ecb6d6cc0f2949b80b492a73c38eddbc7fea4955fdc28"
+  },
+  "durlach/baseline/tracks.csv": {
+    "bytes": 12506,
+    "sha256": "b61e84e732167e6b74509c6698008c1b49d787da6d93c5f8a66034f60849bd62"
+  },
+  "durlach/baseline/metrics.json": {
+    "bytes": 252,
+    "sha256": "f8cd5aa188d9f1fad86df9573fef77a6465ef1962c506235e2a54f537644da76"
+  },
+  "durlach/baseline/rows.csv": {
+    "bytes": 6510,
+    "sha256": "b1a5202a3a2d9d9734c5263017a26ea3f36cda37424c0797b6beab5d34398fec"
+  },
+  "durlach/baseline/position-seed.json": {
+    "bytes": 404,
+    "sha256": "55437bcd927f14287818f09ffb06f7aefe024604d593a256918781c57bbbbb7f"
+  },
+  "durlach/baseline/observations.csv": {
+    "bytes": 98086,
+    "sha256": "5f4d359873abb3787d2afc18c1ff163e7e359da0e31e58ecd38df0a7380d04fe"
+  },
+  "durlach/attempts.csv": {
+    "bytes": 239922,
+    "sha256": "b0d530148d8ce304eff81ac97f863f06a3814af4e917502a744ef0b5e3f1ea3f"
+  },
+  "durlach/extended/tracks.csv": {
+    "bytes": 12506,
+    "sha256": "b61e84e732167e6b74509c6698008c1b49d787da6d93c5f8a66034f60849bd62"
+  },
+  "durlach/extended/metrics.json": {
+    "bytes": 252,
+    "sha256": "f8cd5aa188d9f1fad86df9573fef77a6465ef1962c506235e2a54f537644da76"
+  },
+  "durlach/extended/rows.csv": {
+    "bytes": 6510,
+    "sha256": "b1a5202a3a2d9d9734c5263017a26ea3f36cda37424c0797b6beab5d34398fec"
+  },
+  "durlach/extended/position-seed.json": {
+    "bytes": 404,
+    "sha256": "55437bcd927f14287818f09ffb06f7aefe024604d593a256918781c57bbbbb7f"
+  },
+  "durlach/extended/observations.csv": {
+    "bytes": 98086,
+    "sha256": "5f4d359873abb3787d2afc18c1ff163e7e359da0e31e58ecd38df0a7380d04fe"
+  },
+  "validation.json": {
+    "bytes": 2195,
+    "sha256": "8e116c9711351aa5a8eae063c7a22dabbeaf52a8291d703256ab0685ae540493"
+  },
+  "passta-blue/acquisition-triplets.csv": {
+    "bytes": 334,
+    "sha256": "97d07cb7d0eaf64bbe9753c1162c0311dee6d443a043c60cf2a6dc7e6c3e07b4"
+  },
+  "passta-blue/added.csv": {
+    "bytes": 822,
+    "sha256": "d05185eeaac76c5d9c418a6a3261b8c0c5727c07ef490a8b472215abc0f5299a"
+  },
+  "passta-blue/baseline/tracks.csv": {
+    "bytes": 16377,
+    "sha256": "806e209dd7afd8814babb397bee90588544fd27d113e48019c81c3374c187476"
+  },
+  "passta-blue/baseline/metrics.json": {
+    "bytes": 274,
+    "sha256": "15c97faa009ccedf75bba10bc3dd271a5e1ffa4751ab8595e126f9940f9e62a0"
+  },
+  "passta-blue/baseline/rows.csv": {
+    "bytes": 8944,
+    "sha256": "7c2fb21050410888b33daaf7d9ce4d9b99ef61faec2586aa9d629a2d30969998"
+  },
+  "passta-blue/baseline/position-seed.json": {
+    "bytes": 495,
+    "sha256": "a944f5d5a1abc8db12f41c20f0dedd3f50dc9e2fe941667179ff0d9e5765952b"
+  },
+  "passta-blue/baseline/centre-proposals.csv": {
+    "bytes": 849,
+    "sha256": "cd74c941fdde47874aa1d53b6a8ffb8d00f9ff9864f2fe5f2b7f504dad27a8f6"
+  },
+  "passta-blue/baseline/observations.csv": {
+    "bytes": 136535,
+    "sha256": "2ad043f50086a4490c3863bcc9b88b772b97086add4a5afc786d2da942e8558f"
+  },
+  "passta-blue/attempts.csv": {
+    "bytes": 319208,
+    "sha256": "7e5e3762f52c896f11411479412c812dff7fbe9c48dd1b12d56429fda070e124"
+  },
+  "passta-blue/extended/tracks.csv": {
+    "bytes": 16377,
+    "sha256": "47737293ef57f0359602359e0947bd31448f2dfb33a763bf4e8110d8375e993f"
+  },
+  "passta-blue/extended/metrics.json": {
+    "bytes": 274,
+    "sha256": "a9c5ce86052ab56229a6a775180d189a4141f8adfd3807e83f25f0dce42bf82f"
+  },
+  "passta-blue/extended/rows.csv": {
+    "bytes": 9020,
+    "sha256": "e2f07bdedb0c775812b44ee1bd74998101a1147ecb1cedcf9edc4adf90a7a353"
+  },
+  "passta-blue/extended/position-seed.json": {
+    "bytes": 494,
+    "sha256": "7c90e3aba4c65be2f42e6fd9def32a6e7b637261340c88f0641dfc78226474fe"
+  },
+  "passta-blue/extended/centre-proposals.csv": {
+    "bytes": 853,
+    "sha256": "60ddedbb5bfa01e3c8f99d9d1bd27b7811502ccd12905ff3359d89e14cce2b18"
+  },
+  "passta-blue/extended/observations.csv": {
+    "bytes": 136793,
+    "sha256": "3cffa889e2a33be3d3747cb2c35a984265f953807ba0018ad89ebb99dc701439"
+  },
+  "passta-blue/track-example.png": {
+    "bytes": 75577,
+    "sha256": "68669b26f44446e6df55527f0ec163f723b11340cd86942360cfdfe49ce57f88"
+  }
+}

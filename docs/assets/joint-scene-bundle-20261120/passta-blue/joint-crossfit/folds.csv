@@ -1,0 +1,4 @@
+fold,multiview_fitting,two_view_fitting,two_view_heldout,initialized_tracks,initialized_observations,position_status,bundle_status,rank,parameters,accepted_steps,rank_rejected_trials,loss_before,loss_after,replayed_loss,replayed_observations
+0,33,789,273,417,855,refused_incomplete_positive_projection,refused_unobservable_cameras,69,83,0,0,531.97820212052784,531.97820212052784,-1,0
+1,33,713,349,362,746,refused_incomplete_positive_projection,refused_unobservable_cameras,69,83,0,0,383.07700397299539,383.07700397299539,-1,0
+2,33,622,440,326,673,refused_incomplete_positive_projection,refused_unobservable_cameras,69,83,0,0,431.50889050383506,431.50889050383506,-1,0

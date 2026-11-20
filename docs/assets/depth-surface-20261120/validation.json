@@ -1,0 +1,50 @@
+{
+  "stage": "paired_original_rgb_depth_surface",
+  "scene": "PASSTA Lunch Room",
+  "input_manifest": "../../../data/series/passta-horizontal-manifest.json",
+  "combined_tracks": "../direct-triplets-20261120/passta-lunch/combined/tracks.csv",
+  "camera_training": "../joint-scene-bundle-20261120/validation.json",
+  "fixed_input_count": 12,
+  "required_pairs_audited": 12,
+  "source_query_cells": [24, 18],
+  "bounded_facet_edges_in_cells": 2,
+  "independent_centres": "Source-only Harris corners outside the centre reservation of both earlier rotation fitting and all inputs to the scene fit. This is centre separation on the same source photographs.",
+  "reservation_radius_before_lift_px": 12,
+  "native_reservation_radius_scaled_with_input": true,
+  "same_frozen_sampling_chart_per_direction": true,
+  "native_audit_thresholds_changed": false,
+  "joint_camera_bundle_fitted_on_prepared_inputs": true,
+  "produced_panorama": false,
+  "release_tests_passed": 17,
+  "asan_ubsan_tests_passed": 7,
+  "cli_only_core_build_verified": true,
+  "prepared_audit_byte_identical_on_repeat": true,
+  "native_audit_numerical_and_geometry_ledger_matches_prior_native_pass": true,
+  "native_jpeg_reproduces_calibration_image_fingerprints": true,
+  "native_frame_swap_refused_before_export": true,
+  "controls": {
+    "analytic_planar_transfer_and_reciprocal_visibility": true,
+    "no_extrapolation_outside_supported_facets": true,
+    "nearest_layer_selected_when_target_projections_overlap": true,
+    "physical_transfer_commutes_with_uniform_sensor_lift_and_radial_lens": true,
+    "aligned_plane_independently_verified_in_rgb": true,
+    "blank_target_rejected": true
+  },
+  "tests": {
+    "prepared": {
+      "rgb_dimensions": [816, 1224],
+      "summary": "prepared/metrics.json",
+      "pairs": "prepared/pairs.csv",
+      "all_query_attempts": "prepared/observations.csv",
+      "visual": "prepared/surface-review.png"
+    },
+    "native": {
+      "rgb_dimensions": [3648, 5472],
+      "maximum_original_images_in_memory": 2,
+      "summary": "native/metrics.json",
+      "pairs": "native/pairs.csv",
+      "all_query_attempts": "native/observations.csv",
+      "visual": "native/surface-review.png"
+    }
+  }
+}

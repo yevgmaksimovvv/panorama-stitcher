@@ -93,7 +93,8 @@ int main(int argc, char **argv) {
                 "Ordered loop mode claimed geometry on a flat series");
         loop[1] = (root / "loop-fixed-flat").string();
         loop.insert(loop.end(), {"--loop-optics", "pinhole", "--loop-spherical-review",
-                                 "--loop-refine-anchors", "--loop-weight-working-anchors"});
+                                 "--loop-refine-anchors", "--loop-weight-working-anchors",
+                                 "--loop-local-geometry-review"});
         require(run(loop, error) == 0 &&
                     read(root / "loop-fixed-flat/rotation-loop/metrics.json").find("\"optics_policy\":\"pinhole\"") !=
                         std::string::npos,
@@ -102,6 +103,11 @@ int main(int argc, char **argv) {
                     read(root / "loop-fixed-flat/rotation-loop/spherical-review/metrics.json"), "candidate_rendered") &&
                     !fs::exists(root / "loop-fixed-flat/rotation-loop/spherical-review/candidate-rgba.png"),
                 "Flat inputs produced a spherical candidate without cameras");
+        const auto sensor = read(root / "loop-fixed-flat/rotation-loop/sensor-refinement/metrics.json");
+        require(!verification::json_root_flag(sensor, "native_audit_performed") &&
+                    !verification::json_root_flag(sensor, "adopted") &&
+                    !fs::exists(root / "loop-fixed-flat/rotation-loop/sensor-refinement/native-audit"),
+                "Flat inputs produced a sensor refinement without fitted cameras");
         const auto large_input = root / "input/large-flat.png";
         panorama::write_rgb_png(large_input, {3200, 2600, std::vector<std::uint8_t>(3200 * 2600 * 3, 137)});
         auto large = args_for(root / "large-flat");

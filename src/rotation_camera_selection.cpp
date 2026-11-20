@@ -1,4 +1,5 @@
 #include "panorama/rotation_camera_selection.hpp"
+#include "panorama/detail/match_groups.hpp"
 #include <algorithm>
 #include <bit>
 #include <cmath>
@@ -9,33 +10,7 @@
 
 namespace panorama {
 namespace {
-struct Sets {
-    std::vector<std::size_t> parent, size;
-    explicit Sets(std::size_t n) : parent(n), size(n, 1) { std::iota(parent.begin(), parent.end(), 0); }
-    std::size_t root(std::size_t i) {
-        while (parent[i] != i) {
-            parent[i] = parent[parent[i]];
-            i = parent[i];
-        }
-        return i;
-    }
-    bool join(std::size_t a, std::size_t b) {
-        a = root(a);
-        b = root(b);
-        if (a == b)
-            return false;
-        if (size[a] < size[b])
-            std::swap(a, b);
-        parent[b] = a;
-        size[a] += size[b];
-        return true;
-    }
-};
-struct Endpoint {
-    std::size_t frame;
-    Point2d p;
-};
-auto key(const Endpoint &p) { return std::tuple{p.frame, p.p.x, p.p.y}; }
+auto key(const detail::MatchEndpoint &p) { return std::tuple{p.frame, p.p.x, p.p.y}; }
 SeriesFitMatch canonical(SeriesFitMatch m) {
     if (m.source > m.target) {
         std::swap(m.source, m.target);
@@ -102,7 +77,7 @@ Seed training_seed(std::span<const SeriesFrame> frames, std::span<const SeriesFi
             return a.count > b.count;
         return std::tie(a.a, a.b) < std::tie(b.a, b.b);
     });
-    Sets components(frames.size());
+    detail::DisjointSets components(frames.size());
     std::vector<Edge> tree;
     for (const auto &edge : edges)
         if (components.join(edge.a, edge.b))
@@ -181,7 +156,6 @@ RotationCameraSelection select_rotation_camera_family(std::span<const SeriesFram
     out.frames.assign(frames.begin(), frames.end());
     out.matches.assign(matches.begin(), matches.end());
     std::vector<SeriesFitMatch> ordered;
-    std::vector<Endpoint> points;
     for (auto m : matches) {
         if (m.source >= frames.size() || m.target >= frames.size() || m.source == m.target ||
             !std::isfinite(m.weight) || m.weight <= 0 || m.weight > 1)
@@ -191,7 +165,6 @@ RotationCameraSelection select_rotation_camera_family(std::span<const SeriesFram
             if (!std::isfinite(p.x) || !std::isfinite(p.y) || p.x < -.5 || p.y < -.5 ||
                 p.x > frames[f].width - .5 || p.y > frames[f].height - .5)
                 throw std::invalid_argument("Camera family point outside native sensor");
-            points.push_back({f, p});
         }
         ordered.push_back(m);
     }
@@ -200,55 +173,25 @@ RotationCameraSelection select_rotation_camera_family(std::span<const SeriesFram
         if (key(ordered[i - 1]) == key(ordered[i]))
             throw std::invalid_argument(
                 "Duplicate camera fitting correspondence is not independent evidence");
-    std::sort(points.begin(), points.end(), [](const auto &a, const auto &b) { return key(a) < key(b); });
-    points.erase(std::unique(points.begin(), points.end(),
-                             [](const auto &a, const auto &b) { return key(a) == key(b); }),
-                 points.end());
+    const auto grouping = detail::group_match_endpoints(matches,c.grouping_radius,c.maximum_group_distance_checks);
+    out.group_distance_checks = grouping.checks;
+    if (!grouping.completed) {
+        out.completed = true;
+        out.status = "refused_camera_model_grouping_budget";
+        return out;
+    }
+    const auto &points = grouping.endpoints;
+    const auto &point_groups = grouping.endpoint_groups;
     const auto endpoint = [&](std::size_t frame, Point2d p) {
-        return std::size_t(std::lower_bound(points.begin(), points.end(), Endpoint{frame, p},
+        return std::size_t(std::lower_bound(points.begin(), points.end(), detail::MatchEndpoint{frame, p},
                                             [](const auto &a, const auto &b) { return key(a) < key(b); }) -
                            points.begin());
     };
-    Sets sets(points.size());
-    for (const auto &m : ordered)
-        sets.join(endpoint(m.source, m.points.left), endpoint(m.target, m.points.right));
-    using Bin = std::tuple<std::size_t, long long, long long>;
-    std::map<Bin, std::vector<std::size_t>> bins;
+    out.tracks.resize(grouping.count);
+    for (auto &track : out.tracks)
+        track.anchor_normalized = {2, 2};
     for (std::size_t i = 0; i < points.size(); ++i) {
-        const auto &p = points[i];
-        const auto x = static_cast<long long>(std::floor(p.p.x / c.grouping_radius)),
-                   y = static_cast<long long>(std::floor(p.p.y / c.grouping_radius));
-        for (int dy = -1; dy <= 1; ++dy)
-            for (int dx = -1; dx <= 1; ++dx) {
-                const auto bin = bins.find({p.frame, x + dx, y + dy});
-                if (bin == bins.end())
-                    continue;
-                for (auto other : bin->second) {
-                    if (out.group_distance_checks == c.maximum_group_distance_checks) {
-                        out.completed = true;
-                        out.status = "refused_camera_model_grouping_budget";
-                        return out;
-                    }
-                    ++out.group_distance_checks;
-                    const auto q = points[other].p;
-                    if (std::hypot(p.p.x - q.x, p.p.y - q.y) <= c.grouping_radius)
-                        sets.join(i, other);
-                }
-            }
-        bins[{p.frame, x, y}].push_back(i);
-    }
-    std::map<std::size_t, std::size_t> group_ids;
-    std::vector<std::size_t> point_groups(points.size());
-    for (std::size_t i = 0; i < points.size(); ++i) {
-        const auto root = sets.root(i);
-        auto [entry, inserted] = group_ids.try_emplace(root, out.tracks.size());
-        if (inserted) {
-            RotationCameraTrack track;
-            track.anchor_normalized = {2, 2};
-            out.tracks.push_back(track);
-        }
-        point_groups[i] = entry->second;
-        auto &track = out.tracks[entry->second];
+        auto &track = out.tracks[point_groups[i]];
         ++track.points;
         const auto &p = points[i];
         const Point2d normalized{(p.p.x + .5) / frames[p.frame].width, (p.p.y + .5) / frames[p.frame].height};
