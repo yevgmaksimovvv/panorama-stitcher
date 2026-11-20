@@ -1,6 +1,8 @@
 #include "native_probe_io.hpp"
 #include "panorama/native_image_geometry_io.hpp"
 #include "panorama/rotation_camera_io.hpp"
+#include "panorama/rotation_loop.hpp"
+#include "panorama/detail/native_harris_queries.hpp"
 #include "sha256.hpp"
 #include <algorithm>
 #include <chrono>
@@ -138,6 +140,256 @@ void ring(const fs::path &output = {}) {
     require(opposite_eligible == 0 && result.eligible_behind_camera == 0,
             "Antipodal camera patches entered image matching");
     require(result.native.observations.size() == 28 * 2 * 24 * 18, "Circle audit dropped planned queries");
+    const auto evidence = assess_rotation_loop(result);
+    require(evidence.supported && evidence.winding == 1 && evidence.supported_neighbours == 7 &&
+                evidence.closing_pair_supported && evidence.horizon_covered == evidence.horizon_samples,
+            "Ordered full turn was not recovered from known camera orientations");
+    auto missing = result;
+    for (auto &pair : missing.native.pairs)
+        if (pair.first == 0 && pair.second == 7)
+            pair.supported = false;
+    require(!assess_rotation_loop(missing).supported,
+            "Open capture was accepted without a measured closing pair");
+
+    auto backwards = result;
+    std::reverse(backwards.model.cameras.begin(), backwards.model.cameras.end());
+    backwards.native.source_cameras = backwards.model.cameras;
+    const auto reverse_evidence = assess_rotation_loop(backwards);
+    require(reverse_evidence.supported && reverse_evidence.winding == -1,
+            "A reversed ordered capture changed the one-turn support");
+}
+void closure_holdout() {
+    SeriesAlignment initial;
+    initial.frames.resize(5, {320, 240});
+    for (const auto &[a,b] : std::array<std::pair<std::size_t,std::size_t>,5>{
+             {{0,1},{1,2},{2,3},{3,4},{0,4}}}) {
+        SeriesEdge edge;
+        edge.source = a;
+        edge.target = b;
+        initial.edges.push_back(edge);
+        AdaptiveAlignmentAttempt attempt;
+        AlignmentStage stage;
+        auto &geometry = stage.geometry;
+        geometry.candidate = identity_homography;
+        geometry.inlier_count = 8;
+        geometry.inlier_ratio = 1;
+        geometry.hull_fraction_left = geometry.hull_fraction_right = .2;
+        geometry.accepted = (a != 2);
+        geometry.inliers.resize(8,1);
+        for (std::size_t i = 0; i < 8; ++i) {
+            const Point2d p{20. + 50 * (i % 4), 35. + 100 * (i / 4)};
+            stage.matches.push_back({i,i,{p,p}});
+        }
+        attempt.alignment.stages.push_back(stage);
+        AdaptivePairAlignment pair;
+        pair.attempts.push_back(attempt);
+        initial.pairs.push_back(pair);
+    }
+    const auto training = prepare_rotation_loop(initial);
+    initial.pairs.back().attempts.clear(); // No measurable first/last match.
+    const auto missing_closure = prepare_rotation_loop(initial);
+    require(training.open_chain == missing_closure.open_chain && training.open_chain.size() == 5 &&
+                training.pairs == missing_closure.pairs && training.matches.size() == 32 &&
+                training.matches.size() == missing_closure.matches.size() &&
+                training.pairs.front() == NativeGeometryPair{0,4,true} &&
+                !training.adjacent_pair_geometry_accepted[2],
+            "Closing pair influenced training or was dropped from native obligations");
+    for (std::size_t i = 0; i < missing_closure.matches.size(); ++i) {
+        const auto &a = training.matches[i], &b = missing_closure.matches[i];
+        require(a.source == b.source && a.target == b.target && a.target == a.source + 1 && a.weight == b.weight &&
+                    a.points.left.x == b.points.left.x && a.points.right.y == b.points.right.y,
+                "Closing pair entered camera training");
+    }
+    initial.pairs[2].attempts.clear();
+    const auto broken = prepare_rotation_loop(initial);
+    require(broken.open_chain.empty(), "Missing training link produced a full open camera seed");
+    const Homography first_to_last{1, 0, 12, 0, 1, 0, 0, 0, 1};
+    const auto bridged = seed_rotation_loop_with_closure(broken, first_to_last);
+    require(bridged.size() == 5 &&
+                broken.pairs[3] == NativeGeometryPair{2, 3, true},
+            "Closing-edge seed silently discarded the missing adjacent audit obligation");
+    for (std::size_t i = 0; i < bridged.size(); ++i) {
+        const auto p = project(bridged[i], {100, 100});
+        require(p && std::abs(p->x - (i <= 2 ? 100 : 88)) < 1e-10 && std::abs(p->y - 100) < 1e-10,
+                "Closing-edge seed propagated the component in the wrong direction");
+    }
+    initial.pairs[1].attempts.clear();
+    require(seed_rotation_loop_with_closure(prepare_rotation_loop(initial), first_to_last).empty(),
+            "One closing edge fabricated two missing connections");
+}
+void closure_camera() {
+    const auto f = fixture();
+    SeriesAlignment initial;
+    for (const auto &image : f.images)
+        initial.frames.push_back({image.width,image.height});
+    for (std::size_t a = 0; a + 1 < f.images.size(); ++a) {
+        SeriesEdge edge;
+        edge.source = a;
+        edge.target = a + 1;
+        initial.edges.push_back(edge);
+        AdaptiveAlignmentAttempt attempt;
+        AlignmentStage stage;
+        std::vector<PointPair> points;
+        constexpr double focal = 140, rotation = std::numbers::pi / 4;
+        // An independent pinhole calculation for the next sensor. The
+        // fixture's world rotations and any closing-edge points are unused.
+        for (std::size_t y = 8; y < 153; y += 11)
+            for (std::size_t x = 9; x < 234; x += 7) {
+                const double u = (double(x) - 120) / focal, v = (double(y) - 80) / focal;
+                const auto x1 = std::cos(rotation)*u - std::sin(rotation);
+                const auto depth = std::sin(rotation)*u + std::cos(rotation);
+                const Point2d q{120 + focal*x1/depth, 80 + focal*v/depth};
+                if (depth > 0 && q.x >= 6 && q.x <= 234 && q.y >= 6 && q.y <= 154) {
+                    const PointPair p{{double(x),double(y)},q};
+                    stage.matches.push_back({points.size(),points.size(),p});
+                    points.push_back(p);
+                }
+            }
+        stage.geometry = estimate_pair_geometry(points,241,161,241,161);
+        require(stage.geometry.accepted, "Analytic adjacent-camera matches failed numeric geometry");
+        attempt.alignment.stages.push_back(std::move(stage));
+        AdaptivePairAlignment pair;
+        pair.attempts.push_back(std::move(attempt));
+        initial.pairs.push_back(std::move(pair));
+    }
+    auto training = prepare_rotation_loop(initial);
+    require(training.open_chain.size()==f.images.size(), "Analytic open camera chain lost a pose");
+    const auto initial_size = training.matches.size();
+    add_rotation_loop_patches(training, f.images);
+    require(training.matches.size() > initial_size &&
+                training.patch_attempts.size() == 7 * 2 * 24 * 18,
+            "Native training patch measurement discarded its planned cohort or added no evidence");
+    for (const auto &attempt : training.patch_attempts) {
+        const auto &o = attempt.observation;
+        require(std::max(o.source,o.target) - std::min(o.source,o.target) == 1 &&
+                    (!attempt.used || o.match_valid), "Closing pair entered patch training or a failed match was fitted");
+    }
+    const std::array seeds{training.open_chain};
+    RotationCameraBundleConfig optics;
+    optics.shared_normalized_focal = true;
+    const auto review = review_rotation_camera_hypotheses(f.images,seeds,training.open_chain,training.pairs,
+                                                          training.matches,0,{}, optics,true);
+    const auto evidence = assess_rotation_loop(review);
+    std::cout << review.status << " / closing pair " << evidence.closing_pair_supported
+              << " / sampled horizon " << evidence.horizon_covered << '/' << evidence.horizon_samples << '\n';
+    require(evidence.supported && evidence.winding==1 && review.bundle && review.bundle->converged &&
+                review.bundle->parameters == 3 * (f.images.size() - 1) + 1,
+            "Fitting from the open chain did not predict the withheld closing pair on original RGB");
+}
+void closure_reservation() {
+    constexpr std::size_t width = 768, height = 576;
+    RgbImage image{width, height, std::vector<std::uint8_t>(3 * width * height)};
+    std::uint32_t state = 72917;
+    for (auto &channel : image.pixels) {
+        state = 1664525U * state + 1013904223U;
+        channel = std::uint8_t(state >> 24U);
+    }
+    std::vector<RgbImage> originals(5, image);
+    const NativePixelGrid identity{{width, height}, {width, height}};
+    const auto audit = rotation_camera_native_config();
+    const auto reserved = detail::native_harris_queries(image, audit);
+    const auto first = std::ranges::find_if(reserved, [](const auto &p) { return p.has_value(); });
+    require(first != reserved.end(), "Reservation fixture has no audit centres");
+    std::vector<PointPair> candidates;
+    for (std::size_t y = 16; y < height - 16; y += 16)
+        for (std::size_t x = 16; x < width - 16; x += 16) {
+            const Point2d point{double(x), double(y)};
+            candidates.push_back({point, point});
+        }
+    candidates.push_back({**first, **first});
+    const auto fit = prepare_rotation_closure(originals, {identity, identity}, candidates);
+    require(fit.seed_inliers >= 8 && fit.reserved_matches &&
+                fit.reserved_first_centres == fit.reserved_last_centres &&
+                fit.descriptor_matches == candidates.size(),
+            "Closure experiment failed to reserve points and recover the independent identity seed");
+
+    const auto forbidden = [&](Point2d p) {
+        return std::ranges::any_of(reserved, [&](const auto &q) {
+            return q && std::abs(p.x - q->x) <= fit.reserved_radius && std::abs(p.y - q->y) <= fit.reserved_radius;
+        });
+    };
+    for (const auto &m : fit.matches)
+        require(m.source == 0 && m.target == 4 && !forbidden(m.points.left) && !forbidden(m.points.right) &&
+                    std::hypot(m.points.left.x - m.points.right.x, m.points.left.y - m.points.right.y) < 1e-5,
+                "Reserved native centre leaked through the closing fit");
+    for (const auto &a : fit.patch_attempts)
+        require(!forbidden(a.observation.source_point) && (!a.used || !forbidden(a.observation.matched)),
+                "Planned photographic audit centre was reused by closure patch fitting");
+
+    candidates.back().right = {double(width - 20), double(height - 20)};
+    const auto changed = prepare_rotation_closure(originals, {identity, identity}, candidates);
+    require(changed.matches.size() == fit.matches.size() && changed.seed_inliers == fit.seed_inliers,
+            "An excluded observation changed the closure fit");
+    for (std::size_t i = 0; i < fit.matches.size(); ++i) {
+        const auto &a = fit.matches[i].points;
+        const auto &b = changed.matches[i].points;
+        require(a.left.x == b.left.x && a.left.y == b.left.y && a.right.x == b.right.x && a.right.y == b.right.y,
+                "Changing an audit-reserved point affected a fitted observation");
+    }
+}
+
+void native_anchors() {
+    constexpr std::size_t width=768,height=576;
+    RgbImage image{width,height,std::vector<std::uint8_t>(3*width*height)};
+    std::uint32_t state=12371;
+    for (auto &channel : image.pixels) {
+        state=1664525U*state+1013904223U;
+        channel=std::uint8_t(state>>24U);
+    }
+    const std::vector<RgbImage> originals(5,image);
+    RotationLoopTraining training;
+    training.adjacent_inliers.resize(4);
+    const auto config=rotation_camera_native_config();
+    const auto centres=detail::native_harris_queries(image,config);
+    const auto reserved=std::ranges::find_if(centres,[](const auto &p){return p.has_value();});
+    require(reserved!=centres.end(),"Native fitting fixture lacks audit points");
+    // The last row is not a descriptor anchor at all. This test exercises
+    // the same preexisting audit reservations and source bookkeeping as the CLI.
+    training.matches.push_back({0,1,{**reserved,**reserved},.5});
+    for (std::size_t y=32;y<height-32;y+=31)
+        for (std::size_t x=32;x<width-32;x+=37)
+            training.matches.push_back({0,1,{{double(x),double(y)},{x+1.25,y-.75}},.5});
+    training.adjacent_inliers[0]=training.matches.size();
+    training.matches.push_back({0,1,{{433,287},{434.5,287}},.5});
+    const auto original=training.matches;
+    const std::vector<Homography> seed(5,identity_homography);
+    refine_rotation_loop_anchors(training,originals,seed);
+    require(training.anchor_updates.size()==original.size()-1 && training.matches.size()==original.size() &&
+                training.anchor_updates.front().status=="audit_neighbourhood_reserved",
+            "Original anchor refinement consumed a reserved query or changed the fitting cohort");
+    std::size_t used=0;
+    for (std::size_t i=0;i<original.size();++i) {
+        const auto &before=original[i],&after=training.matches[i];
+        require(before.source==after.source && before.target==after.target && before.weight==after.weight &&
+                    before.points.left.x==after.points.left.x && before.points.left.y==after.points.left.y,
+                "Anchor refinement changed a source position, pair or weight");
+        if (i<training.anchor_updates.size() && training.anchor_updates[i].used) {
+            ++used;
+            require(i!=0 && std::hypot(after.points.right.x-before.points.left.x,
+                                       after.points.right.y-before.points.left.y)<1e-6,
+                    "Native update missed the independent exact correspondence");
+        } else {
+            require(before.points.right.x==after.points.right.x && before.points.right.y==after.points.right.y,
+                    "Refused or unrelated fitting row was changed");
+        }
+    }
+    require(used>10,"Native fixture could not correct working-grid bias");
+    training.matches.push_back({0,4,{{400,300},{401,300}},.5});
+    training.matches.push_back({0,4,{{410,300},{410,300}},.5});
+    const NativePixelGrid half{{width,height},{width/2,height/2}};
+    const std::vector<NativePixelGrid> grids(5,half);
+    const auto scaled=weight_working_rotation_anchors(training,grids,2,1);
+    require(scaled.size()==training.adjacent_inliers[0]-used+1,
+            "Wrong number of coarse anchors received grid-dependent uncertainty");
+    for (const auto &row : scaled) {
+        require(row.multiplier==.25 && training.matches[row.row].weight==.125 &&
+                    (row.row==training.matches.size()-2 ||
+                     (row.row<training.anchor_updates.size() && !training.anchor_updates[row.row].used)),
+                "A native observation was downweighted or a half-resolution variance was incorrect");
+    }
+    require(training.matches.back().weight==.5 && training.matches[original.size()-1].weight==.5,
+            "A native fitting row lost its original precision");
+    std::cout<<"corrected "<<used<<" biased descriptor anchors on exact source pixels\n";
 }
 NativeImageGeometryAudit audited(const Fixture &f, std::span<const RotationCamera> cameras,
                                  std::span<const Homography> poses, std::span<const NativeGeometryPair> pairs,
@@ -319,6 +571,14 @@ int main(int argc, char **argv) {
             writer();
         else if (name == "query_completion")
             query_completion();
+        else if (name == "closure_holdout")
+            closure_holdout();
+        else if (name == "closure_camera")
+            closure_camera();
+        else if (name == "closure_reservation")
+            closure_reservation();
+        else if (name == "native_anchors")
+            native_anchors();
         else if (name == "point_reference")
             point_reference(output);
         else

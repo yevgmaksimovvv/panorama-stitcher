@@ -256,7 +256,8 @@ RotationRayPreview render_rotation_camera_rays(std::span<const RgbImage> images,
         const auto &im = images[f];
         const auto &k = cameras[f].intrinsics();
         const auto area = checked_area(im.width, im.height);
-        if (im.width != k.width || im.height != k.height || area > 8'000'000 || total + area > 32'000'000 ||
+        if (im.width != k.width || im.height != k.height || area > maximum_original_image_pixels ||
+            area > maximum_original_series_pixels - total ||
             im.pixels.size() != 3 * area)
             throw std::invalid_argument("Camera ray RGB shape or budget differs");
         total += area;
@@ -352,6 +353,7 @@ void write_rotation_camera_review(const std::filesystem::path &output, std::span
                 throw std::invalid_argument("Selected camera family lost its full fitting pool");
             auto expected = selection.bundle_configuration;
             expected.refine_division_lenses = *selection.selected == RotationCameraFamily::division;
+            expected.shared_division_coefficient &= expected.refine_division_lenses;
             if (r.initialization->bundle_configuration != expected ||
                 r.initialization->camera_configuration != selection.camera_configuration)
                 throw std::invalid_argument("Final camera fit used an unselected family");
@@ -654,6 +656,11 @@ void write_rotation_camera_review(const std::filesystem::path &output, std::span
         lens_config << std::setprecision(17) << "refine_division_lenses,maximum_division_increment\n"
                     << c.refine_division_lenses << ',' << c.maximum_division_increment << '\n';
         finish(lens_config);
+        if (c.shared_division_coefficient) {
+            std::ofstream sharing(output / "bundle/lens-sharing.csv");
+            sharing << "shared_division_coefficient\n1\n";
+            finish(sharing);
+        }
         if (r.bundle_baseline_native)
             write_native_image_geometry(output / "bundle/baseline-native", images, r.model.camera_poses,
                                         *r.bundle_baseline_native, r.bundle_baseline_native->configuration,
@@ -867,6 +874,9 @@ void write_rotation_camera_review(const std::filesystem::path &output, std::span
          << ",\"division_lens_refinement_requested\":"
          << (r.initialization ? r.initialization->bundle_configuration.refine_division_lenses
                               : r.bundle && r.bundle->configuration.refine_division_lenses)
+         << ",\"shared_division_coefficient\":"
+         << (r.initialization ? r.initialization->bundle_configuration.shared_division_coefficient
+                              : r.bundle && r.bundle->configuration.shared_division_coefficient)
          << ",\"sensor_projection_model\":\""
          << (std::any_of(selected.begin(), selected.end(),
                          [](const auto &c) { return c.division_coefficient() != 0; })

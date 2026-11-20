@@ -1,0 +1,4 @@
+{
+  "falsified_native_weight": "A native row lost precision or a working weight differs from its independent scale",
+  "movement_of_reserved_anchor": "A rejected refinement moved its anchor"
+}

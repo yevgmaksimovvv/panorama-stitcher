@@ -83,10 +83,26 @@ ProjectiveLocalRefinement refine_projective_lens_local(
     for(std::size_t f=0;f<global.size();++f) {
         const auto &frame=out.frames[f];const auto *field=out.local.proposed[f]?&*out.local.proposed[f]:nullptr;
         require(certify_coupled_source_chart(frame,field),"Local solver returned an uncertified complete lens chart");
+        const auto grid_size = [&](std::size_t step) {
+            return std::array{(frame.width - 1) / step + 2, (frame.height - 1) / step + 2};
+        };
+        const auto fits = [&](std::size_t step) {
+            const auto [columns, rows] = grid_size(step);
+            return columns <= 1025 && rows <= 1025 && columns <= c.maximum_frame_vertices / rows;
+        };
+        // For large sensors use the finest spacing that fits the same vertex
+        // budget. The source chart and the native RGB acceptance stay fixed.
+        std::size_t minimum_step = 4, upper = std::max({minimum_step, frame.width, frame.height});
+        while (minimum_step < upper) {
+            const auto middle = minimum_step + (upper - minimum_step) / 2;
+            if (fits(middle))
+                upper = middle;
+            else
+                minimum_step = middle + 1;
+        }
         bool built=false;
-        for(std::size_t step=c.grid_step;;step=std::max<std::size_t>(4,step/2)) {
-            const auto nx=(frame.width+step-1)/step+1,ny=(frame.height+step-1)/step+1;
-            if(nx>c.maximum_frame_vertices/ny)break;
+        for (auto step = std::max(c.grid_step, minimum_step);; step = std::max(minimum_step, step / 2)) {
+            const auto [nx, ny] = grid_size(step);
             std::vector<Point2d> vertices;vertices.reserve(nx*ny);
             for(std::size_t y=0;y<ny;++y)for(std::size_t x=0;x<nx;++x) {
                 const Point2d p{-.5+double(frame.width)*x/(nx-1),-.5+double(frame.height)*y/(ny-1)};
@@ -97,7 +113,8 @@ ProjectiveLocalRefinement refine_projective_lens_local(
             if(mesh.certificate().injective) {
                 out.meshes.push_back(std::move(mesh));out.mesh_steps.push_back(step);built=true;break;
             }
-            if(step==4)break;
+            if (step == minimum_step)
+                break;
         }
         if(!built){out.meshes.clear();out.mesh_steps.clear();out.status="refused_local_lens_mesh_certificate_or_budget";return out;}
     }

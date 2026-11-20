@@ -1,0 +1,50 @@
+{
+  "negative-controls.json": {
+    "bytes": 182,
+    "sha256": "f4569278e0ae027ff17ba9347caeeae484bd6e78f8a66fe1da5ef19da1fb4074"
+  },
+  "durlach-independent.json": {
+    "bytes": 199,
+    "sha256": "d1b19a4c878d20caa4ddd3c7b0183a6fb6f200a527a0f734bba2af23332d3de9"
+  },
+  "passta-blue-candidate.png": {
+    "bytes": 537710,
+    "sha256": "5d4a9a9793d48c6f8d6b2a9b7440669ddf71962ab72003bf8853877aa730b84a"
+  },
+  "durlach-candidate.png": {
+    "bytes": 500104,
+    "sha256": "cf8d55d59ea1a585c5d3b9d7cc7959541e267be2629ae622f50bf9a6f44024c5"
+  },
+  "analytic-metrics.json": {
+    "bytes": 848,
+    "sha256": "55eb4478a60b767e6ffd4fd770cf66656f06663ad71ce3922ee88e8f1fc4617d"
+  },
+  "validation.json": {
+    "bytes": 4547,
+    "sha256": "9fbcb3c3162169d58a4965aedba2da11424a6a14315813c6c7930a847e179513"
+  },
+  "analytic-candidate.png": {
+    "bytes": 20490,
+    "sha256": "3895d393c708aa5b0e47a6d5a7cfac59cdf124a1053fd80b63880c231ed66aa4"
+  },
+  "passta-blue-metrics.json": {
+    "bytes": 837,
+    "sha256": "cdc088cc92f31eb825f569f977808ca1ee24aa2ac4d96963cb79a28a1219f331"
+  },
+  "durlach-metrics.json": {
+    "bytes": 817,
+    "sha256": "4f3d622fca22148d24332fa46df6ae728c63ce3e9a7fd4c215ec7ab1e4ca81bb"
+  },
+  "durlach-seam-risk.png": {
+    "bytes": 17057,
+    "sha256": "0bedca58ccbb0e03a1196d908d2a1a9bc77871c8e603007b625664feaa05c1d7"
+  },
+  "passta-blue-independent.json": {
+    "bytes": 198,
+    "sha256": "bd91e897913154997dc797d61d619c165e81403c80426cf6f1db3d12619d9705"
+  },
+  "passta-blue-seam-risk.png": {
+    "bytes": 16652,
+    "sha256": "09204f1df4551408012ecbdf0afeb67363c18eea02ff451e22c571130962b3fe"
+  }
+}

@@ -172,6 +172,46 @@ void lens_controls(bool mixed=false) {
     config.refine_global_poses=true;bool rejected=false;try{(void)refine_coupled_deformations(frames,fitting,0,config);}catch(const std::invalid_argument&){rejected=true;}
     require(rejected,"Lens-aware local solver silently used H-only global increments");
 }
+void large_mesh() {
+    const SeriesFrame size{4000, 2600};
+    const CoupledDeformationFrame camera{size.width, size.height, identity_homography, {}};
+    LocalDeformation truth{.25, 0, {}, {{.5, .5}}, {{.0008, -.00045}}};
+    require(certify_local_deformation(truth), "Large-frame reference field folds");
+    const std::array sources{ProjectiveLensSource(size, identity_homography),
+                             ProjectiveLensSource(size, identity_homography)};
+    std::vector<SeriesFitMatch> fitting;
+    for (std::size_t y = 0; y < 9; ++y)
+        for (std::size_t x = 0; x < 13; ++x) {
+            const Point p{300.L + 270*x, 230.L + 250*y};
+            const auto q = raw(camera, &truth, p);
+            fitting.push_back({0, 1, {{double(p[0]), double(p[1])}, {double(q[0]), double(q[1])}}, 1});
+        }
+    const auto proposal = refine_projective_lens_local(sources, fitting, {}, 0);
+    require(proposal.mesh_proposal_available && proposal.meshes.size() == 2,
+            "Large original was refused solely because the default mesh spacing exceeded the vertex budget");
+    const auto count = [&](std::size_t step) {
+        return ((size.width - 1) / step + 2) * ((size.height - 1) / step + 2);
+    };
+    for (std::size_t frame = 0; frame < 2; ++frame) {
+        const auto step = proposal.mesh_steps.at(frame);
+        require(step > 16 && count(step - 1) > 8192 && proposal.meshes[frame].vertices().size() == count(step) &&
+                    count(step) <= 8192 && proposal.meshes[frame].certificate().injective,
+                "Large mesh did not select the finest feasible spacing within the original vertex budget");
+    }
+    long double maximum = 0;
+    for (std::size_t y = 0; y < 7; ++y)
+        for (std::size_t x = 0; x < 11; ++x) {
+            const Point p{390.3L + 310*x, 321.7L + 302*y};
+            const auto expected = raw(camera, &truth, p);
+            const auto actual = map_source_mesh_pair(proposal.meshes[0], proposal.meshes[1],
+                                                      {double(p[0]), double(p[1])});
+            require(actual.has_value(), "Large certified mesh excluded an observed interior location");
+            maximum = std::max(maximum, std::hypot(actual->x - expected[0], actual->y - expected[1]));
+        }
+    std::cout << "Large mesh step " << proposal.mesh_steps[0] << " / maximum held-out error "
+              << double(maximum) << " px\n";
+    require(maximum < .5L, "Large source mesh lost subpixel accuracy on a known smooth deformation");
+}
 void controls() {
     std::vector<CoupledDeformationFrame> frames{{800, 640, identity_homography, {}},
                                                 {1000, 720, identity_homography, {}},
@@ -657,6 +697,7 @@ int main(int argc,char**argv) {
     try {
         if(argc==2&&std::string_view(argv[1])=="lens"){lens_controls();return 0;}
         if(argc==2&&std::string_view(argv[1])=="lens_mixed"){lens_controls(true);return 0;}
+        if(argc==2&&std::string_view(argv[1])=="large_mesh"){large_mesh();return 0;}
         require(argc==1,"Unknown coupled deformation test case");
         controls();
         blocked_frame_controls();

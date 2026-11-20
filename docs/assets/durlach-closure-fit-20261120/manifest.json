@@ -1,0 +1,62 @@
+{
+  "closed-division-ray-proof.json": {
+    "bytes": 258,
+    "sha256": "a1fceed8f61d5228983d427a426a50b24a93f6847043d37548c1b837d12b0980"
+  },
+  "division-partition-proof.json": {
+    "bytes": 316,
+    "sha256": "1a7d82c52b3b1196cc28a4fa814b407cee8b994af61bb9f499df66d8b7ff7e4b"
+  },
+  "pinhole-partition-proof.json": {
+    "bytes": 315,
+    "sha256": "b734c0ce543051ce96fe3011bc9d44f2e429f07a0d3f2b3c6d514109b1c23a27"
+  },
+  "open-division-pairs.csv": {
+    "bytes": 2206,
+    "sha256": "fa3c0e7054475cfbe14b403f591032b0e7f77d6b1ca350bee4d72c228a35e176"
+  },
+  "pinhole-pairs.csv": {
+    "bytes": 2240,
+    "sha256": "8963b2b81c5ba488a4b31a20e7d37daa92222fe8d5f59a7d97589fbc95efdd7f"
+  },
+  "closed-division-pairs.csv": {
+    "bytes": 2333,
+    "sha256": "24b56b2f4135aadcdc6c4c6ff7521181596706b4a4f15324e108858951b2c55b"
+  },
+  "negative-controls.json": {
+    "bytes": 259,
+    "sha256": "5f438f09fc6a5148dd97f057053800954aae21bd811b3a19f64d465b5425a1b4"
+  },
+  "shared-partition-proof.json": {
+    "bytes": 315,
+    "sha256": "c6a8eb1dd97f4f2b97529a3c23816bd2d2d8ab7447c6a7595061ce7403a1c846"
+  },
+  "closed-fit-pairs.csv": {
+    "bytes": 2304,
+    "sha256": "66a021c0d84c07936571650dffca0e856e49fdd5e8c9ed9846b632ec32550a8c"
+  },
+  "open-shared-pairs.csv": {
+    "bytes": 2168,
+    "sha256": "0c83eb761c4d67e334dfefc937128ce377b3d91da3651e6c95524fe900badbe3"
+  },
+  "closed-shared-pairs.csv": {
+    "bytes": 2243,
+    "sha256": "47e1e45f6b2da8b8f283cb2fa258f6eeca47f6c4216114b47496a8ed9b84f5f7"
+  },
+  "closed-fit-ray-proof.json": {
+    "bytes": 258,
+    "sha256": "f8795240b98d956288955f51bcd2ea9ba16fa6776f6bf8a8d11de521b9538328"
+  },
+  "validation.json": {
+    "bytes": 10241,
+    "sha256": "39c52ab1823bf9497182338749fb834ec6f6d843f489703e2dfc54c7f3b31c62"
+  },
+  "closed-fit-pair/native-query-map.png": {
+    "bytes": 2398358,
+    "sha256": "a08b3b3f4b4ffbc9a926934ac425d82324b900252a17259ced5c832f4d08edc2"
+  },
+  "closed-fit-pair/counts.csv": {
+    "bytes": 152,
+    "sha256": "b9cb8f1d679dba45d50914369c3609cecdb087a31b93a7aefedac47e74229dd1"
+  }
+}

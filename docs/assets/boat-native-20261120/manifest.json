@@ -1,0 +1,50 @@
+{
+  "boat-F3-F4/native-query-map.png": {
+    "bytes": 1440462,
+    "sha256": "f7e4d1098776ccb6a473faa56e423457ae422dd227583da15b4e7aa6478250a3"
+  },
+  "boat-F3-F4/counts.csv": {
+    "bytes": 154,
+    "sha256": "c4f2e470384c5f6cce91e8af407b7009900672e66169ff386c5180324fbe1fea"
+  },
+  "independent-patches.json": {
+    "bytes": 838,
+    "sha256": "95b02e4cd4d456ad8f544b6aec8b9535fa596efded4c1ac7e28f676f0defe6a4"
+  },
+  "boat-local-pairs.csv": {
+    "bytes": 3230,
+    "sha256": "b6a839df5878ea3ad3818cd1e9a9b670f3553de4f26edcb4c1a3b6a74bde4c8d"
+  },
+  "boat-global-pairs.csv": {
+    "bytes": 3197,
+    "sha256": "f6adae780b2b5941285acc576be7e72d459e460d52505c82d9dd79a17c93bdca"
+  },
+  "independent-grid.json": {
+    "bytes": 223,
+    "sha256": "e04542be2bf79f7d4ec9f2a70bff522cc22a28fadbf6ed28c12e8d75fe20bb42"
+  },
+  "boat-local-planar-diagnostic.png": {
+    "bytes": 421462,
+    "sha256": "0238805c929cfcaba27376c303a2105975e24bf6988094c7d71539ffa63969be"
+  },
+  "boat-F3-F4-global/native-query-map.png": {
+    "bytes": 1446241,
+    "sha256": "378e3b4d68d9f2619fff51c4e51b065570ab088f2eb0081dcf851ae9960bf1cb"
+  },
+  "boat-F3-F4-global/counts.csv": {
+    "bytes": 155,
+    "sha256": "1807d1bc71bb1b6fe9d42115b3ec81508afbc894b2013ee1229959477959aa1f"
+  },
+  "validation.json": {
+    "bytes": 4051,
+    "sha256": "292e85cf23d10f117533f740f33c997a38a476a06271577d9b8ab60751676ae8"
+  },
+  "boat-local-planar-landmark-review.png": {
+    "bytes": 453614,
+    "sha256": "d6eaae09b629b306793506fb5233015008ec007fcb013a0316f4cdfbbd76e963"
+  },
+  "independent-local-geometry.json": {
+    "bytes": 683,
+    "sha256": "6bc3c33acabedb9ad6a15dd0c274ccedfb80a4dd419af95c67313d1cbd226ebd"
+  }
+}

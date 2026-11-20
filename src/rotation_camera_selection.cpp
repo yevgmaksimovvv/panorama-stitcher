@@ -131,7 +131,12 @@ Seed training_seed(std::span<const SeriesFrame> frames, std::span<const SeriesFi
     if (!std::all_of(reached.begin(), reached.end(), [](bool v) { return v; }))
         return Seed{};
     out.connected = true;
-    const auto fit = refine_series_projective(frames, training, out.tree, reference);
+    SeriesRefinementConfig relaxation;
+    // Only sparse coordinates are fitted. The source size is independent of
+    // the working-image budget used to construct the initial match graph.
+    relaxation.maximum_image_pixels = maximum_original_image_pixels;
+    relaxation.maximum_total_pixels = maximum_original_series_pixels;
+    const auto fit = refine_series_projective(frames, training, out.tree, reference, relaxation);
     if (fit.improved_fit && fit.proposed.size() == frames.size())
         out.relaxed = fit.proposed;
     return out;
@@ -165,7 +170,7 @@ RotationCameraSelection select_rotation_camera_family(std::span<const SeriesFram
             (camera_config.intrinsics == RotationCameraIntrinsics::shared_normalized_focal))
         throw std::invalid_argument("Invalid camera family fitting context");
     for (const auto &f : frames)
-        if (f.width < 2 || f.height < 2 || checked_area(f.width, f.height) > 8'000'000)
+        if (f.width < 2 || f.height < 2 || checked_area(f.width, f.height) > maximum_original_image_pixels)
             throw std::invalid_argument("Invalid camera family sensor");
     RotationCameraSelection out;
     out.reference = reference;
@@ -320,6 +325,7 @@ RotationCameraSelection select_rotation_camera_family(std::span<const SeriesFram
             }
             auto config = bundle_config;
             config.refine_division_lenses = family != 0;
+            config.shared_division_coefficient &= config.refine_division_lenses;
             const auto init =
                 initialize_rotation_cameras(frames, seeds, training, reference, camera_config, config);
             result.starts = init.starts.size();
@@ -460,6 +466,8 @@ std::uint64_t rotation_camera_selection_fingerprint(const RotationCameraSelectio
     integer(b.shared_normalized_focal);
     integer(b.refine_division_lenses);
     real(b.maximum_division_increment);
+    if (b.shared_division_coefficient)
+        integer(1);
     integer(s.frames.size());
     for (const auto &f : s.frames) {
         integer(f.width);

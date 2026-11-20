@@ -220,6 +220,11 @@ void saved(const std::filesystem::path &root, const std::filesystem::path &proof
         configuration.refine_division_lenses = bool(index(lens[0][0]));
         configuration.maximum_division_increment = number(lens[0][1]);
     }
+    if (fs::exists(root / "bundle/lens-sharing.csv")) {
+        const auto sharing = csv(root / "bundle/lens-sharing.csv", 1);
+        require(sharing.size() == 1 && index(sharing[0][0]) == 1, "Saved lens sharing malformed");
+        configuration.shared_division_coefficient = true;
+    }
     const auto camera_rows =
                    verification::native_io::camera_csv(root / "bundle/initial-cameras.csv", 16).rows,
                seed_rows = csv(root / "initialization/seeds.csv", 11),
@@ -294,14 +299,32 @@ void saved(const std::filesystem::path &root, const std::filesystem::path &proof
     const auto pair_file = fs::exists(root / "bundle/proposed-native/pairs.csv")
                                ? root / "bundle/proposed-native/pairs.csv"
                                : root / "native-audit/pairs.csv";
-    const auto pair_rows = csv(pair_file, 17), edge_rows = csv(root.parent_path() / "edges.csv", 12);
+    const auto pair_rows = csv(pair_file, 17);
     std::vector<NativeGeometryPair> pairs;
-    require(pair_rows.size() == edge_rows.size(), "Physical family lost a submitted pair");
-    for (std::size_t i = 0; i < pair_rows.size(); ++i) {
-        const auto &p = pair_rows[i], &e = edge_rows[i];
-        require(index(p[1]) == index(e[1]) && index(p[2]) == index(e[2]) && index(p[3]) == index(e[3]),
-                "Rejected H graph changed accepted direct-pair obligations");
-        pairs.push_back({index(p[1]), index(p[2]), bool(index(p[3]))});
+    const auto edge_file = root.parent_path() / "edges.csv";
+    if (fs::exists(edge_file)) {
+        const auto edge_rows = csv(edge_file, 12);
+        require(pair_rows.size() == edge_rows.size(), "Physical family lost a submitted pair");
+        for (std::size_t i = 0; i < pair_rows.size(); ++i) {
+            const auto &p = pair_rows[i], &e = edge_rows[i];
+            require(index(p[1]) == index(e[1]) && index(p[2]) == index(e[2]) && index(p[3]) == index(e[3]),
+                    "Rejected H graph changed accepted direct-pair obligations");
+            pairs.push_back({index(p[1]), index(p[2]), bool(index(p[3]))});
+        }
+    } else {
+        const auto links = csv(root.parent_path() / "links.csv", 5);
+        require(frames.size() >= 5 && links.size() == frames.size() && pair_rows.size() == links.size(),
+                "Ordered camera review lost a loop obligation");
+        for (std::size_t i = 0; i < links.size(); ++i) {
+            const auto from = i == 0 ? 0 : i - 1;
+            const auto to = i == 0 ? frames.size() - 1 : i;
+            const auto &link = i == 0 ? links.back() : links[i - 1];
+            const auto &p = pair_rows[i];
+            require(index(p[0]) == i && index(p[3]) == 1 && index(p[1]) == from && index(p[2]) == to &&
+                        index(link[0]) == from && index(link[1]) == to,
+                    "Ordered camera review changed the required closure or adjacent pair");
+            pairs.push_back({from, to, true});
+        }
     }
     std::vector<RgbImage> images;
     for (std::size_t f = 0; f < frames.size(); ++f)

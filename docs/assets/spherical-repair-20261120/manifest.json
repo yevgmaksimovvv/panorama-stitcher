@@ -1,0 +1,34 @@
+{
+  "durlach-independent.json": {
+    "bytes": 314,
+    "sha256": "6ba5121969fdd80df8756dcd09d060a971597e7459198d119809ec39019d7ab8"
+  },
+  "durlach-seam-comparison.png": {
+    "bytes": 445741,
+    "sha256": "f8f7c8d686215db44e4616d6c24c9babc8f02577a58c3f09450be0b336accad1"
+  },
+  "validation.json": {
+    "bytes": 4099,
+    "sha256": "4df42c3927243c47cec6ae24537546a32d2a89e3c436f4255521cf86a66cbdb2"
+  },
+  "passta-blue-metrics.json": {
+    "bytes": 1040,
+    "sha256": "89b1ca9bf7fb07b13ac87cb09d49cc03f379e34850c195107186bb78beb8c56a"
+  },
+  "durlach-metrics.json": {
+    "bytes": 1041,
+    "sha256": "de96e38803ffdfcb31906769b605d567049e318e16343e17da20ba2f6c12f94c"
+  },
+  "durlach-seam-risk.png": {
+    "bytes": 17358,
+    "sha256": "1bdc9d398d93541f2c55a2c506089ba81091a219b5e37aa221ece5db52c96781"
+  },
+  "passta-blue-independent.json": {
+    "bytes": 312,
+    "sha256": "f552ca9a195ad048f0d03733424ff647046163ca5e2cb75ae0d7d28126685aa7"
+  },
+  "passta-blue-seam-risk.png": {
+    "bytes": 16626,
+    "sha256": "49ce9d4d626d37fdad89371bb04f354164068cd11e9a70bee0c25e6c44b73263"
+  }
+}

@@ -298,6 +298,7 @@ void write_scene_geometry_review(const std::filesystem::path &output, std::span<
             throw std::invalid_argument("Ordinary local refinement numerical policy changed");
         if(expected.status!=local.status||expected.mesh_proposal_available!=local.mesh_proposal_available||
             expected.local.final_objective!=local.local.final_objective||expected.meshes.size()!=local.meshes.size()||
+            expected.mesh_steps!=local.mesh_steps||
             !same_pool(expected.fitting,local.fitting)||
             expected.local.maximum_correction_objective_resolution!=local.local.maximum_correction_objective_resolution||
             expected.local.corrected_fitting_points.size()!=local.local.corrected_fitting_points.size())
@@ -363,6 +364,14 @@ void write_scene_geometry_review(const std::filesystem::path &output, std::span<
         }
         finish(meta);finish(fitting);finish(attempts);finish(fields);finish(corrected);
         if(local.mesh_proposal_available) {
+            std::ofstream grids(folder / "mesh-grid.csv");
+            grids << "frame,step_budget_pixels,columns,rows,vertices\n";
+            for (std::size_t f = 0; f < local.meshes.size(); ++f) {
+                const auto &mesh = local.meshes[f];
+                grids << f << ',' << local.mesh_steps.at(f) << ',' << mesh.domain().columns << ','
+                      << mesh.domain().rows << ',' << mesh.vertices().size() << '\n';
+            }
+            finish(grids);
             write_source_meshes(folder/"meshes",local.meshes);
             const auto &audit=r.local_adopted?r.native:*r.local_native;
             if(r.local_native)write_native_image_geometry(folder/"native-audit",images,audit.original_poses,audit,audit.configuration,false);

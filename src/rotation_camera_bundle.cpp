@@ -124,12 +124,15 @@ struct Layout {
     bool shared;
     std::size_t rotations() const { return 3 * (frames - 1); }
     bool division = false;
-    std::size_t parameters() const { return rotations() + (shared ? 1 : frames) + (division ? frames : 0); }
+    bool shared_division = false;
+    std::size_t parameters() const {
+        return rotations() + (shared ? 1 : frames) + (division ? (shared_division ? 1 : frames) : 0);
+    }
     std::size_t rotation(std::size_t f, unsigned axis) const {
         return 3 * (f < reference ? f : f - 1) + axis;
     }
     std::size_t focal(std::size_t f) const { return rotations() + (shared ? 0 : f); }
-    std::size_t lens(std::size_t f) const { return rotations() + (shared ? 1 : frames) + f; }
+    std::size_t lens(std::size_t f) const { return rotations() + (shared ? 1 : frames) + (shared_division ? 0 : f); }
 };
 double evaluate(std::span<const RotationCamera> cameras, std::span<const SeriesFitMatch> matches,
                 const Layout &layout, double huber, std::vector<double> *normal = nullptr,
@@ -169,6 +172,9 @@ double evaluate(std::span<const RotationCamera> cameras, std::span<const SeriesF
         index[7] = layout.focal(m.target);
         active[6] = active[7] = true;
         if (layout.division) {
+            // With shared optics both derivatives map to one parameter.
+            // The normal matrix retains both cross terms as well as the
+            // two individual contributions.
             index[8] = layout.lens(m.source);
             index[9] = layout.lens(m.target);
             active[8] = active[9] = true;
@@ -317,7 +323,8 @@ void validate_rotation_camera_bundle_config(const RotationCameraBundleConfig &c)
         !std::isfinite(c.minimum_focal_ratio) || !std::isfinite(c.maximum_division_increment) ||
         c.maximum_division_increment <= 0 || c.maximum_division_increment > .25 ||
         !std::isfinite(c.maximum_focal_ratio) || c.minimum_focal_ratio < .01 || c.maximum_focal_ratio > 100 ||
-        c.minimum_focal_ratio >= c.maximum_focal_ratio)
+        c.minimum_focal_ratio >= c.maximum_focal_ratio ||
+        (c.shared_division_coefficient && !c.refine_division_lenses))
         throw std::invalid_argument("Invalid rotation-camera bundle context/configuration");
 }
 RotationCameraBundle refine_rotation_cameras(std::span<const RotationCamera> initial,
@@ -347,7 +354,13 @@ RotationCameraBundle refine_rotation_cameras(std::span<const RotationCamera> ini
                     "Shared-normalized-focal bundle needs shared initial normalized intrinsics");
         }
     }
-    const Layout layout{initial.size(), reference, c.shared_normalized_focal, c.refine_division_lenses};
+    if (c.shared_division_coefficient &&
+        std::ranges::any_of(initial, [&](const RotationCamera &camera) {
+            return camera.division_coefficient() != initial[reference].division_coefficient();
+        }))
+        throw std::invalid_argument("Shared division bundle needs identical initial coefficients");
+    const Layout layout{initial.size(), reference, c.shared_normalized_focal,
+                        c.refine_division_lenses, c.shared_division_coefficient};
     out.parameters = layout.parameters();
     std::vector<std::size_t> parent(initial.size());
     std::iota(parent.begin(), parent.end(), 0);

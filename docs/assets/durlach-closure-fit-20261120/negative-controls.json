@@ -1,0 +1,12 @@
+[
+  {
+    "case": "closure_endpoint_on_audit_query",
+    "reason": "A reserved audit neighbourhood entered closure training",
+    "rejected": true
+  },
+  {
+    "case": "altered_p95_gate",
+    "reason": "Native audit gates changed",
+    "rejected": true
+  }
+]

@@ -1,4 +1,6 @@
 #include "panorama/detail/native_search_domain.hpp"
+#include "panorama/detail/native_harris_queries.hpp"
+#include "panorama/harris.hpp"
 #include "panorama/native_footprint.hpp"
 #include "panorama/native_image_geometry.hpp"
 #include <algorithm>
@@ -81,9 +83,55 @@ void boundary_and_mismatch() {
     require(mismatch.eligible&&!mismatch.match_valid&&mismatch.status=="patch_mismatch_or_low_target_texture",
         "Observed low-texture mismatch was hidden as an unavailable border");
 }
+void tiled_harris() {
+    auto rgb = texture(1133, 1073);
+    // A weakly textured quadrant catches per-tile peak normalization.
+    for (std::size_t y = 0; y < rgb.height / 2; ++y)
+        for (std::size_t x = 0; x < rgb.width / 2; ++x)
+            for (std::size_t channel = 0; channel < 3; ++channel) {
+                auto &v = rgb.pixels[3 * (y * rgb.width + x) + channel];
+                v = std::uint8_t(124 + v / 32);
+            }
+    auto c = config(NativeSearchSupport::acquired_translations);
+    for (auto channel : {std::optional<std::size_t>{}, std::optional<std::size_t>{1}}) {
+        c.channel = channel;
+        FloatImage gray(rgb.width, rgb.height);
+        if (channel) {
+            for (std::size_t p = 0; p < gray.pixels().size(); ++p)
+                gray.pixels()[p] = float(srgb_to_linear(rgb.pixels[3 * p + *channel] / 255.));
+        } else {
+            gray = to_grayscale(rgb);
+        }
+        const auto maps = harris_response(gray);
+        for (auto placement : {NativeQueryPlacement::source_harris, NativeQueryPlacement::source_harris_positive}) {
+            c.query_placement = placement;
+            NmsConfig nms;
+            if (placement == NativeQueryPlacement::source_harris_positive)
+                nms.relative_threshold = 0;
+            nms.border = std::max(nms.border, harris_support_border({}));
+            const auto maxima = suppress_nonmaxima(maps.response, nms);
+            std::vector<std::optional<Keypoint>> expected(c.columns * c.rows);
+            for (std::size_t y = 0; y < rgb.height; ++y)
+                for (std::size_t x = 0; x < rgb.width; ++x) {
+                    if (!maxima.local_maxima.at(x, y))
+                        continue;
+                    const auto cell = y * c.rows / rgb.height * c.columns + x * c.columns / rgb.width;
+                    const auto value = maps.response.at(x, y);
+                    if (!expected[cell] || value > expected[cell]->response)
+                        expected[cell] = Keypoint{x, y, value};
+                }
+            const auto actual = detail::native_harris_queries(rgb, c);
+            for (std::size_t i = 0; i < actual.size(); ++i)
+                require(bool(actual[i]) == bool(expected[i]) &&
+                            (!actual[i] || (actual[i]->x == expected[i]->x && actual[i]->y == expected[i]->y)),
+                        "Tiled Harris changed full-frame audit point selection");
+        }
+    }
+}
 }
 int main(int argc,char**argv){try{
     require(argc==2,"Supply acquired-search test case");const std::string_view name=argv[1];
     if(name=="bounds")bounds();else if(name=="interior")interior();else if(name=="border")border();
-    else if(name=="boundary")boundary_and_mismatch();else throw std::invalid_argument("Unknown acquired-search case");
+    else if(name=="boundary")boundary_and_mismatch();else if(name=="tiled_harris")tiled_harris();
+    else throw std::invalid_argument("Unknown acquired-search case");
 }catch(const std::exception&e){std::cerr<<e.what()<<'\n';return 1;}}

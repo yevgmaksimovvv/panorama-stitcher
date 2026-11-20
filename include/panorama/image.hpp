@@ -7,6 +7,8 @@
 
 namespace panorama {
 enum class PixelSupport { sample_centres, complete_pixels };
+inline constexpr std::size_t maximum_original_image_pixels = 32'000'000;
+inline constexpr std::size_t maximum_original_series_pixels = 256'000'000;
 // Full pixels occupy [-.5,w-.5) x [-.5,h-.5). Reconstruction is clamped
 // only inside that border cell; coordinates themselves keep the same origin.
 bool inside_pixel_support(std::size_t width, std::size_t height, double x, double y, PixelSupport support);

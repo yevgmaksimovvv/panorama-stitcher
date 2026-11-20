@@ -14,7 +14,8 @@ std::vector<SeriesFrame> review_frames(std::span<const RgbImage> images,
     std::size_t total = 0;
     for (const auto &image : images) {
         const auto n = checked_area(image.width, image.height);
-        if (!n || n > 8'000'000 || image.pixels.size() != 3 * n || total + n > 32'000'000)
+        if (n > maximum_original_image_pixels || image.pixels.size() != 3 * n ||
+            n > maximum_original_series_pixels - total)
             throw std::invalid_argument("Rotation camera original image budget differs");
         frames.push_back({image.width, image.height});
         total += n;
@@ -269,10 +270,13 @@ RotationCameraImageReview review_rotation_camera_hypotheses(
     out.kind = RotationCameraReviewKind::new_physical_hypothesis;
     out.model.reference = reference;
     out.sampling_reference_poses.assign(sampling_reference.begin(), sampling_reference.end());
+    RotationCameraConfig camera_config;
+    if (bundle_config.shared_normalized_focal)
+        camera_config.intrinsics = RotationCameraIntrinsics::shared_normalized_focal;
     auto effective_config = bundle_config;
     if (automatic_model) {
         out.model_selection = select_rotation_camera_family(frames, fitting_matches, reference,
-                                                            selection_config, {}, bundle_config);
+                                                            selection_config, camera_config, bundle_config);
         if (!out.model_selection->available) {
             out.completed = true;
             out.model.original_poses.assign(sampling_reference.begin(), sampling_reference.end());
@@ -281,9 +285,10 @@ RotationCameraImageReview review_rotation_camera_hypotheses(
         }
         effective_config.refine_division_lenses =
             *out.model_selection->selected == RotationCameraFamily::division;
+        effective_config.shared_division_coefficient &= effective_config.refine_division_lenses;
     }
     out.initialization =
-        initialize_rotation_cameras(frames, seeds, fitting_matches, reference, {}, effective_config);
+        initialize_rotation_cameras(frames, seeds, fitting_matches, reference, camera_config, effective_config);
     const auto &initialization = *out.initialization;
     if (initialization.selected) {
         out.model = estimate_rotation_cameras(frames, initialization.seeds[*initialization.selected],

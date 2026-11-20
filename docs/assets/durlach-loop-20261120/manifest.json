@@ -1,0 +1,46 @@
+{
+  "independent-ray-verification.json": {
+    "bytes": 258,
+    "sha256": "f8795240b98d956288955f51bcd2ea9ba16fa6776f6bf8a8d11de521b9538328"
+  },
+  "closure-sparse-drift.json": {
+    "bytes": 233,
+    "sha256": "6bc95b87ede4964b80255e50fed90e3d116a4b2783296d019f0adcb54aa3287e"
+  },
+  "fixed-hypothesis-projection.png": {
+    "bytes": 505731,
+    "sha256": "088dd0a209928bbb9ddc8e8be3f72d7494241e8598f3819ec5c322225367dab5"
+  },
+  "expanded-folds.csv": {
+    "bytes": 763,
+    "sha256": "c17e4b02bfb32a01892cc2dfeac09c560e8219e940fe66c6f5e7214130746a3e"
+  },
+  "closing-pair/native-query-map.png": {
+    "bytes": 2398728,
+    "sha256": "24e295ddda18973f396a05051d1ef72ab4fa70ef0edfb753d5aa37710d26e037"
+  },
+  "closing-pair/counts.csv": {
+    "bytes": 151,
+    "sha256": "d69d8fd519277c7ab91206d47200c324f26ba69906f2425a6dbab174328fc30a"
+  },
+  "fold-support.csv": {
+    "bytes": 761,
+    "sha256": "eb611b05fb83de80a98adb32e24b2fc1f1d4d3d870f7c0888ac859acacc70439"
+  },
+  "horizontal-inputs.png": {
+    "bytes": 1078645,
+    "sha256": "2ced828d8069912ff48077a50624f4f76f51714e66c4c370882d77974af3bb20"
+  },
+  "validation.json": {
+    "bytes": 2237,
+    "sha256": "b4144c9a3ea432f89a2b78580d01a684af86b52347d625637f7f96b7effa6b8f"
+  },
+  "fixed-native-pairs.csv": {
+    "bytes": 2240,
+    "sha256": "8963b2b81c5ba488a4b31a20e7d37daa92222fe8d5f59a7d97589fbc95efdd7f"
+  },
+  "sparse-folds.csv": {
+    "bytes": 698,
+    "sha256": "ec9c0f8e4fb7591f3c9e9b344805132ad83bb014330ec3688d3dc1d1104a5ea2"
+  }
+}

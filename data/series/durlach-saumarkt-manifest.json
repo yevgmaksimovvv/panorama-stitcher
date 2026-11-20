@@ -1,0 +1,160 @@
+{
+  "source_repository": "https://github.com/niebert/HuginSample",
+  "source_commit": "c26c836220e2d6845e1c9b88cc3c254cf43c088b",
+  "photographer": "Bert Niehaus",
+  "source_directory": "durlach_saumarkt",
+  "use": "First examination of an independent real captured scene; development dataset after this run.",
+  "provider_jpeg_resolution": [
+    2560,
+    1920
+  ],
+  "files": [
+    {
+      "filename": "P1060369.JPG",
+      "bytes": 2937344,
+      "sha256": "b55e9539688ae2032ff2c533f93634e07e5b047ba9c15ba371a1b157e50170c6"
+    },
+    {
+      "filename": "P1060370.JPG",
+      "bytes": 3052544,
+      "sha256": "5444f9a05f6a93b4a7521ac1654699c40833470461da4ed620671003356b21d6"
+    },
+    {
+      "filename": "P1060371.JPG",
+      "bytes": 2814464,
+      "sha256": "52afe17673dfb2fcc33fc4a4df9363113116cad6d0ea937870d0b3129ac213d7"
+    },
+    {
+      "filename": "P1060372.JPG",
+      "bytes": 2928128,
+      "sha256": "90998c4a3bd8d48b3842b9b14e716ee1808e27c1191b1f8bb5b40c9dde0d01f0"
+    },
+    {
+      "filename": "P1060373.JPG",
+      "bytes": 2914304,
+      "sha256": "bd677b9fb969e60d28152d7f31b347087288ae25fc6a324915c77c81057a38c1"
+    },
+    {
+      "filename": "P1060374.JPG",
+      "bytes": 2980352,
+      "sha256": "23d83fdd59c3ae295e58598658ee598b2f2c539696a9c96354ef5c2d7ad10b9a"
+    },
+    {
+      "filename": "P1060375.JPG",
+      "bytes": 3054080,
+      "sha256": "b368e1801189f6a78261627de0ff156ac7907d18af3f4328ded5862a77d37eb3"
+    },
+    {
+      "filename": "P1060376.JPG",
+      "bytes": 2908160,
+      "sha256": "44aa8e2dbee917d1393d8d3171f75c226b0b061867f30849734eb01af7efef1d"
+    },
+    {
+      "filename": "P1060377.JPG",
+      "bytes": 2908672,
+      "sha256": "158d047da82fc8ee36a0df7fe99b9615aa77a8558de03196c7a01ca8d856aa4d"
+    },
+    {
+      "filename": "P1060378.JPG",
+      "bytes": 2894848,
+      "sha256": "d0e2e3708caad733b516f501b061a98325a24349c8ed961f5c9d38b6f0fe1cf7"
+    },
+    {
+      "filename": "P1060379.JPG",
+      "bytes": 2939904,
+      "sha256": "9c5bc9858134ff6b1e819768ebd00cffc2f0c1e1a2ad3045ff62b45d135f0cf3"
+    },
+    {
+      "filename": "P1060380.JPG",
+      "bytes": 2533888,
+      "sha256": "91b618bbe68240c608d3f0d9ebf5c72ee6f66b98e4989a5871b73de0f7b2ecc0"
+    },
+    {
+      "filename": "P1060381.JPG",
+      "bytes": 2388480,
+      "sha256": "912266f1bae91d436ff78d5a365c4cb85264d0c5808fd62992e4564f689ae995"
+    },
+    {
+      "filename": "P1060382.JPG",
+      "bytes": 2082816,
+      "sha256": "61e326043566107cbc4b6da0c8dca5d13e9fbab38b9c0bd26df70cb262789c99"
+    },
+    {
+      "filename": "P1060383.JPG",
+      "bytes": 2173952,
+      "sha256": "75f92a5fb195a0d9cb2065c0486619b8412ccfbf4e96a859b392951b4a613db0"
+    },
+    {
+      "filename": "P1060384.JPG",
+      "bytes": 2406912,
+      "sha256": "fcb812023eda95b9c453571fe27e486cd83c521f7ff5ff22c55527478f2a0dd9"
+    },
+    {
+      "filename": "P1060385.JPG",
+      "bytes": 2959360,
+      "sha256": "b080f6e86c4346c00c7796b6380ee991bec12c3e91a488a8b5cfa520272f29a1"
+    },
+    {
+      "filename": "P1060386.JPG",
+      "bytes": 2576896,
+      "sha256": "ec8a01a25ef72e750f4bbcdc903ca48a44733b905167962900ff31bcd42164d9"
+    },
+    {
+      "filename": "P1060387.JPG",
+      "bytes": 2800640,
+      "sha256": "0d1e27face17954f4bc232f6c05c3a438dda792b7416ac3475d322cabccc8ca2"
+    },
+    {
+      "filename": "P1060388.JPG",
+      "bytes": 3018752,
+      "sha256": "5027e1c195ab948c4bdc78733408fb0525100857ac8872e0cb4c177c39150063"
+    },
+    {
+      "filename": "P1060389.JPG",
+      "bytes": 2848256,
+      "sha256": "d4774832eb15cca819c2039fe5776c15ade533eadabd23ad58bf42ed5533359c"
+    },
+    {
+      "filename": "P1060390.JPG",
+      "bytes": 2938368,
+      "sha256": "11991335c83c8f7aa1f986ef5ea61259ed1efbdd951ceacf59860f0ce272c2ba"
+    },
+    {
+      "filename": "P1060391.JPG",
+      "bytes": 2913792,
+      "sha256": "1a2ef80fcffc10b7dd2ce5c4ad751b23d2c9d71698b9ee4f9282cecf97fdd1ba"
+    },
+    {
+      "filename": "P1060392.JPG",
+      "bytes": 2875904,
+      "sha256": "ef1e384171eed036b7d520b6dd3377a1c6ae9b1324011bc664bb1512df678432"
+    },
+    {
+      "filename": "P1060393.JPG",
+      "bytes": 2808832,
+      "sha256": "60b020b146ccf1cce86cad29a9779f5ae141ca9b32674ebb85eecccc42fd3bc9"
+    }
+  ],
+  "evaluation": {
+    "selection_method": "Source-only inspection in capture order. Take the complete horizontal row before camera turns upward. Freeze before reading correspondence or fit outcomes.",
+    "capture_order": [
+      "P1060369.JPG",
+      "P1060370.JPG",
+      "P1060371.JPG",
+      "P1060372.JPG",
+      "P1060373.JPG",
+      "P1060374.JPG",
+      "P1060375.JPG",
+      "P1060376.JPG",
+      "P1060377.JPG"
+    ],
+    "closing_pair": [
+      "P1060369.JPG",
+      "P1060377.JPG"
+    ],
+    "other_rows": "Original upper and lower rows retained locally for later multirow validation.",
+    "full_sphere_claim": false
+  },
+  "author_panorama_or_project_files_used": false,
+  "raw_data_in_git": false
+}

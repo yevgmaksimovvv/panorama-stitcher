@@ -133,6 +133,11 @@ void write_rotation_camera_selection(const std::filesystem::path &output, const 
            << ',' << b.shared_normalized_focal << ',' << b.refine_division_lenses << ','
            << b.maximum_division_increment << '\n';
     finish(bundle);
+    if (b.shared_division_coefficient) {
+        std::ofstream sharing(output / "lens-sharing.csv");
+        sharing << "shared_division_coefficient\n1\n";
+        finish(sharing);
+    }
     const auto &k = s.camera_configuration;
     const auto &o = k.focal;
     optics << std::setprecision(17)

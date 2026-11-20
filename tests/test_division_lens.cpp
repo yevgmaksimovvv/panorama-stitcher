@@ -223,14 +223,17 @@ std::optional<Point2d> project_reference(const RotationCamera &c, std::array<lon
         return {};
     return pixel;
 }
-void recovery() {
+void recovery(bool shared = false) {
     constexpr unsigned n = 5, reference = 2;
     std::vector<RotationCamera> truth, initial;
     for (unsigned f = 0; f < n; ++f) {
         const double t = double(f) - reference;
-        const PinholeIntrinsics k{800, 600, 650 + 40. * f, 650 + 40. * f, 399.5, 299.5};
+        const std::size_t size = shared && f % 2 ? 2 : 1;
+        const auto focal = shared ? 650. * size : 650. + 40. * f;
+        const PinholeIntrinsics k{800 * size, 600 * size, focal, focal,
+                                  (800 * size - 1) / 2., (600 * size - 1) / 2.};
         const auto r = multiply(multiply(axis(1, .09 * t), axis(0, .035 * (f % 3))), axis(2, .01 * t));
-        truth.emplace_back(k, r, -.08 + .04 * f);
+        truth.emplace_back(k, r, shared ? -.11 : -.08 + .04 * f);
         auto start = k;
         start.fx *= 1.04;
         start.fy *= 1.04;
@@ -249,12 +252,15 @@ void recovery() {
                 }
     RotationCameraBundleConfig config;
     config.refine_division_lenses = true;
+    config.shared_normalized_focal = shared;
+    config.shared_division_coefficient = shared;
     const auto fit = refine_rotation_cameras(initial, fitting, reference, config);
     std::cout << "Division joint fit " << fit.status << " / " << fitting.size() << " points / cost "
               << fit.initial_cost << " -> " << fit.final_cost << " / rank " << fit.numerical_rank << '/'
               << fit.parameters << '\n';
     require(fit.converged && !fit.focal_domain_limited && !fit.lens_domain_limited &&
-                !fit.numerically_stalled && fit.parameters == 22 && fit.numerical_rank == fit.parameters &&
+                !fit.numerically_stalled && fit.parameters == (shared ? 14 : 22) &&
+                fit.numerical_rank == fit.parameters &&
                 fit.final_cost < 1e-10,
             "Independent known lens-camera fixture did not recover");
     double maximum = 0, lens_error = 0;
@@ -273,6 +279,16 @@ void recovery() {
             }
     }
     require(maximum < 1e-4 && lens_error < 1e-5, "Recovered camera differs at independent heldout rays");
+    if (shared) {
+        for (const auto &camera : fit.proposed)
+            require(camera.division_coefficient() == fit.proposed.front().division_coefficient(),
+                    "Shared division coefficient differs by source");
+        auto mixed = initial;
+        mixed.back() = changed(mixed.back(), 4, .005);
+        rejects([&] { refine_rotation_cameras(mixed, fitting, reference, config); });
+        config.refine_division_lenses = false;
+        rejects([&] { refine_rotation_cameras(initial, fitting, reference, config); });
+    }
     std::cout << "Independent heldout native-pixel maximum " << maximum << " / coefficient error "
               << lens_error << '\n';
 }
@@ -302,6 +318,8 @@ int main(int argc, char **argv) {
             bundle_derivative();
         else if (name == "recovery")
             recovery();
+        else if (name == "shared_recovery")
+            recovery(true);
         else if (name == "scale")
             scale();
         else if (name == "observability")

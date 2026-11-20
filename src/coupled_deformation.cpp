@@ -3,6 +3,7 @@
 #include "panorama/detail/local_kernel_prior.hpp"
 #include "panorama/detail/optimal_point_correction.hpp"
 #include "panorama/series_graph.hpp"
+#include "panorama/rotation_sensor_map.hpp"
 #include <algorithm>
 #include <array>
 #include <cmath>
@@ -24,7 +25,7 @@ struct Evaluation {
     Point2d deformed;
 };
 Evaluation evaluate(const CoupledDeformationFrame &frame, const LocalDeformation *field, Point2d p,
-                    const Homography &h) {
+                    const Homography &h, bool physical = false) {
     if (field) {
         const Point2d unit{(p.x + .5) / frame.width, (p.y + .5) / frame.height};
         Point2d displacement{};
@@ -51,7 +52,7 @@ Evaluation evaluate(const CoupledDeformationFrame &frame, const LocalDeformation
     }
     const auto z = h[6] * p.x + h[7] * p.y + h[8], x = h[0] * p.x + h[1] * p.y + h[2],
                y = h[3] * p.x + h[4] * p.y + h[5];
-    if (!std::isfinite(z) || std::abs(z) < 1e-14)
+    if (!std::isfinite(z) || (physical ? z : std::abs(z)) < 1e-14)
         throw std::overflow_error("Coupled chart projection crosses a pole");
     Evaluation out{{x / z, y / z},
                    {(h[0] - x / z * h[6]) / z, (h[1] - x / z * h[7]) / z, (h[3] - y / z * h[6]) / z,
@@ -156,7 +157,8 @@ std::optional<Point2d> coupled_source_coordinate(const CoupledDeformationFrame &
 CoupledDeformationRefinement
 refine_coupled_deformations(std::span<const CoupledDeformationFrame> frames,
                             std::span<const CoupledDeformationObservation> fitting, std::size_t reference,
-                            const CoupledDeformationConfig &config, std::span<const double> row_weights) {
+                            const CoupledDeformationConfig &config, std::span<const double> row_weights,
+                            std::span<const RotationCamera> physical_cameras) {
     if (frames.size() < 2 || frames.size() > 15 || reference >= frames.size() || fitting.size() < 8 ||
         fitting.size() > 4096 || !std::isfinite(config.new_field_radius) || config.new_field_radius < 1e-4 ||
         config.new_field_radius > 2 || !std::isfinite(config.regularization) || config.regularization <= 0 ||
@@ -174,19 +176,31 @@ refine_coupled_deformations(std::span<const CoupledDeformationFrame> frames,
                     [](double w) { return !std::isfinite(w) || w <= 0 || w > 1; }))
         throw std::invalid_argument("Invalid positive coupled fitting row weights");
     const bool lenses=std::any_of(frames.begin(),frames.end(),[](const auto &f){return f.division_coefficient!=0;});
+    const bool physical=!physical_cameras.empty();
+    if (physical && (physical_cameras.size()!=frames.size() || config.refine_global_poses))
+        throw std::invalid_argument("Physical sensor refinement requires one fixed camera per original");
+    const bool planar_lenses=lenses && !physical;
     if(lenses&&config.refine_global_poses)
         throw std::invalid_argument("Lens-aware local refinement requires the separately fitted global poses to stay fixed");
     CoupledDeformationRefinement result;
     std::vector<ProjectiveLensSource> lens_charts;
     std::vector<std::vector<Point2d>> locations(frames.size());
-    for (const auto &f : frames) {
+    for (std::size_t i=0;i<frames.size();++i) {
+        const auto &f=frames[i];
         if (f.width < 2 || f.height < 2 || f.width > 100000 || f.height > 100000 ||
             !invert_homography(f.pose))
             throw std::invalid_argument("Invalid coupled original frame/pose");
         if (f.prior)
             (void)local_displacement(*f.prior, {.5, .5});
+        if (physical) {
+            const auto &k=physical_cameras[i].intrinsics();
+            if (k.width!=f.width || k.height!=f.height || k.cx!=(k.width-1)/2. || k.cy!=(k.height-1)/2. ||
+                f.division_coefficient!=physical_cameras[i].division_coefficient() ||
+                (f.prior && !certify_rotation_sensor_field(*f.prior)))
+                throw std::invalid_argument("Unproved physical sensor deformation context");
+        }
         validate_division_lens((double(f.width)*f.width+double(f.height)*f.height)/4,f.division_coefficient);
-        if(lenses)lens_charts.emplace_back(SeriesFrame{f.width,f.height},f.pose,f.division_coefficient);
+        if(planar_lenses)lens_charts.emplace_back(SeriesFrame{f.width,f.height},f.pose,f.division_coefficient);
         result.proposed.push_back(f.prior);
         result.proposed_poses.push_back(f.pose);
     }
@@ -224,6 +238,8 @@ refine_coupled_deformations(std::span<const CoupledDeformationFrame> frames,
         for (std::size_t k = 0; k < occupied.size(); ++k)
             if (occupied[k]) {
                 const Point2d centre{(k % columns + .5) / columns, (k / columns + .5) / rows};
+                if (physical && !rotation_sensor_kernel_fits(centre,d.radius))
+                    continue;
                 if (std::any_of(d.centres.begin(), d.centres.end(),
                                 [&](auto p) { return p.x == centre.x && p.y == centre.y; }))
                     continue;
@@ -307,7 +323,7 @@ refine_coupled_deformations(std::span<const CoupledDeformationFrame> frames,
         return result;
     }
     result.unknowns = n;
-    if(lenses)for(std::size_t f=0;f<frames.size();++f) {
+    if(planar_lenses)for(std::size_t f=0;f<frames.size();++f) {
         if((result.proposed[f]&&!certify_local_deformation(*result.proposed[f]))||
             !padded_chart(lens_charts[f],result.proposed[f]?&*result.proposed[f]:nullptr)) {
             result.status="refused_local_lens_initial_domain";result.proposed.clear();return result;
@@ -335,6 +351,12 @@ refine_coupled_deformations(std::span<const CoupledDeformationFrame> frames,
     const auto relatives = [&](std::span<const Homography> poses) {
         std::vector<std::array<Homography, 2>> relative;
         for (const auto &o : fitting) {
+            if (physical) {
+                relative.push_back({
+                    rotation_sensor_relative_homography(physical_cameras[o.source],physical_cameras[o.target]),
+                    rotation_sensor_relative_homography(physical_cameras[o.target],physical_cameras[o.source])});
+                continue;
+            }
             const auto source_inverse = invert_homography(poses[o.source]),
                        target_inverse = invert_homography(poses[o.target]);
             if (!source_inverse || !target_inverse)
@@ -355,7 +377,7 @@ refine_coupled_deformations(std::span<const CoupledDeformationFrame> frames,
     };
     const auto direction = [&](const auto &values, std::size_t from, std::size_t to, Point2d p,
                                const Homography &h) {
-        const auto a = evaluate(frames[from], field(values, from), p, h);
+        const auto a = evaluate(frames[from], field(values, from), p, h, physical);
         auto target_deformed=a.projected;
         std::array<double,4> inverse_lens{1,0,0,1};
         if(frames[to].division_coefficient!=0) {
@@ -661,7 +683,7 @@ refine_coupled_deformations(std::span<const CoupledDeformationFrame> frames,
                             candidate[f]->coefficients[k].y += amount * delta[offsets[f] + 2 * k + 1];
                         }
                         const bool valid = certify_local_deformation(*candidate[f])&&
-                            (!lenses||padded_chart(lens_charts[f],&*candidate[f]));
+                            (!planar_lenses||padded_chart(lens_charts[f],&*candidate[f]));
                         certified &= valid;
                         if (trial == 0 && !valid)
                             uncertified[f] = true;

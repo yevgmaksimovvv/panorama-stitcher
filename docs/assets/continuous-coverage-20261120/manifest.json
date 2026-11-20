@@ -1,0 +1,38 @@
+{
+  "durlach-cube-mask.png": {
+    "bytes": 1730,
+    "sha256": "e70612e1ba25feeb3b1bc89d0a092f3089589336f7eb58c0403c32aa02f29a46"
+  },
+  "passta-blue-cube-mask.png": {
+    "bytes": 1822,
+    "sha256": "72676df57942a2612df25b980a53bf1a3efa06b7699af0d18d2e7854afde04ab"
+  },
+  "negative-controls.json": {
+    "bytes": 173,
+    "sha256": "828560331b0bc6ad6f7098d28516d116d784fcb633d6c7b308d7e6ad71e789c5"
+  },
+  "durlach-independent.json": {
+    "bytes": 277,
+    "sha256": "1bf3ef6831ccf1a8367f37263f28da4acbcc30685bb5fe9b0c4861cb49aae3bb"
+  },
+  "validation.json": {
+    "bytes": 5797,
+    "sha256": "a55b0cc3c60de9b714a3f1fa7bb98d396778bc70fed25c92d2dbfb2f84648c5f"
+  },
+  "passta-blue-metrics.json": {
+    "bytes": 1552,
+    "sha256": "5110947557726bf12b89698fecf039e8b504d23a9bf266615329293d75dc9104"
+  },
+  "durlach-metrics.json": {
+    "bytes": 1552,
+    "sha256": "28dcac51478cb539f56ba902e64307532a7a752377f4764abc487668893623e4"
+  },
+  "cube-coverage-comparison.png": {
+    "bytes": 20197,
+    "sha256": "4e036c19a14e1738fb493d5aadd08db0595045ee0bdea2136bd6ff8887faa304"
+  },
+  "passta-blue-independent.json": {
+    "bytes": 277,
+    "sha256": "d5e6fca3137ae407a90eb53a844ae30b1a8070095b1f219729825844a6604ec8"
+  }
+}

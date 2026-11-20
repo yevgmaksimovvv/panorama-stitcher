@@ -1,0 +1,241 @@
+{
+  "source_record": "https://zenodo.org/records/19663081",
+  "source_zip": "https://zenodo.org/records/19663081/files/PASSTA_dataset.zip",
+  "authors_dataset_page": "https://isy.gitlab-pages.liu.se/cvl/en/datasets/passta/",
+  "selection_rule": "Before running the method, use indices from equally spaced capture-order samples. Authors describe 72 real views approximately 5 degrees apart. No reference poses or calibration files entered fitting or audits.",
+  "lunch_room": {
+    "indices": [
+      1,
+      7,
+      13,
+      19,
+      25,
+      31,
+      37,
+      43,
+      49,
+      55,
+      61,
+      67
+    ],
+    "stored_jpeg_size": [
+      3648,
+      5472
+    ],
+    "audit_input_size": [
+      816,
+      1224
+    ],
+    "input_preparation": "Own C++ area-prepared input views. Native test refers to prepared input pixels in this experiment.",
+    "files": [
+      {
+        "filename": "img01.jpg",
+        "source_index": 1,
+        "sha256": "bee31f65257d7cfc462d7cbb35ab34b5c939d1b1825678b595d45be459e41634",
+        "bytes": 914577
+      },
+      {
+        "filename": "img07.jpg",
+        "source_index": 7,
+        "sha256": "a4b26f68562eb276adce769a3dbc125fb22e1b9be81b126def5f952e7b7d5f1c",
+        "bytes": 847336
+      },
+      {
+        "filename": "img13.jpg",
+        "source_index": 13,
+        "sha256": "9ffecc2307adffac1bf48ed2e992560a9eafd314dba2cf3694ac105507812c0a",
+        "bytes": 871006
+      },
+      {
+        "filename": "img19.jpg",
+        "source_index": 19,
+        "sha256": "6b81f09cbe5a0b73348cd9f341b1723e9bebc012980dbad2db2175ea0d86943e",
+        "bytes": 848156
+      },
+      {
+        "filename": "img25.jpg",
+        "source_index": 25,
+        "sha256": "b00e9dbea71ee53e991cef7e866eccd97a4079ab3e2acef850a7bb70e7ca71ec",
+        "bytes": 905866
+      },
+      {
+        "filename": "img31.jpg",
+        "source_index": 31,
+        "sha256": "9844295f164bee1c85edbb4d35b944ce04be6fc3d202bd4f05d503b773fadd07",
+        "bytes": 1045393
+      },
+      {
+        "filename": "img37.jpg",
+        "source_index": 37,
+        "sha256": "5756a95f69aa05cae699051cc06b164d4506c43058a763fe5bb6197c9841de5a",
+        "bytes": 1197506
+      },
+      {
+        "filename": "img43.jpg",
+        "source_index": 43,
+        "sha256": "47fd6e0dccb9a29b79d4368c94e762a452ccc356f820c69907e88d9b454437bb",
+        "bytes": 1112814
+      },
+      {
+        "filename": "img49.jpg",
+        "source_index": 49,
+        "sha256": "1ce4d8de5680557b8e10e469b6e6ec9799313e5e4bb0083ef5af23c237de303e",
+        "bytes": 1039258
+      },
+      {
+        "filename": "img55.jpg",
+        "source_index": 55,
+        "sha256": "10ea6b39e4f1f6ec46f4c6e2c9ecc3749fc6bb28be74ed14c21ece7f0e721957",
+        "bytes": 1076138
+      },
+      {
+        "filename": "img61.jpg",
+        "source_index": 61,
+        "sha256": "6a0e842fd2f3e15d9bf469dd6e8f65039954db2ea687ab0df588d2703e6234a3",
+        "bytes": 929900
+      },
+      {
+        "filename": "img67.jpg",
+        "source_index": 67,
+        "sha256": "52ae2d29e9d7067d40992829dc15e8eed330e33586275d6cc9faeef6fa379b63",
+        "bytes": 893759
+      }
+    ]
+  },
+  "lunch_room_blue": {
+    "indices": [
+      1,
+      6,
+      11,
+      15,
+      20,
+      25,
+      30,
+      35,
+      39,
+      44,
+      49,
+      54,
+      59,
+      63,
+      68
+    ],
+    "source_bitmap_size": [
+      1280,
+      1920
+    ],
+    "audit_input_size": [
+      1280,
+      1920
+    ],
+    "input_preparation": "Lossless conversion of uncompressed 24-bit BMP to RGB PNG using C++. Reloaded PNG was pixel-for-pixel checked on all 15 images.",
+    "files": [
+      {
+        "filename": "img01.png",
+        "source_index": 1,
+        "sha256": "69990ef447d5a032a79861a454af65307cb9ce43f63fec41f73d66a55a5e09ac",
+        "bytes": 4491903,
+        "source_bmp_sha256": "8c07698299e638042bdd07331a975d95829143a8d92eae34b785796570ab7089"
+      },
+      {
+        "filename": "img06.png",
+        "source_index": 6,
+        "sha256": "c2e504f9f54147aa9200f99722b050a9216ddd3624c89f360ea6c7dba8042dd8",
+        "bytes": 4479143,
+        "source_bmp_sha256": "7c555b25557d6722c8ba492cabb3c9dc9f359ef99633932300b195f3eb2060a7"
+      },
+      {
+        "filename": "img11.png",
+        "source_index": 11,
+        "sha256": "1ce0b8894d6674ba34fc77add4f5e38b503d3ba6e5ea65723446309a5bc0d2c5",
+        "bytes": 4213471,
+        "source_bmp_sha256": "18128e00469b5c672657273393c804cb88da218fa252737c16866e5d6c559742"
+      },
+      {
+        "filename": "img15.png",
+        "source_index": 15,
+        "sha256": "7ac4c6b312b0ff437fb0cf897d379f35ce8d938862fda4747775cf6cdd6f1420",
+        "bytes": 4191221,
+        "source_bmp_sha256": "c92fd77490e600e0fafe55d824eed1e2975c085e1468238a494cc65243c48830"
+      },
+      {
+        "filename": "img20.png",
+        "source_index": 20,
+        "sha256": "c76d43d6bdac86f5c2bcb76a1556605a808c89706f4dbbfb30e8fd1065dd5ae8",
+        "bytes": 4319197,
+        "source_bmp_sha256": "fc272ad2d474deaf787fc061aba1a868f372fe2235148a5f7c822cc59e733b49"
+      },
+      {
+        "filename": "img25.png",
+        "source_index": 25,
+        "sha256": "afd26c6903bb5351f35b5b71ee70730906f3d91c91752234d08c4a84a2bb751d",
+        "bytes": 4459547,
+        "source_bmp_sha256": "0cf471d42f092c908d1ee1d6b5caa20568149beaa44d0bbc0bed9f27182e0bc2"
+      },
+      {
+        "filename": "img30.png",
+        "source_index": 30,
+        "sha256": "78279adabb4ac16cf6f72b6d89eafbec529b1d6e7e754a34d290a0a4d412d92b",
+        "bytes": 4390025,
+        "source_bmp_sha256": "c87151b3a36bb004f8730901602d24a7687ccd5fdea03f124110f24d9f9a2807"
+      },
+      {
+        "filename": "img35.png",
+        "source_index": 35,
+        "sha256": "753723865f69c5965525bafef45dfb38c338d3cb903a3c8a931c8b5bb57b53d3",
+        "bytes": 4172753,
+        "source_bmp_sha256": "89950bdfdcf441f6dc597948b90619d576f31d4a4a91236aceecd8c5bff94256"
+      },
+      {
+        "filename": "img39.png",
+        "source_index": 39,
+        "sha256": "9a3289ec59313bb7e8c0dc8ae1c8ea2a87fef8cbe0cf58618ce3b9d7b0e0e7f3",
+        "bytes": 4291738,
+        "source_bmp_sha256": "5115426d0b010fd8ff03edec9e6e76ac685c8d9eb7d3773251bcffcc8fcb05d9"
+      },
+      {
+        "filename": "img44.png",
+        "source_index": 44,
+        "sha256": "6678bf39de2532cafc0ba58f09a9aaf2de3b198abd35559e11d608c2fe4ed044",
+        "bytes": 4404099,
+        "source_bmp_sha256": "6e77e3e48e762ce3369b2fe2ded61987a65b99036e98e4b7c9ef2b852f4cff6a"
+      },
+      {
+        "filename": "img49.png",
+        "source_index": 49,
+        "sha256": "4589a3a494352a25e90460153470376dad56bf016114a2df1ea1ebbf3ce62962",
+        "bytes": 4176482,
+        "source_bmp_sha256": "18f052b2babfff15239c9cf09dc57c79fc7122b8718130e2bea4d6f726e15df1"
+      },
+      {
+        "filename": "img54.png",
+        "source_index": 54,
+        "sha256": "ce7095c1b27d2d2ed4ae96c05097955f0cedb643a866eddd026cac486883c61d",
+        "bytes": 4061348,
+        "source_bmp_sha256": "fa317c216c32f2a42588df98e5373d29e150a0ab9354f7320d6d537bc6df5567"
+      },
+      {
+        "filename": "img59.png",
+        "source_index": 59,
+        "sha256": "aa25f7ee0b06659fbb249455a0729e07f78cee0444412add9d99d26ae20f1979",
+        "bytes": 4277584,
+        "source_bmp_sha256": "0d257143c622a692bf4376bce92644dad7a1be1971827baf0a59802f10db6d42"
+      },
+      {
+        "filename": "img63.png",
+        "source_index": 63,
+        "sha256": "894f094451448546e95c25ab556f4c61fd6cf3959d148242866c5c593ed77d7d",
+        "bytes": 4283317,
+        "source_bmp_sha256": "94c7be04e7ee1ffbc8b3b6e4d49aeba79cb14922d9fbfd4d9097ed542e82edd2"
+      },
+      {
+        "filename": "img68.png",
+        "source_index": 68,
+        "sha256": "041c515e20570c197e1a521dfbf4ed1f660ae17b4b8280ba249137172ccdb69c",
+        "bytes": 4406765,
+        "source_bmp_sha256": "686df0f106a53fbb90a1e5d7cb1737b3252fbea7383ab0465793882024dd8792"
+      }
+    ]
+  },
+  "data_files_in_git": false
+}

@@ -26,6 +26,7 @@ struct RotationCameraBundleConfig {
     bool shared_normalized_focal = false; // Explicit ablation; independent source focals by default.
     bool refine_division_lenses = false;
     double maximum_division_increment = .05; // Numerical step budget; |beta|<1 is the no-fold domain.
+    bool shared_division_coefficient = false;
     bool operator==(const RotationCameraBundleConfig &) const = default;
 };
 struct RotationCameraBundleStep {

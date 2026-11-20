@@ -2,9 +2,10 @@
 #include "native_probe_io.hpp"
 #include "panorama/inverse_mesh.hpp"
 namespace verification {
-inline std::vector<panorama::ForwardSourceMesh> source_mesh_fixture(const std::filesystem::path &root) {
+inline std::vector<panorama::ForwardSourceMesh> source_mesh_fixture(const std::filesystem::path &root,
+                                                                  std::uintmax_t maximum_vertex_bytes = 1'000'000) {
     using namespace native_io;
-    const auto frames = csv(root / "frames.csv", 8), data = csv(root / "vertices.csv", 5);
+    const auto frames = csv(root / "frames.csv", 8), data = csv(root / "vertices.csv", 5, maximum_vertex_bytes);
     require(frames.size() >= 2 && frames.size() <= 15, "Source mesh frame budget differs");
     std::vector<std::vector<panorama::Point2d>> points(frames.size());
     std::vector<std::vector<bool>> seen(frames.size());

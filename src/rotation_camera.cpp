@@ -52,7 +52,7 @@ double orthogonality(const Homography &m) {
     return std::sqrt(squared);
 }
 void dimensions(std::size_t width, std::size_t height) {
-    if (!width || !height || width > 8'000'000 / height)
+    if (!width || !height || width > maximum_original_image_pixels / height)
         throw std::invalid_argument("Invalid camera sensor dimensions");
 }
 Homography intrinsic(const PinholeIntrinsics &k, bool inverse = false) {
@@ -60,7 +60,8 @@ Homography intrinsic(const PinholeIntrinsics &k, bool inverse = false) {
                    : Homography{k.fx, 0, k.cx, 0, k.fy, k.cy, 0, 0, 1};
 }
 void equirectangular_size(std::size_t width, std::size_t height) {
-    dimensions(width, height);
+    if (!height || !width || width > 8'000'000 / height)
+        throw std::invalid_argument("Invalid equirectangular dimensions");
     if (width != 2 * height)
         throw std::invalid_argument("Equirectangular direction chart must have 2:1 dimensions");
 }

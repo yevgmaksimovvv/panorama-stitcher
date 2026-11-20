@@ -1,0 +1,131 @@
+{
+  "scenes": {
+    "durlach": {
+      "diagnostic": {
+        "status": "conditional_spherical_composition_review",
+        "candidate_rendered": true,
+        "ordered_ring_geometry_supported": false,
+        "width": 1024,
+        "height": 512,
+        "longitude_offset_radians": 0,
+        "covered_centres": 151844,
+        "overlapping_centres": 94311,
+        "coverage_fallback_pixels": 571,
+        "seam_grid_width": 512,
+        "seam_nodes": 37939,
+        "cut_converged": true,
+        "initial_energy": 183.44483769781746,
+        "final_energy": 177.69293332906767,
+        "colour_supported": false,
+        "introduced_clipped_pixels": 0,
+        "sampled_seams_supported": false,
+        "seam_edges": 1497,
+        "wrap_neighbour_edges": 148,
+        "wrap_seam_edges": 0,
+        "conflicting_seams": 263,
+        "unmeasured_seams": 2,
+        "maximum_linear_seam_excess": 0.4527438253759476,
+        "coverage_encoding": "uint16_low_red_high_green",
+        "source_encoding": "source_index_plus_one_zero_unobserved",
+        "continuous_spherical_coverage_certified": false,
+        "panorama_permitted": false
+      },
+      "independent": {
+        "all_rgba_pixels_checked": 524288,
+        "covered_centres": 151844,
+        "measured_wrap_neighbours": 148,
+        "cross_source_wrap_edges": 0,
+        "seam_edges_checked": 1497,
+        "conflicts": 263,
+        "unmeasured": 2,
+        "maximum_rgb8_error": 0
+      }
+    },
+    "passta-blue": {
+      "diagnostic": {
+        "status": "conditional_spherical_composition_review",
+        "candidate_rendered": true,
+        "ordered_ring_geometry_supported": false,
+        "width": 1024,
+        "height": 512,
+        "longitude_offset_radians": 0,
+        "covered_centres": 196378,
+        "overlapping_centres": 172190,
+        "coverage_fallback_pixels": 492,
+        "seam_grid_width": 512,
+        "seam_nodes": 49086,
+        "cut_converged": true,
+        "initial_energy": 205.7460379738074,
+        "final_energy": 202.89528946213878,
+        "colour_supported": false,
+        "introduced_clipped_pixels": 0,
+        "sampled_seams_supported": false,
+        "seam_edges": 3036,
+        "cut_wrap_edges": 97,
+        "wrap_neighbour_edges": 193,
+        "wrap_seam_edges": 0,
+        "conflicting_seams": 33,
+        "unmeasured_seams": 0,
+        "maximum_linear_seam_excess": 0.6980459733412355,
+        "coverage_encoding": "uint16_low_red_high_green",
+        "source_encoding": "source_index_plus_one_zero_unobserved",
+        "continuous_spherical_coverage_certified": false,
+        "panorama_permitted": false
+      },
+      "independent": {
+        "all_rgba_pixels_checked": 524288,
+        "covered_centres": 196378,
+        "measured_wrap_neighbours": 193,
+        "cross_source_wrap_edges": 0,
+        "seam_edges_checked": 3036,
+        "conflicts": 33,
+        "unmeasured": 0,
+        "maximum_rgb8_error": 0
+      }
+    }
+  },
+  "analytic": {
+    "status": "conditional_spherical_composition_review",
+    "candidate_rendered": true,
+    "ordered_ring_geometry_supported": false,
+    "width": 256,
+    "height": 128,
+    "longitude_offset_radians": 0.39269908169872414,
+    "covered_centres": 10624,
+    "overlapping_centres": 7680,
+    "coverage_fallback_pixels": 0,
+    "seam_grid_width": 256,
+    "seam_nodes": 10624,
+    "cut_converged": true,
+    "initial_energy": 41.521770946789964,
+    "final_energy": 41.521770946789964,
+    "colour_supported": true,
+    "introduced_clipped_pixels": 0,
+    "sampled_seams_supported": true,
+    "seam_edges": 320,
+    "cut_wrap_edges": 40,
+    "wrap_neighbour_edges": 40,
+    "wrap_seam_edges": 40,
+    "conflicting_seams": 0,
+    "unmeasured_seams": 0,
+    "maximum_linear_seam_excess": 0.004276208002362225,
+    "coverage_encoding": "uint16_low_red_high_green",
+    "source_encoding": "source_index_plus_one_zero_unobserved",
+    "continuous_spherical_coverage_certified": false,
+    "panorama_permitted": false
+  },
+  "targeted_tests": {
+    "release": 23,
+    "asan_ubsan": 4
+  },
+  "cli_build_without_tests": true,
+  "negative_controls": {
+    "wrong_periodic_neighbour_count": "Decoded RGB, coverage or periodic seam counts disagree",
+    "concealed_risky_transitions": "Saved risk mask suppresses an audited transition"
+  },
+  "remaining": [
+    "Accept the geometric model on independent real 360 captures.",
+    "Verify actual photometry and remove measured seam conflicts.",
+    "Certify continuous coverage and finish bounded high-resolution output and unified workflow."
+  ]
+}

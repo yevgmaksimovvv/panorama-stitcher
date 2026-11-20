@@ -1,0 +1,16 @@
+pair,first,second,required,assessable,supported,planned,eligible,matched,match_fraction,median_drift,p95_drift,drift_exceeded,largest_failure_cluster,hull_first,hull_second,reasons
+0,0,14,1,1,0,864,153,62,0.40522875816993464,2.0914128642976917,3.0064125975498257,34,51,0.092570855373673655,0.10124934760049396,unexplained_native_texture|native_median_drift|native_tail_drift|native_failure_cluster
+1,0,1,1,1,0,864,187,112,0.59893048128342241,1.6285652963501709,3.065462067942041,31,35,0.12054264971371834,0.12646018315670504,unexplained_native_texture|native_median_drift|native_tail_drift|native_failure_cluster
+2,1,2,1,1,0,864,132,85,0.64393939393939392,2.2428289616422443,4.2132974784977586,50,20,0.19061738485276042,0.18315140842918495,unexplained_native_texture|native_median_drift|native_tail_drift|native_failure_cluster
+3,2,3,1,1,0,864,172,60,0.34883720930232559,2.0523937704303767,3.860135213285921,31,25,0.26946534001575129,0.25118694948380482,unexplained_native_texture|native_median_drift|native_tail_drift|native_failure_cluster
+4,3,4,1,1,0,864,165,72,0.43636363636363634,1.7230182660138893,3.8311974151596258,29,11,0.25229536656805468,0.24556439636391933,unexplained_native_texture|native_median_drift|native_tail_drift|native_failure_cluster
+5,4,5,1,1,0,864,179,73,0.40782122905027934,2.0743197223797112,3.6209247269576412,37,18,0.25096551052578614,0.24494856382473768,unexplained_native_texture|native_median_drift|native_tail_drift|native_failure_cluster
+6,5,6,1,1,0,864,273,117,0.42857142857142855,2.2280741759027962,4.3744461024398698,64,78,0.3061042185038223,0.3077952624693357,unexplained_native_texture|native_median_drift|native_tail_drift|native_failure_cluster
+7,6,7,1,1,0,864,206,109,0.529126213592233,2.1684584243603675,3.951940988094834,58,20,0.3487284677605656,0.33651836028424043,unexplained_native_texture|native_median_drift|native_tail_drift|native_failure_cluster
+8,7,8,1,1,0,864,234,136,0.58119658119658124,1.9593140548824128,3.7362736674207624,67,48,0.28788001634614718,0.30346487798856014,unexplained_native_texture|native_median_drift|native_tail_drift|native_failure_cluster
+9,8,9,1,1,0,864,188,117,0.62234042553191493,1.4468565528650295,3.7833357020515752,42,13,0.19658442120908523,0.18197189456816551,unexplained_native_texture|native_median_drift|native_tail_drift|native_failure_cluster
+10,9,10,1,1,0,864,206,50,0.24271844660194175,2.0176427263861263,4.1523000506421139,27,52,0.21855943670166367,0.20021850545204309,unexplained_native_texture|native_median_drift|native_tail_drift|native_failure_cluster
+11,10,11,1,1,0,864,169,73,0.43195266272189348,2.1158749245232094,3.6499145072980612,39,23,0.11875769281384745,0.18269264068911314,unexplained_native_texture|native_median_drift|native_tail_drift|native_failure_cluster
+12,11,12,1,1,0,864,190,80,0.42105263157894735,1.7097763840441165,3.9097617700192036,34,21,0.19364826692948708,0.17412965526008178,unexplained_native_texture|native_median_drift|native_tail_drift|native_failure_cluster
+13,12,13,1,1,0,864,170,47,0.27647058823529413,3.1131835910962895,4.149960517550519,33,64,0.08027742817901394,0.18927876903570362,unexplained_native_texture|native_median_drift|native_tail_drift|native_failure_cluster
+14,13,14,1,0,0,864,1,0,0,-1,-1,0,1,0,0,insufficient_native_two_way_matches|unexplained_native_texture|native_median_drift|native_tail_drift|native_support_not_spread

@@ -1,0 +1,76 @@
+{
+  "original_size": [
+    3888,
+    2592
+  ],
+  "working_size": [
+    1224,
+    816
+  ],
+  "original_pixels": 60466176,
+  "observed_max_rss_bytes": 632782848,
+  "boat": {
+    "native-audit": {
+      "pairs": 15,
+      "required": 5,
+      "supported": 0,
+      "supported_required": 0,
+      "attempts": 12960,
+      "eligible": 2565,
+      "matched": 806
+    },
+    "local-refinement/native-audit": {
+      "pairs": 15,
+      "required": 5,
+      "supported": 0,
+      "supported_required": 0,
+      "attempts": 12960,
+      "eligible": 2562,
+      "matched": 973
+    }
+  },
+  "adoption": {
+    "absolute_native_supported": false,
+    "nonregressing": false,
+    "frozen_targets_nonregressing": false,
+    "material_gain": true,
+    "missing_eligible": 5,
+    "missing_matches": 76,
+    "regressed_pairs": 8,
+    "adopted": false
+  },
+  "boat_repeat_sha256": {
+    "scene-geometry/native-audit/observations.csv": "01e6eb4069826461ce8c99f9e94c6c058f9450a88ad073906d4dcb34c7ea12a3",
+    "scene-geometry/native-audit/search-domains.csv": "3182a8bd7a227539bf9eb48e1c6c2d3f0dad24a8d631f46c3a21ff01e835abe2",
+    "scene-geometry/native-audit/config.csv": "c109b93e176135f5319e2883714058fef78554754a77b40965ddace5aa09d152",
+    "scene-geometry/native-audit/pairs.csv": "f6adae780b2b5941285acc576be7e72d459e460d52505c82d9dd79a17c93bdca",
+    "scene-geometry/native-audit/sources.csv": "573e41f31e000968a5698000f18b5fcfa80dbf85015197b4f424f2eb91a99061",
+    "scene-geometry/native-audit/sampling-poses.csv": "44e353cc8e925dd45effb28e09e260bcfb811dd0bd810122a2d6978cac20e377",
+    "scene-geometry/local-refinement/native-audit/observations.csv": "c630a77444421861ce5f479a452260f641e5294e574f51a29956642790fc7cc0",
+    "scene-geometry/local-refinement/native-audit/search-domains.csv": "07f8a584c7166344e17c7e06b9efd364a727cb3c78d3bcc83a1fc385ce2edce7",
+    "scene-geometry/local-refinement/native-audit/config.csv": "c109b93e176135f5319e2883714058fef78554754a77b40965ddace5aa09d152",
+    "scene-geometry/local-refinement/native-audit/pairs.csv": "b6a839df5878ea3ad3818cd1e9a9b670f3553de4f26edcb4c1a3b6a74bde4c8d",
+    "scene-geometry/local-refinement/native-audit/sources.csv": "573e41f31e000968a5698000f18b5fcfa80dbf85015197b4f424f2eb91a99061",
+    "scene-geometry/local-refinement/native-audit/sampling-poses.csv": "44e353cc8e925dd45effb28e09e260bcfb811dd0bd810122a2d6978cac20e377",
+    "scene-geometry/local-refinement/decision.json": "8783adb9d4ca6aa36ffbf27c18da4dfd81734f32c9c82ef457380b2ccf47daa3",
+    "scene-geometry/local-refinement/mesh-grid.csv": "f7a0356f832eff2a26a041bb2d08da32cdd0dbed2185ba3ad16122a67fc5396c",
+    "scene-geometry/local-refinement/fields.csv": "3ee79dc1dbdd1e4e7c5b65da54ff917ff9889f19295f2e9153dc5379f65091ea",
+    "scene-geometry/local-refinement/corrected-fitting-points.csv": "2a112018e92c4a204cee0bf351cbdd266c32c316379e6822e6042ee71975aaeb"
+  },
+  "graf_previous_and_tiled_sha256": {
+    "native-audit/observations.csv": "0df64c09044a45c748a912835458f7b7af51714b466c7c95da102b027f174292",
+    "native-audit/search-domains.csv": "d347aface4486acf7edaca425ae1fb87dde828c838d619eb17ca19bb50a8d2d3",
+    "native-audit/config.csv": "c109b93e176135f5319e2883714058fef78554754a77b40965ddace5aa09d152",
+    "native-audit/pairs.csv": "7e9ad8f285c552f12204fe978f09b377317f41015016d5c20e6a60cdf797439a",
+    "local-refinement/native-audit/observations.csv": "652c3a56db1ce562a742d241b5aac59f72639a66d8e20f993cdb1a87f4249ebd",
+    "local-refinement/native-audit/search-domains.csv": "e086dc5e355e89936102d0072922c985b3fe508ce157015a8536e2b2882ef067",
+    "local-refinement/native-audit/config.csv": "c109b93e176135f5319e2883714058fef78554754a77b40965ddace5aa09d152",
+    "local-refinement/native-audit/pairs.csv": "62602e5ce412a580fc4783bf3fbb9aeabfd799b0604e389695007799ea4c4222"
+  },
+  "release_tests": 22,
+  "asan_ubsan_tests": 10,
+  "cli_changed_original_negative_control": "passed in release and asan/ubsan",
+  "build_testing_off": "passed",
+  "publication_permitted": false,
+  "duplicate_generated_bytes_removed": 275486848
+}

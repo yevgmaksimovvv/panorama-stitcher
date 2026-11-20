@@ -37,7 +37,7 @@ RotationFocalFit estimate_rotation_focal(std::span<const SeriesFrame> frames, st
     if (frames.size() < 2 || frames.size() > 15 || poses.size() != frames.size() || reference >= frames.size())
         throw std::invalid_argument("Invalid rotation focal model or search budget");
     for (const auto &frame : frames)
-        if (!frame.width || !frame.height || frame.width > 8000000 / frame.height)
+        if (!frame.width || !frame.height || frame.width > maximum_original_image_pixels / frame.height)
             throw std::invalid_argument("Invalid focal-model image dimensions");
     for (const auto &h : poses)
         for (const auto value : h)

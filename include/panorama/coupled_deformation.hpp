@@ -1,5 +1,6 @@
 #pragma once
 #include "panorama/local_deformation.hpp"
+#include "panorama/rotation_camera.hpp"
 
 namespace panorama {
 struct CoupledDeformationFrame {
@@ -85,7 +86,8 @@ CoupledDeformationRefinement
 refine_coupled_deformations(std::span<const CoupledDeformationFrame> frames,
                             std::span<const CoupledDeformationObservation> fitting, std::size_t reference,
                             const CoupledDeformationConfig &config = {},
-                            std::span<const double> row_weights = {});
+                            std::span<const double> row_weights = {},
+                            std::span<const RotationCamera> physical_cameras = {});
 // Exact native -> bounded local deformation -> division lens -> projective
 // source chart. These numerical coordinates never extend acquired RGB support.
 // Certificate checks the entire displaced source enclosure, not fit points only.

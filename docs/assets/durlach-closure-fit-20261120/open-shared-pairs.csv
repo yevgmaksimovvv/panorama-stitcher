@@ -1,0 +1,10 @@
+pair,first,second,required,assessable,supported,planned,eligible,matched,match_fraction,median_drift,p95_drift,drift_exceeded,largest_failure_cluster,hull_first,hull_second,reasons
+0,0,8,1,1,0,864,194,0,0,-1,-1,0,97,0,0,insufficient_native_two_way_matches|unexplained_native_texture|native_median_drift|native_tail_drift|native_support_not_spread|native_failure_cluster
+1,0,1,1,1,0,864,314,10,0.031847133757961783,2.5255477121649861,4.1326256341301688,7,159,0.011012028579917288,0.016133883395126704,insufficient_native_two_way_matches|unexplained_native_texture|native_median_drift|native_tail_drift|native_failure_cluster
+2,1,2,1,1,0,864,263,48,0.18250950570342206,2.172868316871186,3.9975314944277147,27,110,0.089318757876898316,0.16091221635275146,unexplained_native_texture|native_median_drift|native_tail_drift|native_failure_cluster
+3,2,3,1,1,0,864,321,127,0.39563862928348908,2.5661938897960206,4.5426923326517814,83,137,0.16084959825654929,0.16032218079585461,unexplained_native_texture|native_median_drift|native_tail_drift|native_failure_cluster
+4,3,4,1,1,0,864,311,113,0.36334405144694532,2.3634956586181399,4.0147845293300701,71,132,0.2020199274200265,0.14963831176725373,unexplained_native_texture|native_median_drift|native_tail_drift|native_failure_cluster
+5,4,5,1,1,0,864,476,155,0.32563025210084034,2.7672110909936221,4.5704407880441078,115,220,0.20651855399644981,0.23121380750403048,unexplained_native_texture|native_median_drift|native_tail_drift|native_failure_cluster
+6,5,6,1,1,0,864,300,90,0.29999999999999999,1.1811989632574693,3.0574591211168869,25,120,0.078484605417412229,0.098649261483191572,unexplained_native_texture|native_median_drift|native_tail_drift|native_failure_cluster
+7,6,7,1,1,0,864,143,88,0.61538461538461542,1.6276884899516268,4.1007483934235713,38,29,0.087640083808467231,0.089466394038675789,unexplained_native_texture|native_median_drift|native_tail_drift|native_failure_cluster
+8,7,8,1,1,0,864,485,3,0.0061855670103092781,3.2917255994220813,3.2917255994220813,3,245,0,0,insufficient_native_two_way_matches|unexplained_native_texture|native_median_drift|native_tail_drift|native_support_not_spread|native_failure_cluster

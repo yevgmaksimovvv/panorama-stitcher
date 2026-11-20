@@ -1,0 +1,86 @@
+{
+  "durlach-closed-common-optics-pairs.csv": {
+    "bytes": 2239,
+    "sha256": "93708b663353af1c1fda7f02af8f3aa6b4e6cc4ef77f5abe9f1979208ee814ca"
+  },
+  "passta-blue-after-links.csv": {
+    "bytes": 237,
+    "sha256": "16bedf2c33e90761cb3f772bcf26160a3dd64bffec0286f2061d6ce2dac10e4d"
+  },
+  "durlach-closed-common-beta-pairs.csv": {
+    "bytes": 2303,
+    "sha256": "8b3a4bd1dd498c17c44d6151ace8f79fe8627833514c88d8b524859c051538f2"
+  },
+  "durlach-ray-proof.json": {
+    "bytes": 258,
+    "sha256": "578ded9f4f03b95e8fb9065c197bd71da2924b1ec028ee1964719c539884d2d8"
+  },
+  "passta-blue-ray-proof.json": {
+    "bytes": 258,
+    "sha256": "fc96376692bb67f1722188728a824fff1eb0887d4475ff0517f6f1d0f9eb5bc6"
+  },
+  "optics-partition-proof.json": {
+    "bytes": 324,
+    "sha256": "f83cc2d86f1a30bad007e08a6c34f27ab6b55015e468584919f4637b5b21d49e"
+  },
+  "shared-optics-refit-proof.json": {
+    "bytes": 563,
+    "sha256": "756a8efc06d8e668f3bee5874a26c40e8ea22ac8207af5d3113c23d3e5f34e70"
+  },
+  "passta-blue-gap/native-query-map.png": {
+    "bytes": 1015715,
+    "sha256": "5fff0dcb0a3cecde4cd059741bce006d28388c66774f15e1cd2f1edffec1e5b9"
+  },
+  "passta-blue-gap/counts.csv": {
+    "bytes": 150,
+    "sha256": "9460ddb2c0b4b7a865d81421343aeb878a0cdacc53e931205606ff4e3cbec328"
+  },
+  "beta-partition-proof.json": {
+    "bytes": 322,
+    "sha256": "0a25499c581021df92ee2ed7e42fb44fa9b14781d94ead1c09733d62b10efd51"
+  },
+  "durlach-closed-division-pairs.csv": {
+    "bytes": 2333,
+    "sha256": "24b56b2f4135aadcdc6c4c6ff7521181596706b4a4f15324e108858951b2c55b"
+  },
+  "passta-lunch-loop-pairs.csv": {
+    "bytes": 2720,
+    "sha256": "689ad35cc6a127e0cb40ea2b84dc94f0170dae730540845fc1fb6b73f6683df5"
+  },
+  "passta-blue-bridged-pairs.csv": {
+    "bytes": 3365,
+    "sha256": "fa417ee0412ddec6afdacdf4bd6f28752a4011cd3e06d11bb217c8c01cb5b065"
+  },
+  "validation.json": {
+    "bytes": 10803,
+    "sha256": "861521a783fdbf78cc4da35a381e9604277f155a4eea15f6e10329c1866c36b8"
+  },
+  "passta-blue-closing-pair/native-query-map.png": {
+    "bytes": 1047600,
+    "sha256": "e25d62fa87390738d9955b35b6963c9baa2c1ed7657ec5ce391ef856fc4500ee"
+  },
+  "passta-blue-closing-pair/counts.csv": {
+    "bytes": 153,
+    "sha256": "9a3636c7ade3f502cdb5aa129cfab92598a9e711d6888495bc14205610c8cb84"
+  },
+  "durlach-closing-pair/native-query-map.png": {
+    "bytes": 2398694,
+    "sha256": "45d35c6a0b7622295428b2ea839fb63a5da891614dd52905b525251fe1bb8428"
+  },
+  "durlach-closing-pair/counts.csv": {
+    "bytes": 152,
+    "sha256": "3022c82b695480a056e582449d1c6ff87eb919c759cdba283e01b01eda435a6d"
+  },
+  "passta-lunch-closing-pair/native-query-map.png": {
+    "bytes": 837693,
+    "sha256": "4988b90571471c27e339ba8b664f5fe0c0d5c56d9e3b16a60104d0331025a059"
+  },
+  "passta-lunch-closing-pair/counts.csv": {
+    "bytes": 153,
+    "sha256": "b4deae3fcc502d8f4560b5896f764111fa8711fa888336c7015d9fb9d5bcc755"
+  },
+  "passta-blue-before-links.csv": {
+    "bytes": 236,
+    "sha256": "0e862e36a8750b0cbe2fe52158b3e63ac7ad8376718433c377ca105308fdd1bf"
+  }
+}

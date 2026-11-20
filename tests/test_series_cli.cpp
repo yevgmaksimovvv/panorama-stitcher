@@ -4,6 +4,7 @@
 #include <chrono>
 #include <filesystem>
 #include <fstream>
+#include <functional>
 #include <iostream>
 #include <sstream>
 #include <stdexcept>
@@ -18,11 +19,23 @@ std::string read(const std::filesystem::path &p) {
         throw std::runtime_error("Missing CLI evidence");
     return {std::istreambuf_iterator<char>(in), {}};
 }
-int run(const std::vector<std::string> &args, std::string &error) {
+int run(const std::vector<std::string> &args, std::string &error,
+        const std::function<void(std::string_view)> &progress = {}) {
     std::vector<std::string_view> views;
     for (const auto &s : args)
         views.push_back(s);
-    std::ostringstream out, err;
+    struct ProgressBuffer : std::stringbuf {
+        const std::function<void(std::string_view)> &callback;
+        explicit ProgressBuffer(const std::function<void(std::string_view)> &callback) : callback(callback) {}
+        int sync() override {
+            if (callback)
+                callback(view());
+            str(std::string{});
+            return 0;
+        }
+    } buffer(progress);
+    std::ostream out(&buffer);
+    std::ostringstream err;
     const int code = panorama::run_align_series(views, out, err);
     error = err.str();
     return code;
@@ -71,6 +84,55 @@ int main(int argc, char **argv) {
         unsupported.insert(unsupported.end(), {"--scene-geometry-review","--compose"});
         require(run(unsupported,error)==2 && !fs::exists(root/"scene-compose"),
                 "Unimplemented exact parametric composition silently used an H-only fallback");
+        auto loop = args_for(root / "loop-flat");
+        loop.insert(loop.end(), {"--attempts", "0", "--rotation-loop-review"});
+        require(run(loop,error)==0 &&
+                    verification::json_root_flag(read(root/"loop-flat/pipeline-state.json"),"rotation_loop_review_requested") &&
+                    !verification::json_root_flag(read(root/"loop-flat/pipeline-state.json"),"rotation_loop_supported") &&
+                    !verification::json_root_flag(read(root/"loop-flat/rotation-loop/metrics.json"),"camera_native_audit_performed"),
+                "Ordered loop mode claimed geometry on a flat series");
+        loop[1] = (root / "loop-fixed-flat").string();
+        loop.insert(loop.end(), {"--loop-optics", "pinhole", "--loop-spherical-review",
+                                 "--loop-refine-anchors", "--loop-weight-working-anchors"});
+        require(run(loop, error) == 0 &&
+                    read(root / "loop-fixed-flat/rotation-loop/metrics.json").find("\"optics_policy\":\"pinhole\"") !=
+                        std::string::npos,
+                "Explicit loop optics was lost");
+        require(!verification::json_root_flag(
+                    read(root / "loop-fixed-flat/rotation-loop/spherical-review/metrics.json"), "candidate_rendered") &&
+                    !fs::exists(root / "loop-fixed-flat/rotation-loop/spherical-review/candidate-rgba.png"),
+                "Flat inputs produced a spherical candidate without cameras");
+        const auto large_input = root / "input/large-flat.png";
+        panorama::write_rgb_png(large_input, {3200, 2600, std::vector<std::uint8_t>(3200 * 2600 * 3, 137)});
+        auto large = args_for(root / "large-flat");
+        large[2] = large_input.string();
+        large.insert(large.end(), {"--attempts", "0"});
+        require(run(large, error) == 2 && !fs::exists(root / "large-flat"),
+                "Regular CLI silently accepted an input over its matching budget");
+        large.push_back("--scene-geometry-review");
+        require(run(large, error) == 0, "Scene CLI rejected a large original within its RGB budget");
+        const auto large_state = read(root / "large-flat/pipeline-state.json");
+        require(verification::json_root_flag(large_state, "reduced_matching_grid") &&
+                    verification::json_root_flag(large_state, "scene_geometry_review_completed") &&
+                    !verification::json_root_flag(large_state, "geometry_supported") &&
+                    !verification::json_root_flag(large_state, "panorama_permitted") &&
+                    read(root / "large-flat/source-grids.csv").find("\n0,3200,2600,") != std::string::npos &&
+                    fs::exists(root / "large-flat/working-geometry/geometry.json"),
+                "CLI lost original dimensions, coarse grid or native refusal");
+        large[1] = (root / "changed-original").string();
+        bool changed = false;
+        const auto replacement = root / "input/replacement.png";
+        panorama::write_rgb_png(replacement, {3200, 2600, std::vector<std::uint8_t>(3200 * 2600 * 3, 138)});
+        const auto change_during_matching = [&](std::string_view message) {
+            if (!changed && message.starts_with("pairs ")) {
+                fs::rename(replacement, large_input);
+                changed = true;
+            }
+        };
+        require(run(large, error, change_during_matching) == 2 && changed &&
+                    error.find("Original RGB changed") != std::string::npos &&
+                    !fs::exists(root / "changed-original/pipeline-state.json"),
+                "CLI accepted pixels different from those used to prepare the working grid");
         auto division = args_for(root / "division-flat");
         division.insert(division.end(), {"--attempts", "0", "--rotation-camera-division"});
         require(run(division, error) == 0 &&

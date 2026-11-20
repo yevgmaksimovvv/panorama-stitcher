@@ -1,0 +1,73 @@
+{
+  "frames": 9,
+  "original_size": [
+    2560,
+    1920
+  ],
+  "original_JPEG_hashes_verified": 25,
+  "working_size": [
+    1154,
+    866
+  ],
+  "coarse_training_matches": 380,
+  "original_training_patch_attempts": 6912,
+  "additional_accepted_fitting_matches": 405,
+  "expanded_training_matches": 785,
+  "training_cohort_byte_equal_auto_and_fixed": true,
+  "closing_pair_rows_used_in_fitting": 0,
+  "auto_qualified_folds_per_family": 2,
+  "auto_folds_per_family": 3,
+  "auto_decision": {
+    "status": "refused_camera_model_validation_support",
+    "closed_loop_supported": false,
+    "first_last_pair_excluded_from_camera_fitting": true,
+    "closing_pair_supported": false,
+    "camera_native_audit_performed": false,
+    "training_matches": 785,
+    "winding": 0,
+    "supported_neighbours": 0,
+    "horizon_samples": 0,
+    "horizon_covered": 0,
+    "panorama_permitted": false
+  },
+  "fixed_decision": {
+    "status": "refused_new_physical_hypothesis_absolute_original_rgb_or_visibility",
+    "optics_policy": "pinhole",
+    "closed_loop_supported": false,
+    "first_last_pair_excluded_from_camera_fitting": true,
+    "closing_pair_supported": false,
+    "camera_native_audit_performed": true,
+    "training_matches": 785,
+    "winding": 1,
+    "supported_neighbours": 0,
+    "horizon_samples": 4096,
+    "horizon_covered": 4096,
+    "panorama_permitted": false
+  },
+  "fixed_closure": {
+    "pair": "0",
+    "first": "0",
+    "second": "8",
+    "required": "1",
+    "assessable": "1",
+    "supported": "0",
+    "planned": "864",
+    "eligible": "209",
+    "matched": "1",
+    "match_fraction": "0.0047846889952153108",
+    "median_drift": "1.693773559871893",
+    "p95_drift": "1.693773559871893",
+    "drift_exceeded": "0",
+    "largest_failure_cluster": "105",
+    "hull_first": "0",
+    "hull_second": "0",
+    "reasons": "insufficient_native_two_way_matches|unexplained_native_texture|native_median_drift|native_support_not_spread|native_failure_cluster"
+  },
+  "fixed_required_pairs_supported": 0,
+  "fixed_planned_RGB_queries": 7776,
+  "release_tests_passed": 15,
+  "asan_ubsan_tests_passed": 4,
+  "fixed_optics_cli_retested_under_asan_ubsan": true,
+  "build_testing_off": "passed",
+  "freed_generated_bytes": 339441174
+}

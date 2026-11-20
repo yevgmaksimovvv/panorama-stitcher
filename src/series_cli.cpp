@@ -7,7 +7,11 @@
 #include "panorama/native_image_geometry_io.hpp"
 #include "panorama/series_area_borders.hpp"
 #include "panorama/rotation_camera_io.hpp"
+#include "panorama/rotation_loop.hpp"
+#include "panorama/spherical_composition.hpp"
 #include "panorama/scene_geometry_io.hpp"
+#include "panorama/native_geometry.hpp"
+#include "panorama/resampling.hpp"
 #include <algorithm>
 #include <charconv>
 #include <cmath>
@@ -32,6 +36,18 @@ void usage(std::ostream &out) {
         << "Own C++ RGB-only pair matching, graph and guarded geometry updates. No reference files or pretrained "
            "models.\n"
         << "OUTPUT_DIR must be new or empty. PNG/JPEG sRGB8, <=8M pixels each / <=32M total.\n"
+        << "--scene-geometry-review also accepts originals <=16M pixels each / <=96M total. "
+           "Above the regular limits, matching uses <=1M pixels per frame and RGB audit uses the originals.\n"
+        << "--rotation-loop-review accepts the same source sizes and requires capture order. "
+           "The first/last pair is measured on original RGB and excluded from camera fitting. "
+           "Use --loop-optics auto|pinhole|division to declare the optical model policy.\n"
+        << "--loop-fit-closure jointly refines the closed graph with reserved audit centres. "
+           "This separate experiment requires fixed pinhole or division loop optics.\n"
+        << "--loop-shared-focal fits a common normalized focal length for a fixed-zoom sequence.\n"
+        << "--loop-shared-division fits one normalized distortion coefficient for fixed loop optics in division mode.\n"
+        << "--loop-refine-anchors remeasures working descriptor anchors on reserved original-RGB fitting points.\n"
+        << "--loop-weight-working-anchors scales remaining working-grid precisions to original-pixel units.\n"
+        << "--loop-spherical-review writes a periodic 2:1 composition diagnostic for the bound loop cameras.\n"
         << "Default source features: exact Harris ANMS (9/10) and our 128-component gradient descriptor. "
            "--legacy-features restores strongest-response selection and intensity patches for comparison.\n"
         << "Diagnostic geometry only: no final panorama, spherical coverage or calibrated series reliability.\n"
@@ -97,6 +113,14 @@ int panorama::run_align_series(std::span<const std::string_view> args, std::ostr
         bool area_borders_enabled = false;
         bool camera_review_enabled = false;
         bool scene_review_enabled = false;
+        bool loop_review_enabled = false;
+        bool loop_spherical_review = false;
+        bool loop_fit_closure = false;
+        bool loop_shared_focal = false;
+        bool loop_shared_division = false;
+        bool loop_refine_anchors = false;
+        bool loop_weight_working = false;
+        std::string_view loop_optics = "auto";
         bool automatic_camera_model = true;
         RotationCameraBundleConfig camera_bundle_config;
         SeriesMeshRegistrationConfig native_config;
@@ -110,6 +134,24 @@ int panorama::run_align_series(std::span<const std::string_view> args, std::ostr
                 camera_review_enabled = true;
             } else if (option == "--scene-geometry-review") {
                 scene_review_enabled = true;
+            } else if (option == "--rotation-loop-review") {
+                loop_review_enabled = true;
+            } else if (option == "--loop-spherical-review") {
+                loop_spherical_review = true;
+            } else if (option == "--loop-fit-closure") {
+                loop_fit_closure = true;
+            } else if (option == "--loop-shared-focal") {
+                loop_shared_focal = true;
+            } else if (option == "--loop-shared-division") {
+                loop_shared_division = true;
+            } else if (option == "--loop-refine-anchors") {
+                loop_refine_anchors = true;
+            } else if (option == "--loop-weight-working-anchors") {
+                loop_weight_working = true;
+            } else if (option == "--loop-optics") {
+                if (++i == args.size() || (args[i] != "auto" && args[i] != "pinhole" && args[i] != "division"))
+                    throw std::invalid_argument("Loop optics must be auto, pinhole or division");
+                loop_optics = args[i];
             } else if (option == "--rotation-camera-division") {
                 camera_review_enabled = true;
                 automatic_camera_model = false;
@@ -214,6 +256,23 @@ int panorama::run_align_series(std::span<const std::string_view> args, std::ostr
         validate_series_pipeline_config(config);
         if(scene_review_enabled&&(composition_enabled||native_mesh_enabled||camera_review_enabled||photometry_enabled))
             throw std::invalid_argument("Scene geometry diagnostics must run separately; exact parametric colour/seam composition is not integrated yet");
+        if (loop_review_enabled && (scene_review_enabled || camera_review_enabled || native_mesh_enabled ||
+                                    photometry_enabled || composition_enabled))
+            throw std::invalid_argument("Ordered rotation loop review must run separately");
+        if (loop_optics != "auto" && !loop_review_enabled)
+            throw std::invalid_argument("Fixed loop optics requires ordered rotation loop review");
+        if (loop_fit_closure && (!loop_review_enabled || loop_optics == "auto"))
+            throw std::invalid_argument("Closing-edge fitting requires ordered loop review and fixed optics");
+        if (loop_shared_focal && !loop_review_enabled)
+            throw std::invalid_argument("Shared loop focal length requires ordered loop review");
+        if (loop_spherical_review && !loop_review_enabled)
+            throw std::invalid_argument("Spherical composition review requires ordered loop review");
+        if (loop_shared_division && (!loop_review_enabled || loop_optics != "division"))
+            throw std::invalid_argument("Shared loop distortion requires ordered loop review and division optics");
+        if (loop_refine_anchors && !loop_review_enabled)
+            throw std::invalid_argument("Original descriptor anchor refinement requires ordered loop review");
+        if (loop_weight_working && !loop_review_enabled)
+            throw std::invalid_argument("Working anchor weights require ordered loop review");
         validate_series_composition_config(composition_config);
         validate_series_mesh_registration_config(native_config);
         if (native_mesh_enabled && colour_config.sampling_geometry == SeriesPhotometryGeometry::direct_pairs)
@@ -238,21 +297,67 @@ int panorama::run_align_series(std::span<const std::string_view> args, std::ostr
             paths.push_back(path);
         }
         std::vector<RgbImage> images;
+        std::vector<RgbImage> originals;
+        std::vector<NativePixelGrid> grids;
+        std::vector<std::uint64_t> original_fingerprints;
+        constexpr std::size_t regular_per_image = 8'000'000, regular_total = 32'000'000;
+        constexpr std::size_t native_per_image = 16'000'000, native_total = 96'000'000;
+        const bool native_input = scene_review_enabled || loop_review_enabled;
         std::size_t total = 0;
+        bool reduced_working_grid = false;
         for (const auto &path : paths) {
-            images.push_back(read_rgb8(path, 8000000));
-            total += checked_area(images.back().width, images.back().height);
-            if (total > 32000000)
+            auto image = read_rgb8(path, native_input ? native_per_image : regular_per_image);
+            const auto area = checked_area(image.width, image.height);
+            if (area > (native_input ? native_total : regular_total) - total)
                 throw std::invalid_argument("Series total image budget exceeded");
+            total += area;
+            reduced_working_grid |= area > regular_per_image || total > regular_total;
+            images.push_back(std::move(image));
+        }
+        if (reduced_working_grid) {
+            originals = std::move(images);
+            for (std::size_t i = 0; i < originals.size(); ++i) {
+                const auto &original = originals[i];
+                auto working = prepare_working_rgb(original);
+                grids.push_back({{original.width, original.height}, {working.image.width, working.image.height}});
+                original_fingerprints.push_back(rgb8_fingerprint(original));
+                out << "scene_source F" << i << " original " << original.width << 'x' << original.height
+                    << " matching " << working.image.width << 'x' << working.image.height << '\n';
+                images.push_back(std::move(working.image));
+            }
+            // Matching retains many dense work buffers. Release original RGB
+            // before it starts and bind the subsequent decode to these pixels.
+            originals.clear();
+            out.flush();
         }
         fs::create_directories(target);
-        const auto result = align_series(images, config, [&](const SeriesPipelineProgress &p) {
+        const auto result = loop_review_enabled ? SeriesPipelineResult{} :
+            align_series(images, config, [&](const SeriesPipelineProgress &p) {
             out << p.phase << ' ' << p.completed << '/' << p.total << ' ' << p.strategy << ' ' << p.status;
             if (p.phase == "pairs")
                 out << " F" << p.source << " -> F" << p.target;
             out << '\n';
             out.flush();
         });
+        std::optional<RotationLoopTraining> loop_training;
+        std::vector<PointPair> closure_candidates;
+        if (loop_review_enabled) {
+            loop_training = match_rotation_loop(images, config.pairs, [&](auto done, auto count) {
+                out << "loop_adjacent_pairs " << done << '/' << count << '\n';
+                out.flush();
+            });
+            if (loop_fit_closure && std::ranges::count(loop_training->adjacent_inliers, std::size_t{0}) <= 1)
+                closure_candidates = match_rotation_closure(images.front(), images.back(), config.pairs.base);
+        }
+        if (reduced_working_grid) {
+            for (std::size_t i = 0; i < paths.size(); ++i) {
+                auto image = read_rgb8(paths[i], native_per_image);
+                if (image.width != grids[i].original.width || image.height != grids[i].original.height ||
+                    rgb8_fingerprint(image) != original_fingerprints[i])
+                    throw std::runtime_error("Original RGB changed after matching-grid preparation");
+                originals.push_back(std::move(image));
+            }
+        }
         std::optional<SeriesMeshRegistration> native;
         auto render_geometry = result;
         if (native_mesh_enabled) {
@@ -321,25 +426,240 @@ int panorama::run_align_series(std::span<const std::string_view> args, std::ostr
             }
         }
         std::optional<SceneGeometryReview> scene_review;
+        const auto &scene_images = reduced_working_grid ? originals : images;
+        std::vector<Homography> to_original;
+        for (const auto &grid : grids)
+            to_original.push_back(working_to_native_grid(grid));
+        const auto points_on_originals = [&](auto a, auto b, const PointPair &p) {
+            const auto left = project(to_original.at(a), p.left);
+            const auto right = project(to_original.at(b), p.right);
+            if (!left || !right)
+                throw std::logic_error("Could not lift working point pair to the originals");
+            return PointPair{*left, *right};
+        };
+        std::optional<RotationCameraImageReview> loop_cameras;
+        std::optional<RotationClosureTraining> closure_training;
+        std::vector<RotationAnchorWeight> loop_working_weights;
+        bool loop_seed_uses_closure = false;
+        RotationLoopEvidence loop_evidence;
+        if (loop_training) {
+            auto &training = *loop_training;
+            auto seed = training.open_chain;
+            if (loop_fit_closure && std::ranges::count(training.adjacent_inliers, std::size_t{0}) <= 1) {
+                const auto grid = [&](std::size_t f) -> NativePixelGrid {
+                    if (reduced_working_grid)
+                        return grids[f];
+                    const SeriesFrame size{scene_images[f].width, scene_images[f].height};
+                    return {size, size};
+                };
+                closure_training = prepare_rotation_closure(scene_images, {grid(0), grid(images.size() - 1)},
+                                                            closure_candidates, config.pairs.base.geometry);
+                out << "loop_closure_training " << closure_training->matches.size() << " / "
+                    << closure_training->descriptor_matches << " descriptor candidates\n";
+                if (seed.empty() && closure_training->first_to_last_working) {
+                    seed = seed_rotation_loop_with_closure(training, *closure_training->first_to_last_working);
+                    loop_seed_uses_closure = !seed.empty();
+                    if (loop_seed_uses_closure)
+                        out << "loop_seed_connected_by_closing_edge\n";
+                }
+                out.flush();
+            }
+            if (!seed.empty() && (!loop_fit_closure || (closure_training && !closure_training->matches.empty()))) {
+                if (reduced_working_grid) {
+                    seed = lift_native_coordinates(grids, seed).poses;
+                    for (auto &match : training.matches)
+                        match.points = points_on_originals(match.source, match.target, match.points);
+                }
+                const std::array seeds{seed};
+                const auto progress = [&](auto done, auto count) {
+                    out << "loop_native_rgb " << done << '/' << count << '\n';
+                    out.flush();
+                };
+                add_rotation_loop_patches(training, scene_images, [&](auto done, auto count) {
+                    out << "loop_training_patches " << done << '/' << count << '\n';
+                    out.flush();
+                }, seed);
+                if (loop_refine_anchors) {
+                    refine_rotation_loop_anchors(training, scene_images, seed);
+                    out << "loop_anchors_refined " << std::ranges::count_if(training.anchor_updates,
+                        [](const RotationAnchorUpdate &row){return row.used;}) << '/'
+                        << training.anchor_updates.size() << '\n';
+                }
+                if (closure_training)
+                    training.matches.insert(training.matches.end(), closure_training->matches.begin(),
+                                            closure_training->matches.end());
+                if (loop_weight_working && reduced_working_grid) {
+                    loop_working_weights=weight_working_rotation_anchors(training,grids,
+                        closure_training?closure_training->matches.size():0,
+                        closure_training?closure_training->seed_inliers:0);
+                    out << "loop_working_weights_scaled " << loop_working_weights.size() << '\n';
+                }
+                out << "loop_camera_training " << training.matches.size()
+                    << (loop_fit_closure ? " / closure audit centres reserved\n" : " / first-last pair withheld\n");
+                out.flush();
+                RotationCameraBundleConfig loop_model;
+                loop_model.refine_division_lenses = loop_optics == "division";
+                loop_model.shared_normalized_focal = loop_shared_focal;
+                loop_model.shared_division_coefficient = loop_shared_division;
+                loop_cameras = review_rotation_camera_hypotheses(scene_images, seeds, seed,
+                    training.pairs, training.matches, 0, progress, loop_model, loop_optics == "auto");
+                loop_evidence = assess_rotation_loop(*loop_cameras);
+            }
+        }
         if(scene_review_enabled) {
-            const auto matches=collect_series_fit_matches(result.initial);
+            auto matches=collect_series_fit_matches(result.initial);
             if(!matches.empty()&&result.diagnostic_poses.size()==images.size()) {
                 std::vector<std::vector<Homography>> seeds;
                 if(result.geometry_supported)seeds.push_back(result.diagnostic_poses);
                 else for(const auto &h:result.initial.graph.hypotheses)seeds.push_back(h.to_reference);
                 if(!seeds.empty()) {
                     std::vector<NativeGeometryPair> pairs;for(const auto &e:result.initial.edges)pairs.push_back({std::min(e.source,e.target),std::max(e.source,e.target),e.mandatory_pair_gates_passed});
-                    scene_review=review_scene_geometry(images,seeds,result.diagnostic_poses,pairs,matches,result.initial.graph.reference,
-                        [&](auto done,auto total){out<<"scene_native_rgb "<<done<<'/'<<total<<'\n';out.flush();},result.initial.edges);
+                    const auto progress = [&](auto done, auto count) {
+                        out << "scene_native_rgb " << done << '/' << count << '\n';
+                        out.flush();
+                    };
+                    const auto reference = result.initial.graph.reference;
+                    if (reduced_working_grid) {
+                        for (auto &seed : seeds)
+                            seed = lift_native_coordinates(grids, seed, {}, reference).poses;
+                        const auto sampling = lift_native_coordinates(grids, result.diagnostic_poses, {}, reference);
+                        for (auto &match : matches)
+                            match.points = points_on_originals(match.source, match.target, match.points);
+                        auto edges = result.initial.edges;
+                        for (auto &edge : edges) {
+                            edge.model.reset(); // Working model belongs to the coarse diagnostic.
+                            for (auto &claim : edge.claims)
+                                claim.points = points_on_originals(edge.source, edge.target, claim.points);
+                        }
+                        scene_review = review_scene_geometry(scene_images, seeds, sampling.poses, pairs, matches,
+                                                             reference, progress, edges);
+                    } else {
+                        scene_review = review_scene_geometry(scene_images, seeds, result.diagnostic_poses, pairs,
+                                                             matches, reference, progress, result.initial.edges);
+                    }
                 }
             }
         }
         if (!fs::is_empty(target))
             throw std::runtime_error("Series output changed during processing; no files overwritten");
-        write_series_geometry(target, images, names, result, config);
+        if (!loop_training)
+            write_series_geometry(reduced_working_grid ? target / "working-geometry" : target, images, names, result, config);
+        if (reduced_working_grid) {
+            std::ofstream source_grids(target / "source-grids.csv");
+            source_grids << std::setprecision(17)
+                         << "frame,original_width,original_height,original_rgb8_fingerprint,"
+                            "working_width,working_height,original_to_working_sx,original_to_working_sy,"
+                            "original_to_working_tx,original_to_working_ty\n";
+            for (std::size_t f = 0; f < grids.size(); ++f) {
+                const auto &g = grids[f];
+                const auto h = native_to_working_grid(g);
+                source_grids << f << ',' << g.original.width << ',' << g.original.height << ','
+                             << original_fingerprints[f] << ',' << g.working.width << ',' << g.working.height
+                             << ',' << h[0] << ',' << h[4] << ',' << h[2] << ',' << h[5] << '\n';
+            }
+            source_grids.close();
+            if (!source_grids)
+                throw std::runtime_error("Cannot write original and working source grids");
+        }
         if(scene_review_enabled) {
-            if(scene_review){write_scene_geometry_review(target/"scene-geometry",images,*scene_review);out<<"Scene geometry review: "<<scene_review->status<<"; publication not upgraded.\n";}
+            if(scene_review){write_scene_geometry_review(target/"scene-geometry",scene_images,*scene_review);out<<"Scene geometry review: "<<scene_review->status<<"; publication not upgraded.\n";}
             else{fs::create_directories(target/"scene-geometry");std::ofstream meta(target/"scene-geometry/metrics.json");meta<<"{\"completed\":true,\"status\":\"refused_initial_image_geometry\",\"native_image_supported\":false,\"publication_permitted\":false}\n";meta.close();if(!meta)throw std::runtime_error("Cannot write scene geometry refusal");}
+        }
+        if (loop_training) {
+            const auto folder = target / "rotation-loop";
+            fs::create_directory(folder);
+            if (loop_cameras)
+                write_rotation_camera_review(folder / "cameras", scene_images, *loop_cameras);
+            if (loop_spherical_review)
+                write_spherical_loop_review(folder / "spherical-review", scene_images,
+                                            loop_cameras ? &*loop_cameras : nullptr);
+            std::ofstream edges(folder / "links.csv"), review(folder / "metrics.json");
+            edges << "first,second,training_inliers,pair_geometry_accepted,held_out\n";
+            for (std::size_t i = 0; i < loop_training->adjacent_inliers.size(); ++i)
+                edges << i << ',' << i + 1 << ',' << loop_training->adjacent_inliers[i] << ','
+                      << loop_training->adjacent_pair_geometry_accepted[i] << ",0\n";
+            const auto closing_matches = closure_training ? closure_training->matches.size() : 0;
+            edges << "0," << images.size() - 1 << ',' << closing_matches << ','
+                  << bool(closing_matches) << ',' << !closing_matches << "\n";
+            std::ofstream patches(folder / "training-patches.csv");
+            patches << std::setprecision(17)
+                    << "source,target,cell,sx,sy,tx,ty,match_valid,used,distance,roundtrip,status\n";
+            const auto write_patches = [&](std::span<const RotationLoopPatchAttempt> attempts) {
+                for (const auto &attempt : attempts) {
+                    const auto &o = attempt.observation;
+                    patches << o.source << ',' << o.target << ',' << o.cell << ',' << o.source_point.x << ','
+                            << o.source_point.y << ',' << o.matched.x << ',' << o.matched.y << ','
+                            << o.match_valid << ',' << attempt.used << ',' << o.best_distance << ','
+                            << o.roundtrip << ',' << o.status << '\n';
+                }
+            };
+            write_patches(loop_training->patch_attempts);
+            if (closure_training)
+                write_patches(closure_training->patch_attempts);
+            if (loop_refine_anchors) {
+                std::ofstream anchors(folder/"anchor-updates.csv");
+                anchors << std::setprecision(17)
+                        << "row,old_x,old_y,measured_x,measured_y,patch_distance,roundtrip,used,status\n";
+                for (const auto &a : loop_training->anchor_updates)
+                    anchors << a.row << ',' << a.old_target.x << ',' << a.old_target.y << ','
+                            << a.measured_target.x << ',' << a.measured_target.y << ','
+                            << a.patch_distance << ',' << a.roundtrip << ',' << a.used << ',' << a.status << '\n';
+                anchors.close();
+                if (!anchors)
+                    throw std::runtime_error("Cannot write original descriptor anchor evidence");
+            }
+            if (loop_weight_working) {
+                std::ofstream weights(folder/"working-anchor-weights.csv");
+                weights << std::setprecision(17) << "row,precision_multiplier\n";
+                for (const auto &a : loop_working_weights)
+                    weights << a.row << ',' << a.multiplier << '\n';
+                weights.close();
+                if (!weights)
+                    throw std::runtime_error("Cannot write working-pixel uncertainty evidence");
+            }
+            const auto status = closure_training && !closing_matches ? "refused_missing_reserved_closure_matches" :
+                !loop_cameras ? "refused_missing_open_chain_proposal" :
+                loop_evidence.supported ? "ordered_rotation_loop_supported" :
+                loop_cameras->image_supported ? "refused_horizon_or_winding" : loop_cameras->status;
+            review << std::boolalpha << "{\"status\":\"" << status
+                   << "\",\"optics_policy\":\"" << loop_optics
+                   << "\",\"closed_loop_supported\":" << loop_evidence.supported
+                   << ",\"closure_fit_requested\":" << loop_fit_closure
+                   << ",\"shared_normalized_focal\":" << loop_shared_focal
+                   << ",\"shared_division_coefficient\":" << loop_shared_division
+                   << ",\"seed_used_closing_edge\":" << loop_seed_uses_closure
+                   << ",\"first_last_pair_excluded_from_camera_fitting\":" << !closing_matches
+                   << ",\"closure_fitting_matches\":" << closing_matches
+                   << ",\"closing_pair_supported\":" << loop_evidence.closing_pair_supported
+                   << ",\"camera_native_audit_performed\":" << (loop_cameras && loop_cameras->native.processing_completed)
+                   << ",\"training_matches\":" << loop_training->matches.size()
+                   << ",\"native_anchor_refinement_requested\":" << loop_refine_anchors
+                   << ",\"native_anchor_rows\":" << loop_training->anchor_updates.size()
+                   << ",\"native_anchor_updates\":" << std::ranges::count_if(loop_training->anchor_updates,
+                        [](const RotationAnchorUpdate &row){return row.used;})
+                   << ",\"working_anchor_weighting_requested\":" << loop_weight_working
+                   << ",\"working_anchor_weights_scaled\":" << loop_working_weights.size()
+                   << ",\"winding\":" << loop_evidence.winding
+                   << ",\"supported_neighbours\":" << loop_evidence.supported_neighbours
+                   << ",\"horizon_samples\":" << loop_evidence.horizon_samples
+                   << ",\"horizon_covered\":" << loop_evidence.horizon_covered
+                   << ",\"horizon_continuously_covered\":" << loop_evidence.horizon_continuously_covered
+                   << ",\"horizon_empty_segments\":" << loop_evidence.horizon_empty_segments
+                   << ",\"horizon_unproved_segments\":" << loop_evidence.horizon_unproved_segments;
+            if (closure_training)
+                review << ",\"closure_descriptor_matches\":" << closure_training->descriptor_matches
+                       << ",\"closure_matches_in_reserved_neighbourhoods\":" << closure_training->reserved_matches
+                       << ",\"closure_descriptor_inliers\":" << closure_training->seed_inliers
+                       << ",\"closure_reserved_first_centres\":" << closure_training->reserved_first_centres
+                       << ",\"closure_reserved_last_centres\":" << closure_training->reserved_last_centres
+                       << ",\"closure_reserved_radius_px\":" << closure_training->reserved_radius;
+            review << ",\"panorama_permitted\":false}\n";
+            edges.close();
+            patches.close();
+            review.close();
+            if (!edges || !patches || !review)
+                throw std::runtime_error("Cannot write ordered loop evidence");
+            out << "Ordered rotation loop: " << status << '\n';
         }
         if (camera_review) {
             write_rotation_camera_review(target / "rotation-camera-review", images, *camera_review);
@@ -542,18 +862,27 @@ int panorama::run_align_series(std::span<const std::string_view> args, std::ostr
         // decision. Commit this marker only after every requested writer has
         // finished, so an interrupted run is never reported as completed.
         {
+            const auto scene_source_map = !scene_review ? "none" :
+                scene_review->rotation && !selected_rotation_cameras(*scene_review->rotation).empty() ? "rotation_camera" :
+                !scene_review->native.source_meshes.empty() ? "local_source_mesh" :
+                scene_review->projective ? "projective_lens" : "none";
             const auto pending = target / "pipeline-state.partial.json";
             std::ofstream state(pending);
             state << std::boolalpha << "{\"schema_version\":1,\"processing_completed\":true"
                   << ",\"frames\":" << images.size()
+                  << ",\"reduced_matching_grid\":" << reduced_working_grid
                   << ",\"initial_geometry_supported\":" << result.geometry_supported
                   << ",\"native_geometry_requested\":" << native_mesh_enabled
                   << ",\"native_geometry_supported\":";
             if (native) state << native->geometry_supported; else state << "null";
             state << ",\"selected_geometry_model\":\""
-                  << (native && native->uses_source_mesh ? "source_mesh" :
+                  << (loop_review_enabled ? loop_cameras && loop_cameras->model.available ? "rotation_camera" : "none" :
+                      reduced_working_grid ? scene_source_map : native && native->uses_source_mesh ? "source_mesh" :
                       native && native->global_refinement_adopted ? "refined_homographies" : "global_homographies")
-                  << "\",\"geometry_supported\":" << render_geometry.geometry_supported
+                  << "\",\"geometry_supported\":"
+                  << (loop_review_enabled ? loop_evidence.supported :
+                      reduced_working_grid ? (scene_review && scene_review->image_supported)
+                                           : render_geometry.geometry_supported)
                   << ",\"photometry_requested\":" << photometry_enabled
                   << ",\"photometry_supported\":";
             if (colour) state << colour->supported; else state << "null";
@@ -569,12 +898,13 @@ int panorama::run_align_series(std::span<const std::string_view> args, std::ostr
                   << ",\"native_area_review_status\":\"" << area_review_status << '"'
                   << ",\"rotation_camera_review_requested\":" << camera_review_enabled
                   << ",\"scene_geometry_review_requested\":" << scene_review_enabled
+                  << ",\"rotation_loop_review_requested\":" << loop_review_enabled
+                  << ",\"rotation_loop_supported\":" << loop_evidence.supported
                   << ",\"scene_geometry_review_completed\":" << (scene_review_enabled&&(!scene_review||scene_review->completed))
                   << ",\"scene_geometry_native_image_supported\":" << (scene_review&&scene_review->image_supported)
                   << ",\"scene_geometry_local_refinement_attempted\":" << (scene_review&&bool(scene_review->local_refinement))
                   << ",\"scene_geometry_local_refinement_adopted\":" << (scene_review&&scene_review->local_adopted)
-                  << ",\"scene_geometry_selected_source_map\":\"" << (!scene_review?"none":scene_review->rotation?"rotation_camera":
-                      !scene_review->native.source_meshes.empty()?"local_source_mesh":scene_review->projective?"projective_lens":"none") << '"'
+                  << ",\"scene_geometry_selected_source_map\":\"" << scene_source_map << '"'
                   << ",\"rotation_camera_division_requested\":" << camera_bundle_config.refine_division_lenses
                   << ",\"rotation_camera_automatic_model_requested\":" << (camera_review_enabled && automatic_camera_model)
                   << ",\"rotation_camera_review_completed\":" << (camera_review&&camera_review->completed)
@@ -587,8 +917,9 @@ int panorama::run_align_series(std::span<const std::string_view> args, std::ostr
             if (!state) throw std::runtime_error("Cannot commit final pipeline decision");
             fs::rename(pending, target / "pipeline-state.json");
         }
-        out << "Series geometry: " << result.status << "; diagnostics in " << target.string()
-            << "; spherical panorama and independent-scene validation are not completed by this command.\n";
+        if (!loop_training)
+            out << "Series geometry: " << result.status << "; diagnostics in " << target.string()
+                << "; spherical panorama and independent-scene validation are not completed by this command.\n";
         return 0;
     } catch (const std::exception &e) {
         err << "panorama_align_series: " << e.what() << '\n';

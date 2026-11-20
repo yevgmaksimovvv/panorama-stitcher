@@ -49,6 +49,11 @@ int main(int argc, char **argv) {
         b.shared_normalized_focal = bool(index(r[9]));
         b.refine_division_lenses = bool(index(r[10]));
         b.maximum_division_increment = number(r[11]);
+        if (fs::exists(input / "lens-sharing.csv")) {
+            const auto sharing = csv(input / "lens-sharing.csv", 1);
+            require(sharing.size() == 1 && index(sharing[0][0]) == 1, "Malformed lens sharing policy");
+            b.shared_division_coefficient = true;
+        }
         RotationCameraConfig k;
         const auto &o = optics[0];
         k.intrinsics = static_cast<RotationCameraIntrinsics>(index(o[0]));

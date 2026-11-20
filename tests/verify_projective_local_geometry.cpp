@@ -49,7 +49,10 @@ int main(int argc,char**argv){try{
     const auto native_root=fs::exists(local/"native-audit")?local/"native-audit":root/"native-audit";
     const auto models=csv(global_root/"source-projective-lenses.csv",19),fields=csv(local/"fields.csv",7),
         config=csv(native_root/"config.csv",15),pairs=csv(native_root/"pairs.csv",17);
-    const auto meshes=verification::source_mesh_fixture(local/"meshes");
+    constexpr std::uintmax_t maximum_local_vertex_csv = 15 * 8192 * 96;
+    const auto meshes=verification::source_mesh_fixture(local/"meshes", maximum_local_vertex_csv);
+    for (const auto &mesh : meshes)
+        require(mesh.vertices().size() <= 8192, "Local source mesh exceeded the original vertex budget");
     require(models.size()==meshes.size()&&config.size()==1,"Local geometric source dimensions differ");
     std::vector<Source> sources;std::vector<std::vector<Kernel>> kernels(models.size());
     for(std::size_t f=0;f<models.size();++f){const auto&r=models[f];Source s;s.width=index(r[2]);s.height=index(r[3]);s.beta=number(r[4]);for(unsigned k=0;k<9;++k)s.h[k]=number(r[k+6]);

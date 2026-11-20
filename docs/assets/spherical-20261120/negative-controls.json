@@ -1,0 +1,4 @@
+{
+  "wrong_periodic_neighbour_count": "Decoded RGB, coverage or periodic seam counts disagree",
+  "concealed_risky_transitions": "Saved risk mask suppresses an audited transition"
+}

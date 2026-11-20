@@ -1,0 +1,66 @@
+{
+  "passta-blue-weighted-proof.json": {
+    "bytes": 167,
+    "sha256": "fd0c39402cd4d13034087216d65a59b25f78ea56da14093c9cf2499873ff8ea0"
+  },
+  "passta-blue-weighted-closure/native-query-map.png": {
+    "bytes": 1047463,
+    "sha256": "e2cfac29ff2290b71b5385587adfa170e35c61824d921170e378448cc4c861df"
+  },
+  "passta-blue-weighted-closure/counts.csv": {
+    "bytes": 152,
+    "sha256": "0b28495150a6b49d04b9d79b841b7a2e0decba180b3d85a60d8873cbf6d39f17"
+  },
+  "passta-blue-weighted-anchors-pairs.csv": {
+    "bytes": 3366,
+    "sha256": "c2b7e19978a5b5bb5cc13cbfb6273c6b5f53e6d4410518ee68fd36b2143c9fc8"
+  },
+  "negative-controls.json": {
+    "bytes": 193,
+    "sha256": "8fb3a6e8c1c539639132c2d67116346a68e82055901a0b679adf8db1af2066eb"
+  },
+  "durlach-native-anchors-pairs.csv": {
+    "bytes": 2304,
+    "sha256": "85756fcdb1c0d749de74b352fdca0c2c8c51376b8ca3b461a9a87b15a5c8e7db"
+  },
+  "durlach-unweighted-proof.json": {
+    "bytes": 381,
+    "sha256": "bce6999ada38bc943a5d8296886230d2d91f2eafeff3c83f7d5280afed094d7d"
+  },
+  "durlach-continuous-final-pairs.csv": {
+    "bytes": 2303,
+    "sha256": "8b3a4bd1dd498c17c44d6151ace8f79fe8627833514c88d8b524859c051538f2"
+  },
+  "passta-blue-continuous-final-pairs.csv": {
+    "bytes": 3365,
+    "sha256": "fa417ee0412ddec6afdacdf4bd6f28752a4011cd3e06d11bb217c8c01cb5b065"
+  },
+  "validation.json": {
+    "bytes": 14944,
+    "sha256": "ba932c1adfbca9ff60ce140b38bc217ccbc57ae06a921670b93c474a73d14b2a"
+  },
+  "durlach-weighted-anchors-pairs.csv": {
+    "bytes": 2244,
+    "sha256": "0bb794e7e625ee923725d68e1198cdedcc375ebfbd976d67697a7e1c3252b6ff"
+  },
+  "durlach-weighted-proof.json": {
+    "bytes": 383,
+    "sha256": "c80e80857f381d62cabfdb77765cc601c90b4809765a205285ace2c0a61b9886"
+  },
+  "passta-blue-unweighted-proof.json": {
+    "bytes": 165,
+    "sha256": "fde9586a496b2d66fe56fd766a65518d94e1ce138f474fca4729e4f1344c03b1"
+  },
+  "passta-blue-native-anchors-pairs.csv": {
+    "bytes": 3366,
+    "sha256": "1314dea7adbd00758894042298ad36b308f105464db61fea75ebeaeeb9531dd2"
+  },
+  "durlach-weighted-closure/native-query-map.png": {
+    "bytes": 2403693,
+    "sha256": "6f9dc3bbdc912ba802c3206d4cf0677b828f2f4352e26b65bbe014523b455be5"
+  },
+  "durlach-weighted-closure/counts.csv": {
+    "bytes": 152,
+    "sha256": "c295a4f07991695deaee7cb2638e9d012d4ff8888d71bc2e911f1ff32c08df36"
+  }
+}

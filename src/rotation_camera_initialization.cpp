@@ -16,7 +16,7 @@ initialize_rotation_cameras(std::span<const SeriesFrame> frames,
             (camera_configuration.intrinsics == RotationCameraIntrinsics::shared_normalized_focal))
         throw std::invalid_argument("Invalid bounded camera initialization context");
     for (const auto &frame : frames)
-        if (!frame.width || !frame.height || checked_area(frame.width, frame.height) > 8'000'000)
+        if (!frame.width || !frame.height || checked_area(frame.width, frame.height) > maximum_original_image_pixels)
             throw std::invalid_argument("Invalid camera initialization sensor");
     for (const auto &m : matches) {
         if (m.source >= frames.size() || m.target >= frames.size() || m.source == m.target ||
