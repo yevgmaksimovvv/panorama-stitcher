@@ -2,6 +2,7 @@
 #include "panorama/native_area_fragments.hpp"
 #include "panorama/native_projective_source.hpp"
 #include <algorithm>
+#include <bit>
 #include <cmath>
 #include <limits>
 #include <numeric>
@@ -225,6 +226,94 @@ long double union_area(std::vector<Polygon> polygons, NativeCoverageUnion &resul
     return std::clamp(total, 0.L, 1.L);
 }
 } // namespace
+
+std::optional<NativeSharedAreaWitness> native_shared_area_witness(
+        std::span<const std::reference_wrapper<const ForwardSourceMesh>> meshes,
+        const NativeAreaRegion &region,std::size_t &remaining_work) {
+    if (meshes.empty() || meshes.size()>15 || !region.width || !region.height ||
+        region.width>2 || region.height>2 || !std::isfinite(region.x) || !std::isfinite(region.y))
+        throw std::invalid_argument("Invalid local shared-area query");
+    constexpr std::size_t maximum_pieces=2*NativeCoverageBudget{}.maximum_polygons_per_pixel;
+    using Piece=std::vector<P>;
+    constexpr long double min_x=-.5L,min_y=-.5L;
+    const long double max_x=region.width-.5L,max_y=region.height-.5L;
+    std::vector<Piece> candidates{{{min_x,min_y},{max_x,min_y},{max_x,max_y},{min_x,max_y}}};
+    const auto area=[](const Piece &points) {
+        long double total=0;
+        for (std::size_t i=1;i+1<points.size();++i)
+            total+=cross(sub(points[i],points[0]),sub(points[i+1],points[0]));
+        return total/2;
+    };
+    const auto clip_side=[](const Piece &input,P a,P b) {
+        Piece output;
+        if (input.empty())
+            return output;
+        const auto edge=sub(b,a);
+        auto old=input.back();
+        auto distance=cross(edge,sub(old,a));
+        for (const auto p:input) {
+            const auto next=cross(edge,sub(p,a));
+            if ((distance>=0)!=(next>=0)) {
+                const auto fraction=distance/(distance-next);
+                output.push_back({std::lerp(old.x,p.x,fraction),std::lerp(old.y,p.y,fraction)});
+            }
+            if (next>=0)
+                output.push_back(p);
+            old=p;
+            distance=next;
+        }
+        return output;
+    };
+    const auto local=[&](Point2d point) {
+        return P{static_cast<long double>(point.x)-region.x,static_cast<long double>(point.y)-region.y};
+    };
+    for (const auto &entry:meshes) {
+        const auto &mesh=entry.get();
+        if (!mesh.certificate().injective)
+            throw std::invalid_argument("Shared-area query needs a certified mesh");
+        const auto grid=mesh.domain();
+        const auto vertex=mesh.vertices();
+        std::vector<Piece> next;
+        for (std::size_t y=0;y+1<grid.rows;++y) {
+            for (std::size_t x=0;x+1<grid.columns;++x) {
+                if (!remaining_work)
+                    return {};
+                --remaining_work;
+                const auto p=y*grid.columns+x;
+                const std::array q{local(vertex[p]),local(vertex[p+1]),
+                                   local(vertex[p+grid.columns+1]),local(vertex[p+grid.columns])};
+                const auto xx=std::ranges::minmax(q,{},&P::x), yy=std::ranges::minmax(q,{},&P::y);
+                if (xx.max.x<=min_x || xx.min.x>=max_x || yy.max.y<=min_y || yy.min.y>=max_y)
+                    continue;
+                for (const auto &candidate:candidates) {
+                    if (!remaining_work)
+                        return {};
+                    --remaining_work;
+                    auto piece=candidate;
+                    for (std::size_t side=0;side<q.size() && !piece.empty();++side)
+                        piece=clip_side(piece,q[side],q[(side+1)%q.size()]);
+                    if (area(piece)>0) {
+                        if (next.size()>=maximum_pieces)
+                            return {};
+                        next.push_back(std::move(piece));
+                    }
+                }
+            }
+        }
+        if (next.empty())
+            return {};
+        candidates=std::move(next);
+    }
+    const auto &piece=*std::ranges::max_element(candidates,{},area);
+    P centre{};
+    for (const auto p:piece) {
+        centre.x+=p.x;
+        centre.y+=p.y;
+    }
+    const auto world=Point2d{double(region.x+centre.x/piece.size()),double(region.y+centre.y/piece.size())};
+    return NativeSharedAreaWitness{world,double(area(piece))};
+}
+
 NativeCoverageUnion rasterize_native_coverage_union(std::span<const ForwardSourceMesh> meshes,
                                                     const NativeAreaRegion &r,
                                                     const NativeCoverageBudget &budget) {
@@ -716,5 +805,70 @@ NativeFragmentFusion integrate_native_area_fragments(std::span<const NativeAreaF
             throw std::overflow_error("Native fragment colour integral exceeded finite output range");
     }
     return out;
+}
+std::vector<NativeAreaSubcell> subdivide_native_area_pixel(
+        std::span<const NativeAreaFragment> fragments,std::span<const radiometry::ColourMap> maps,
+        std::span<const std::size_t> priority,double primary_weight,std::size_t scale) {
+    if (fragments.empty() || !scale || scale>128 || !std::has_single_bit(scale) || !std::isfinite(primary_weight) ||
+        primary_weight<0 || primary_weight>1)
+        throw std::invalid_argument("Invalid native subpixel scale or weight");
+    std::vector<Polygon> parents;
+    for (const auto &f:fragments) {
+        Polygon polygon;
+        if (f.pixel!=fragments.front().pixel || f.vertices<3 || f.vertices>f.polygon.size())
+            throw std::invalid_argument("Invalid parent fragment");
+        for (std::size_t i=0;i<f.vertices;++i) {
+            if (!std::isfinite(f.polygon[i].x) || !std::isfinite(f.polygon[i].y) ||
+                std::abs(f.polygon[i].x)>.5+1e-12 || std::abs(f.polygon[i].y)>.5+1e-12)
+                throw std::invalid_argument("Invalid native parent footprint");
+            polygon.push({f.polygon[i].x,f.polygon[i].y});
+        }
+        parents.push_back(polygon);
+    }
+    std::vector<NativeAreaSubcell> result(scale*scale);
+    std::vector<NativeAreaFragment> local;
+    local.reserve(fragments.size());
+    const auto step=1.L/scale;
+    for (std::size_t y=0;y<scale;++y)
+        for (std::size_t x=0;x<scale;++x) {
+            const auto index=y*scale+x;
+            const auto left=x*step-.5L, top=y*step-.5L;
+            local.clear();
+            for (std::size_t i=0;i<parents.size();++i) {
+                auto polygon=clip(clip(clip(clip(parents[i],0,left,true),0,left+step,false),1,top,true),
+                                  1,top+step,false);
+                if (!(area(polygon)>0))
+                    continue;
+                auto next=fragments[i];
+                next.pixel=index;
+                for (std::size_t k=0;k<polygon.size;++k) {
+                    const auto p=polygon.points[k];
+                    const Point2d q{double((p.x-left)*scale-.5L),double((p.y-top)*scale-.5L)};
+                    polygon.points[k]={q.x,q.y};
+                }
+                canonical(polygon);
+                if (!(area(polygon)>0))
+                    continue;
+                next.vertices=polygon.size;
+                for (std::size_t k=0;k<polygon.size;++k)
+                    next.polygon[k]={double(polygon.points[k].x),double(polygon.points[k].y)};
+                local.push_back(next);
+            }
+            if (local.empty())
+                continue;
+            const auto fusion=integrate_native_area_fragments(local,maps,priority);
+            auto &sample=result[index];
+            sample.coverage=fusion.coverage;
+            if (sample.coverage==0)
+                continue;
+            for (std::size_t c=0;c<3;++c)
+                sample.rgb[c]=std::lerp(fusion.uniform_integral[c],fusion.preferred_integral[c],primary_weight)/
+                              sample.coverage;
+            for (std::size_t f=0;f<maps.size();++f)
+                if ((primary_weight>0 && fusion.preferred_source_mass[f]>0) ||
+                    (primary_weight<1 && fusion.uniform_source_mass[f]>0))
+                    sample.contributors|=std::uint16_t(1U<<f);
+        }
+    return result;
 }
 } // namespace panorama

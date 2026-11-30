@@ -1,5 +1,6 @@
 #pragma once
 #include "panorama/native_area_raster.hpp"
+#include <functional>
 
 namespace panorama {
 struct NativeCoverageBudget {
@@ -24,4 +25,14 @@ struct NativeCoverageUnion {
 NativeCoverageUnion rasterize_native_coverage_union(std::span<const ForwardSourceMesh> meshes,
                                                     const NativeAreaRegion &region,
                                                     const NativeCoverageBudget &budget = {});
+
+struct NativeSharedAreaWitness {
+    Point2d point;
+    double area=0; // Area of the selected common mesh-cell intersection.
+};
+// Geometry-only witness in a local box of up to two by two output pixels.
+// The interior of a positive polygon can survive when all grid samples miss.
+std::optional<NativeSharedAreaWitness> native_shared_area_witness(
+    std::span<const std::reference_wrapper<const ForwardSourceMesh>> meshes,
+    const NativeAreaRegion &region,std::size_t &remaining_work);
 } // namespace panorama

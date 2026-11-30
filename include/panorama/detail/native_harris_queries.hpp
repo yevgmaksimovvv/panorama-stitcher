@@ -15,4 +15,9 @@ std::vector<std::optional<Point2d>> native_harris_queries(
 std::vector<std::optional<Point2d>> native_grouped_harris_queries(
     const RgbImage &image, const NativeImageGeometryConfig &config, std::size_t groups,
     const std::function<std::optional<std::size_t>(Point2d)> &group);
+// One scan of the original for several acquired overlap masks. Each target
+// independently keeps its strongest eligible corner in each native cell.
+std::vector<std::vector<std::optional<Point2d>>> native_overlap_harris_queries(
+    const RgbImage &image,const NativeImageGeometryConfig &config,
+    std::span<const std::function<bool(Point2d)>> eligible);
 }

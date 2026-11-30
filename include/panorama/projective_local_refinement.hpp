@@ -49,5 +49,7 @@ ProjectiveLocalRefinement refine_projective_lens_local(
 // Complete native RGB, required graph and unchanged nonregression guard are
 // mandatory. Numeric descent/no-fold meshes alone cannot authorize selection.
 bool may_adopt_projective_local_mesh(const NativeImageGeometryAudit &baseline,
-                                      const NativeImageGeometryAudit &proposal);
+                                      const NativeImageGeometryAudit &proposal,
+                                      const NativeWindowMeanSupplement *baseline_supplement = nullptr,
+                                      const NativeWindowMeanSupplement *proposal_supplement = nullptr);
 } // namespace panorama

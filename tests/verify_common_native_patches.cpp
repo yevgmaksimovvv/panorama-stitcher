@@ -92,9 +92,13 @@ int main(int argc,char **argv){try{
     struct DeclaredDomain{std::array<R,4> bounds{};std::size_t sides=0;bool checked=false;};
     std::map<std::size_t,DeclaredDomain> domains;
     const bool acquired=fs::exists(root/"search-support.csv");
+    bool shifted_reverse=false;
     if(acquired) {
         const auto support=csv(root/"search-support.csv",5),records=csv(root/"search-domains.csv",7,8'000'000);
-        require(support.size()==1&&support[0]==std::vector<std::string>{"acquired_translations","1","0","0","0"},"Unknown acquired search policy");
+        require(support.size()==1&&support[0][0]=="acquired_translations"&&
+            (support[0][1]=="1"||support[0][1]=="2")&&support[0][2]=="0"&&support[0][3]=="0"&&
+            support[0][4]=="0","Unknown acquired search policy");
+        shifted_reverse=support[0][1]=="2";
         for(const auto&r:records){const auto key=2*index(r[0])+index(r[1]);require(index(r[1])<2&&!domains.contains(key),"Duplicate acquired search domain");DeclaredDomain d;for(unsigned k=0;k<4;++k)d.bounds[k]=number(r[k+2]);d.sides=index(r[6]);domains.emplace(key,d);}
     }
     for(std::size_t p=0;p<pairs.size();++p)require(index(pairs[p][0])==p&&index(pairs[p][1])<index(pairs[p][2])&&index(pairs[p][2])<input.size()&&index(pairs[p][6])==2*cells,"Common oracle pair obligations differ");
@@ -117,6 +121,9 @@ int main(int argc,char **argv){try{
             low.x=std::min(low.x,p.x);low.y=std::min(low.y,p.y);high.x=std::max(high.x,p.x);high.y=std::max(high.y,p.y);}
         const R limit=index(config[0][3]);const std::array<R,4> physical{-R(minx)-low.x,R(sources[to].w-1)-maxx-high.x,-R(miny)-low.y,R(sources[to].h-1)-maxy-high.y};
         const std::array<R,4> expected{std::max(-limit,physical[0]),std::min(limit,physical[1]),std::max(-limit,physical[2]),std::min(limit,physical[3])};
+        const bool zero_acquired=expected[0]<=1e-7L&&expected[1]>=-1e-7L&&
+            expected[2]<=1e-7L&&expected[3]>=-1e-7L;
+        require(zero_acquired||(shifted_reverse&&key%2==1),"Unexpected unobserved nominal search support");
         for(unsigned k=0;k<4;++k){const auto difference=std::abs(expected[k]-found->second.bounds[k]);max_domain_difference=std::max(max_domain_difference,difference);
             require(difference<1e-7L,"Recorded acquired search bounds differ from original-pixel stencil/filter inequalities");
             const auto boundary=k%2?limit:-limit;const bool active=k%2?physical[k]<=boundary:physical[k]>=boundary;

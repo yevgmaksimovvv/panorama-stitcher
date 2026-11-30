@@ -25,7 +25,7 @@ inline NativeTranslationDomain native_acquired_translation_domain(std::span<cons
 inline std::vector<double> native_translation_axis(double low,double high,std::size_t radius,
                                                     bool limit_low,bool limit_high) {
     const auto r=double(radius);
-    if(radius<2||radius>24||!std::isfinite(low)||!std::isfinite(high)||low>0||high<0||low< -r||high>r)
+    if(radius<2||radius>24||!std::isfinite(low)||!std::isfinite(high)||low>high||low< -r||high>r)
         throw std::invalid_argument("Invalid observed native translation interval");
     std::vector<double> axis{low,high};
     for(int k=-int(4*radius);k<=int(4*radius);++k)if(k/4.>=low&&k/4.<=high)axis.push_back(k/4.);

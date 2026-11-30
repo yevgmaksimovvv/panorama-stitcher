@@ -31,6 +31,8 @@ void write_spherical_loop_review(const std::filesystem::path &output, std::span<
         return;
     }
     const auto &audit = review->native;
+    if (images.size()>default_fisheye_source_limit)
+        throw std::invalid_argument("The legacy spherical review mask encodes up to fifteen originals");
     if (!review->completed || !audit.processing_completed || cameras.size() != images.size() ||
         !std::ranges::equal(audit.source_cameras, cameras) || audit.original_fingerprints.size() != images.size())
         throw std::invalid_argument("Spherical review is missing the original camera audit binding");
@@ -45,11 +47,12 @@ void write_spherical_loop_review(const std::filesystem::path &output, std::span<
 
     RgbImage mask{result.rgb.width, result.rgb.height, std::vector<std::uint8_t>(result.rgb.pixels.size())};
     for (std::size_t p = 0; p < result.coverage.size(); ++p)
-        std::fill_n(mask.pixels.data() + 3*p, 3, result.coverage[p] ? 255 : 0);
+        std::fill_n(mask.pixels.data() + 3*p, 3, result.coverage[p].any() ? 255 : 0);
     write_coverage_png(output / "candidate-rgba.png", result.rgb, mask);
     for (std::size_t p = 0; p < result.coverage.size(); ++p) {
-        mask.pixels[3*p] = std::uint8_t(result.coverage[p] & 255);
-        mask.pixels[3*p+1] = std::uint8_t(result.coverage[p] >> 8);
+        const auto legacy=(result.coverage[p]&SphericalSourceMask{65535}).to_ulong();
+        mask.pixels[3*p] = std::uint8_t(legacy & 255);
+        mask.pixels[3*p+1] = std::uint8_t(legacy >> 8);
         mask.pixels[3*p+2] = 0;
     }
     write_rgb_png(output / "coverage-bits.png", mask);

@@ -1,0 +1,32 @@
+{
+  "input_manifest": "../../../data/series/ptgui-viewpoint-manifest.json",
+  "lens_projection_reference": "https://users.aalto.fi/~kannalj1/publications/tpami2006.pdf",
+  "rotation_reference": "https://people.csail.mit.edu/bkph/papers/Absolute_Orientation.pdf",
+  "lens_assumptions": ["centered_radial_model", "shared_focal_per_short_side", "pure_rotation_per_connected_frame"],
+  "spherical_grid": [1024, 512],
+  "input_frames": 5,
+  "located_frames": 4,
+  "legacy_planar_links": 0,
+  "working_fisheye_ring_links": 4,
+  "working_pair_error_limit_px": 2.5,
+  "working_ring_link_F1_F2": {"tree_inliers": 1, "joint_inliers": 23, "held_out": 31},
+  "rgb_audited_points": 126,
+  "rgb_joint_pass_points": 0,
+  "original_pixel_drift_limit_px": 2,
+  "original_linear_rgb_limit": 0.06,
+  "earlier_coarse_focal_comparison": {"focal_per_short_side": 0.42527831196184557, "rgb_joint_pass_points": 3},
+  "all_rgba_centres_independently_replayed": true,
+  "maximum_rgb_code_error": 0,
+  "continuous_coverage_certified": false,
+  "panorama_permitted": false,
+  "image_storage": "Local diagnostics only, following the usage terms in the source archive.",
+  "results": {
+    "metrics": "metrics.json",
+    "source_grid_and_fingerprints": "sources.csv",
+    "frozen_matches": "claims.csv",
+    "pose_matrices": "poses.csv",
+    "pair_evidence": "pairs.csv",
+    "original_rgb_audit": "original-rgb.csv",
+    "independent_render_verification": "verification.json"
+  }
+}

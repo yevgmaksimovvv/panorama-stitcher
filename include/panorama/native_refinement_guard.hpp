@@ -2,6 +2,7 @@
 #include "panorama/native_image_geometry.hpp"
 
 namespace panorama {
+struct NativeWindowMeanSupplement;
 struct NativeFrozenPoint {
     std::size_t observation = 0;
     double error_before = -1, error_after = -1;
@@ -29,5 +30,7 @@ struct NativeRefinementGuard {
 // never reselect an after-only inlier set. Cached counts/percentiles/support
 // booleans are not used. This function NEVER fits either pose set.
 NativeRefinementGuard assess_native_refinement(const NativeImageGeometryAudit &baseline,
-                                               const NativeImageGeometryAudit &proposal);
+                                               const NativeImageGeometryAudit &after,
+                                               const NativeWindowMeanSupplement *baseline_supplement = nullptr,
+                                               const NativeWindowMeanSupplement *proposal_supplement = nullptr);
 } // namespace panorama

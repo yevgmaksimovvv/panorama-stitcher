@@ -482,14 +482,17 @@ void write_spherical_depth(const fs::path &output, const SphericalDepthResult &r
 void write_directional_completion(const fs::path &output, const Table &pairs, SphericalDepthResult depth,
                                   const std::function<RgbImage(std::size_t)> &read_frame,
                                   std::span<const BoundFrame> frames,std::span<const RotationCamera> cameras,
-                                  std::span<const Homography> sampling,const NativeImageGeometryConfig &config) {
+                                  std::span<const Homography> sampling,const NativeImageGeometryConfig &config,
+                                  bool try_wider_context) {
     fs::create_directories(output);
     SphericalDirectionLayer layer(std::move(depth));
     std::ofstream reports(output/"directional-pairs.csv"), audits(output/"directional-audit.csv");
+    std::ofstream contexts(output/"directional-context.csv");
     reports << "pair,first,second,coobserved,colour_consistent,stride,tested,confirmed\n";
     audits << std::setprecision(17) << "pair,pixel,source,target,source_x,source_y,predicted_x,predicted_y,"
                                        "match_valid,symmetric_drift_px,confirmed,status\n";
-    std::size_t tested = 0, confirmations = 0;
+    contexts << "pair,pixel,fine_radius,context_radius,fine_status\n";
+    std::size_t tested = 0, confirmations = 0, retried = 0, context_confirmations = 0;
     for (const auto &r : pairs) {
         const auto id = index(r[0]), from = index(r[1]), to = index(r[2]);
         const auto first = read_frame(from),second = read_frame(to);
@@ -497,12 +500,18 @@ void write_directional_completion(const fs::path &output, const Table &pairs, Sp
                     rgb8_fingerprint(second) == frames[to].fingerprint,
                 "Original RGB changed during the directional audit");
         const auto result = layer.append(first,second,cameras[from],cameras[to],
-            {std::uint8_t(from),std::uint8_t(to)},original_sampling(from,to,frames,sampling),config);
+            {std::uint8_t(from),std::uint8_t(to)},original_sampling(from,to,frames,sampling),config,try_wider_context);
         for (const auto &row : result.audit) {
             const auto &q = row.rgb;
             audits << id << ',' << row.pixel << ',' << from << ',' << to << ',' << q.source_point.x << ','
                    << q.source_point.y << ',' << q.predicted.x << ',' << q.predicted.y << ','
                    << q.match_valid << ',' << q.symmetric_drift << ',' << row.confirmed << ',' << q.status << '\n';
+            if (row.fine_status) {
+                contexts << id << ',' << row.pixel << ',' << config.patch_radius << ','
+                         << result.context_patch_radius << ',' << *row.fine_status << '\n';
+                ++retried;
+                context_confirmations += row.confirmed;
+            }
         }
         reports << id << ',' << from << ',' << to << ',' << result.coobserved << ',' << result.colour_consistent
                 << ',' << result.stride << ',' << result.audit.size() << ',' << result.confirmed << '\n';
@@ -513,10 +522,12 @@ void write_directional_completion(const fs::path &output, const Table &pairs, Sp
     }
     finish(audits);
     finish(reports);
+    finish(contexts);
     const auto composite = std::move(layer).finish();
     write_spherical_depth(output,composite.image,frames,cameras,composite.sample_kind);
     std::ofstream metrics(output/"directional-summary.json");
     metrics << "{\"tested_pair_queries\":" << tested << ",\"confirmed_pair_queries\":" << confirmations
+            << ",\"wider_context_queries\":" << retried << ",\"wider_context_confirmations\":" << context_confirmations
             << ",\"colour_conflicting_directions\":" << composite.direction_conflicts
             << ",\"native_qualification_counts_sampled_centres_only\":true,\"panorama_permitted\":false}\n";
     finish(metrics);
@@ -564,11 +575,11 @@ void write_visual(const fs::path &file, const RgbImage &a, const RgbImage &b, st
 } // namespace
 
 int main(int argc, char **argv) try {
-    require(argc >= 6,"Supply CAMERA_REVIEW TRACKS_DIRECTORY NEW_OUTPUT [--native-lift] [--extend-depth] [--render-depth [--audit-facets] [--fill-directions]|--refine-depth|--refit-native|--attribute-refit DIR|--anchor-native-rank DIR] FRAME_0 FRAME_1 ...");
+    require(argc >= 6,"Supply CAMERA_REVIEW TRACKS_DIRECTORY NEW_OUTPUT [--native-lift] [--extend-depth] [--render-depth [--audit-facets] [--fill-directions [--direction-context]]|--refine-depth|--refit-native|--attribute-refit DIR|--anchor-native-rank DIR] FRAME_0 FRAME_1 ...");
     const fs::path camera_root(argv[1]), track_root(argv[2]), output(argv[3]);
     require(!fs::exists(output),"Depth audit output must be new");
     bool native_lift = false, grow_depth = false, refine_depth = false, refit_native = false, render_depth = false;
-    bool audit_facets = false, fill_directions = false;
+    bool audit_facets = false, fill_directions = false, try_wider_context = false;
     std::optional<fs::path> attribution;
     std::optional<fs::path> anchored_refit;
     int first_arg = 4;
@@ -588,6 +599,8 @@ int main(int argc, char **argv) try {
             audit_facets = true;
         else if (arg == "--fill-directions")
             fill_directions = true;
+        else if (arg == "--direction-context")
+            try_wider_context = true;
         else if (arg == "--attribute-refit") {
             require(first_arg+1 < argc,"Missing saved native geometry directory");
             attribution = argv[++first_arg];
@@ -608,6 +621,7 @@ int main(int argc, char **argv) try {
             "Depth rendering requires protected geometry and RGB testimony on original photographs");
     require(!audit_facets || render_depth,"Facet validation requires the spherical depth mode");
     require(!fill_directions || render_depth,"Directional RGB completion requires a protected spherical depth mask");
+    require(!try_wider_context || fill_directions,"Wider native context requires directional RGB completion");
     const auto cameras_table = camera_csv(camera_root/"cameras.csv",17);
     require(cameras_table.rows == camera_csv(camera_root/"native-audit/source-cameras.csv",17).rows &&
                 std::size_t(argc-first_arg) == cameras_table.rows.size(),
@@ -1388,7 +1402,7 @@ int main(int argc, char **argv) try {
         if (fill_directions) {
             require(rigid.front() == displaced.front(),"Direction and finite depth do not share the reference axes");
             write_directional_completion(output/"spherical-hybrid",audited_pairs,std::move(rendered),read_frame,
-                                         frames,rigid,sampling,sampler);
+                                         frames,rigid,sampling,sampler,try_wider_context);
         }
     }
     if (audit_facets) {

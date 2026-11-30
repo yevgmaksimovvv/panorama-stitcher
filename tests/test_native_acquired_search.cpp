@@ -68,6 +68,19 @@ void border() {
             std::hypot(observed[i].matched.x-p[i].x,observed[i].matched.y-p[i].y)<1e-7,
             "Acquired border match lost its geometry domain or known identity position");
     }
+    // The nominal reverse lattice is inside the raw sensor, but its filter
+    // halo extends below x=0. The actual match lies inside a strictly
+    // positive interval of complete reciprocal translations.
+    auto shifted = identity_homography;
+    shifted[2] = 1.5;
+    const std::array<Point2d, 1> near_left{{{10,32}}};
+    const auto recovered = measure_native_pair_points(image, image, shifted, near_left,
+        config(NativeSearchSupport::acquired_translations)).front();
+    require(recovered.match_valid && recovered.backward_search_domain &&
+                recovered.backward_search_domain->left > 0 &&
+                std::hypot(recovered.matched.x - 10, recovered.matched.y - 32) < 1e-7 &&
+                recovered.roundtrip < 1e-7,
+            "A complete reverse patch was lost solely because zero shift had no acquired filter halo");
 }
 void boundary_and_mismatch() {
     const auto source=texture(64,64);RgbImage cropped{42,64,std::vector<std::uint8_t>(42*64*3)};

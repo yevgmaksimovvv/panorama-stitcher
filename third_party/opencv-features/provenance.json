@@ -1,0 +1,24 @@
+{
+  "repository": "https://github.com/opencv/opencv",
+  "tag": "4.12.0",
+  "scope": "SIFT CPU scale-space detector and descriptor, used keypoint filters, the shared scratch buffer, and the CPU float L2 two-neighbour path, the precise Euclidean distance transform and flood filling for single-channel feature support masks",
+  "sources": [
+    "modules/features2d/src/sift.dispatch.cpp",
+    "modules/features2d/src/sift.simd.hpp",
+    "modules/features2d/src/keypoint.cpp",
+    "modules/core/include/opencv2/core/utils/buffer_area.private.hpp",
+    "modules/core/src/buffer_area.cpp",
+    "modules/core/src/batch_distance.cpp",
+    "modules/features2d/src/matchers.cpp",
+    "modules/imgproc/src/distransform.cpp",
+    "modules/imgproc/src/floodfill.cpp"
+  ],
+  "adaptations": [
+    "Private namespace and direct CPU kernel dispatch",
+    "SIFT input and output API independent of the feature factory",
+    "Float L2 two-neighbour selection specialized to one descriptor set and two neighbours",
+    "Scratch allocator retains the safe mode without using the OpenCV private configuration interface",
+    "Mask entry points use the precise distance and equal-value eight-connected flood fill CPU paths"
+  ],
+  "license": "See LICENSE and source notices"
+}

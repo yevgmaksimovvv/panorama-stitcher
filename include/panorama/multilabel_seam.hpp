@@ -1,5 +1,6 @@
 #pragma once
 #include "panorama/seam.hpp"
+#include "panorama/spherical_capacity.hpp"
 #include <functional>
 #include <string_view>
 
@@ -27,4 +28,6 @@ MultiLabelCut minimum_multilabel_cut(std::span<const double> unary, std::size_t 
                                      std::span<const std::uint32_t> groups = {},
                                      std::span<const std::uint8_t> initial = {}, std::size_t maximum_rounds = 4,
                                      const MultiCutCallback &progress = {});
+MultiLabelCut minimum_multilabel_spherical_cut(std::span<const double> unary,std::size_t label_count,
+        std::span<const SeamEdge> edges,std::span<const SphericalSourceMask> allowed,std::size_t maximum_rounds);
 } // namespace panorama

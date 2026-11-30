@@ -66,12 +66,16 @@ NativeBorderRgbSample reconstruct_native_border(const RgbImage &image, double x,
         const auto ix = std::size_t(x), iy = std::size_t(y), jx = std::min(ix + 1, image.width - 1),
                    jy = std::min(iy + 1, image.height - 1);
         const auto u = x - ix, v = y - iy;
-        const std::array<std::size_t, 4> xx{ix, jx, ix, jx}, yy{iy, iy, jy, jy};
-        const std::array<double, 4> weights{(1 - u) * (1 - v), u * (1 - v), (1 - u) * v, u * v};
-        for (unsigned c = 0; c < 3; ++c)
-            for (std::size_t k = 0; k < 4; ++k)
-                if (weights[k] > 0)
-                    result.linear_rgb[c] += weights[k] * read(xx[k], yy[k], c);
+        for (unsigned c = 0; c < 3; ++c) {
+            const auto row = [&](std::size_t yy) {
+                const auto left = read(ix, yy, c);
+                return u > 0 ? std::lerp(left, read(jx, yy, c), u) : left;
+            };
+            // A constant white footprint stays exactly 1. Zero-weight taps
+            // must not contribute to native_clipped.
+            const auto top = row(iy);
+            result.linear_rgb[c] = v > 0 ? std::lerp(top, row(jy), v) : top;
+        }
         return result;
     }
     const auto ax = axis(x, image.width), ay = axis(y, image.height);

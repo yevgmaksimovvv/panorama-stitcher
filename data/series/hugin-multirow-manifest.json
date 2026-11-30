@@ -80,5 +80,28 @@
   ],
   "algorithms_from_Hugin_used": false,
   "raw_data_in_git": false,
-  "original_camera_sensor_resolution_claimed": false
+  "original_camera_sensor_resolution_claimed": false,
+  "later_recovered_originals": [
+    {
+      "path": "data/series/local/hugin-melbourne-200804/p988.jpg",
+      "url": "https://sourceforge.net/p/hugin/hugin-web/ci/default/tree/tutorials/multi-row/p988.jpg?format=raw",
+      "retrieved_at": "2026-11-21T22:44:02Z",
+      "bytes": 91896,
+      "sha256": "b420d9374212bb424f2eb8f47b8f12584c9e177ceb0074073b86c2046727da05",
+      "reference_originals_byte_verified": [
+        "p987.jpg",
+        "p989.jpg"
+      ]
+    }
+  ],
+  "complete_input_order": [
+    "p986.jpg",
+    "p987.jpg",
+    "p988.jpg",
+    "p989.jpg",
+    "p990.jpg",
+    "p991.jpg",
+    "p992.jpg",
+    "p993.jpg"
+  ]
 }

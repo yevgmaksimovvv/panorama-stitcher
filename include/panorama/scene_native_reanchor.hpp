@@ -1,6 +1,7 @@
 #pragma once
 
 #include "panorama/rotation_camera.hpp"
+#include "panorama/rotation_translation.hpp"
 #include "panorama/scene_tracks.hpp"
 
 namespace panorama {
@@ -15,5 +16,8 @@ std::optional<Point2d> map_scene_landmark_plane(
 // Refuse insufficient parallax and any reprojection outside acquisition.
 std::optional<Direction3d> triangulate_fixed_scene_track(
     std::span<const RotationCamera> cameras, std::span<const Direction3d> centres,
+    std::span<const SceneTrackObservation> observations);
+std::optional<Direction3d> triangulate_fixed_scene_track(
+    std::span<const CalibratedRayCamera> cameras, std::span<const Direction3d> centres,
     std::span<const SceneTrackObservation> observations);
 } // namespace panorama

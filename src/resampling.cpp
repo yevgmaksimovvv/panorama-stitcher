@@ -6,7 +6,7 @@
 namespace panorama {
 WorkingRgbImage prepare_working_rgb(const RgbImage &original, std::size_t maximum) {
     const auto area = checked_area(original.width, original.height);
-    if (area > 32000000 || original.pixels.size() != 3 * area || !maximum || maximum > 8000000)
+    if (area > maximum_resampling_source_pixels || original.pixels.size() != 3 * area || !maximum || maximum > 8000000)
         throw std::invalid_argument("Invalid working-image dimensions or budget");
     WorkingRgbImage out;
     out.original_width = original.width;

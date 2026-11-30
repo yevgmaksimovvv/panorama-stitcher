@@ -16,6 +16,7 @@ RotationCameraResidual rotation_camera_residual(const RotationCamera &source, co
 // dimensions/principal point/aspect stay owned; numerical orthogonality is restored.
 RotationCamera increment_rotation_camera(const RotationCamera &camera, Direction3d rotation,
                                          double log_focal, double division_increment = 0);
+Homography increment_world_rotation(const Homography &camera_to_world,Direction3d rotation);
 std::vector<Homography> rotation_camera_pose_matrices(std::span<const RotationCamera> cameras,
                                                       std::size_t reference);
 struct RotationCameraBundleConfig {

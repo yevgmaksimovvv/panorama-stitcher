@@ -97,6 +97,10 @@ SceneGeometryReview review_scene_geometry(std::span<const RgbImage> images,
                                              {}, {}, sampling, {}, out.projective->proposed);
     out.completed = out.native.processing_completed;
     out.image_supported = out.native.image_alignment_supported && out.native.required_graph_connected;
+    if (!out.image_supported) {
+        out.supplemental = audit_native_window_mean_supplement(images, out.native);
+        out.image_supported = out.supplemental->image_alignment_supported;
+    }
     std::size_t local_cohort_bound=matches.size();for(const auto &pair:out.motion_proposals)local_cohort_bound+=pair.raw_matches.size();
     if(!out.image_supported&&local_cohort_bound<=4096) {
         out.local_features=collect_projective_local_features(images,out.projective->proposed,matches,
@@ -106,8 +110,12 @@ SceneGeometryReview review_scene_geometry(std::span<const RgbImage> images,
         if(out.local_refinement->mesh_proposal_available) {
             out.local_native=audit_native_image_geometry(images,poses,pairs,rotation_camera_native_config(),
                 progress,{},out.local_refinement->meshes,sampling);
-            out.local_guard=assess_native_refinement(out.native,*out.local_native);
-            if(may_adopt_projective_local_mesh(out.native,*out.local_native)) {
+            if (!out.local_native->image_alignment_supported)
+                out.local_supplemental = audit_native_window_mean_supplement(images, *out.local_native);
+            const auto *global_proof = out.supplemental ? &*out.supplemental : nullptr;
+            const auto *local_proof = out.local_supplemental ? &*out.local_supplemental : nullptr;
+            out.local_guard=assess_native_refinement(out.native,*out.local_native,global_proof,local_proof);
+            if(may_adopt_projective_local_mesh(out.native,*out.local_native,global_proof,local_proof)) {
                 out.global_native=std::move(out.native);
                 out.native=std::move(*out.local_native);
                 out.local_native.reset();
@@ -117,7 +125,8 @@ SceneGeometryReview review_scene_geometry(std::span<const RgbImage> images,
     }
     out.status =
         out.local_adopted?"supported_local_native_landmarks_not_spherical":
-        out.image_supported ? "supported_planar_native_landmarks_not_spherical" :
+        out.image_supported ? (out.native.image_alignment_supported ? "supported_planar_native_landmarks_not_spherical"
+            : "supported_planar_supplemental_landmarks_not_spherical") :
         local_cohort_bound>4096?"refused_planar_native_rgb_local_cohort_budget":"refused_planar_and_local_native_rgb";
     return out;
 }

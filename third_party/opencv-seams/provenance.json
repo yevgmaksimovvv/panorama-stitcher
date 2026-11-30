@@ -1,0 +1,11 @@
+{
+  "repository": "https://github.com/opencv/opencv",
+  "tag": "4.12.0",
+  "scope": "GCGraph storage and max-flow, and the equal-origin two-image COST_COLOR branch of GraphCutSeamFinder",
+  "adaptation": "Only one aligned pair. Colour data are 8-bit RGB. The project verifies cross-source gradients and repairs local violations after the upstream proposal.",
+  "sources": {
+    "modules/imgproc/include/opencv2/imgproc/detail/gcgraph.hpp": "e9e67386e93dd84a428af70e31313a0240a4df982f6c184d50180d9d6c2ea2f9",
+    "modules/stitching/src/seam_finders.cpp": "985f71daa665e233a8048069b21a8c5679811be8d14f214970985627cdd15d46"
+  },
+  "license": "See original notices in both source files and LICENSE."
+}

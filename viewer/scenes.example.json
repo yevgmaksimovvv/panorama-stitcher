@@ -1,0 +1,10 @@
+{
+  "passage": {
+    "label": "Passage",
+    "width": 3840,
+    "image": "baseline/exports/passage/result/floor-transition-preview.png",
+    "tiles": {"directory": "viewer-data/tiles/passage", "size": 2048, "tileSize": 512, "levels": 3}
+  },
+  "stowe": {"label": "Stowe", "width": 2048, "image": "baseline/exports/stowe/result/transition-preview.png"},
+  "louvre": {"label": "Лувр", "width": 2048, "image": "baseline/exports/louvre/result/floor-transition-preview.png"}
+}

@@ -1,6 +1,8 @@
 #include "panorama/detail/native_local_minima.hpp"
 #include "panorama/detail/native_descriptor_filter.hpp"
 #include "panorama/native_image_geometry.hpp"
+#include "panorama/native_window_mean_supplement.hpp"
+#include "panorama/native_refinement_guard.hpp"
 #include <algorithm>
 #include <cmath>
 #include <iostream>
@@ -92,6 +94,61 @@ void gaussian_grid() {
     std::cout << "Gaussian descriptor: independent 2-D filter error " << double(maximum)
               << "; exact/fractional controls passed, wrong native shift refused\n";
 }
+void window_supplement() {
+    Fixture f;
+    f.images = {rich(320, 256), rich(320, 256)};
+    f.config.sampling = NativePatchSampling::common_footprint;
+    f.config.descriptor = NativePatchDescriptor::gaussian_grid;
+    f.config.query_placement = NativeQueryPlacement::source_harris;
+    const std::vector<ProjectiveLensSource> lenses{
+        {{320, 256}, identity_homography}, {{320, 256}, identity_homography}};
+    for (std::size_t frame = 0; frame < lenses.size(); ++frame)
+        f.poses[frame] = lenses[frame].homography();
+    auto primary = audit_native_image_geometry(f.images, f.poses, f.pairs, f.config, {}, {}, {}, f.poses, {}, lenses);
+    require(primary.image_alignment_supported, "Supplement control requires exact original RGB in both views");
+    auto empty = NativeImageGeometryAudit{};
+    empty.processing_completed = empty.required_graph_connected = true;
+    empty.configuration = f.config;
+    empty.columns = f.config.columns;
+    empty.rows = f.config.rows;
+    rejects([&] { (void)audit_native_window_mean_supplement({}, empty); });
+    const auto exact = audit_native_window_mean_supplement(f.images, primary);
+    require(exact.attempts.empty() && exact.image_alignment_supported, "The supplement rechecked resolved queries");
+
+    // Simulate different dispositions on two distinct acquired cells of the
+    // fixed audit. The underlying RGB and coordinate maps remain identical.
+    const auto unresolved = std::ranges::find_if(primary.observations, [](const auto &o) { return o.match_valid; });
+    require(unresolved != primary.observations.end(), "Supplement control cannot find a matched cell");
+    const auto other = std::find_if(unresolved + 1, primary.observations.end(), [](const auto &o) { return o.match_valid; });
+    require(other != primary.observations.end(), "Supplement control needs a distinct matched cell");
+    unresolved->match_valid = false;
+    unresolved->status = "ambiguous_local_match";
+    other->symmetric_drift = f.config.maximum_p95_drift + 1;
+    const auto proof = audit_native_window_mean_supplement(f.images, primary);
+    require(proof.attempts.size() == 1 && proof.attempts[0].observation.match_valid &&
+                proof.attempts[0].primary_row == std::size_t(unresolved - primary.observations.begin()) &&
+                proof.combined_pairs[0].drift_exceeded == 1 && !unresolved->match_valid,
+            "A sparse window mean recheck erased primary evidence or moved its query");
+    const std::vector<Point2d> vertices{{-.5, -.5}, {319.5, -.5}, {-.5, 255.5}, {319.5, 255.5}};
+    std::vector<ForwardSourceMesh> meshes;
+    for (int i = 0; i < 2; ++i)
+        meshes.emplace_back(320, 256, 2, 2, vertices);
+    auto local = audit_native_image_geometry(f.images, f.poses, f.pairs, f.config, {}, {}, meshes, f.poses);
+    auto &local_missing = local.observations.at(std::size_t(unresolved - primary.observations.begin()));
+    require(local_missing.match_valid, "Mesh control needs the same resolved primary query");
+    local_missing.match_valid = false;
+    const auto mesh_proof = audit_native_window_mean_supplement(f.images, local);
+    require(mesh_proof.attempts.size() == 1 && mesh_proof.attempts[0].observation.match_valid,
+            "Certified exact mesh did not preserve the secondary descriptor's measurement");
+    const auto without = assess_native_refinement(primary, local, &proof, nullptr);
+    const auto with = assess_native_refinement(primary, local, &proof, &mesh_proof);
+    require(without.missing_matches == 1 && with.missing_matches == 0 &&
+            with.points.size() == without.points.size(),
+            "Refinement guard discarded a frozen secondary witness instead of comparing it");
+    f.images[0].pixels[0] ^= 1;
+    rejects([&] { (void)audit_native_window_mean_supplement(f.images, primary); });
+}
+
 void source_harris_grid() {
     Fixture f;
     f.images = {rich(320, 256), rich(320, 256)};
@@ -431,6 +488,30 @@ void mesh_audit() {
     const auto no_work=audit_native_image_geometry(f.images,f.poses,f.pairs,common,{},{},result.source_meshes);
     require(no_work.processing_completed && !no_work.image_alignment_supported && no_work.pairs[0].unproved_sampling>0 && no_work.observations.size()==result.observations.size(),
             "Sampling work exhaustion disappeared from the native audit");
+    const auto limited_overlap = audit_native_image_geometry(f.images, f.poses, f.pairs, common, {}, {}, translated);
+    std::size_t proven_outside = 0, unknown_inside = 0;
+    for (const auto &o : limited_overlap.observations) {
+        const auto &p = o.source_point;
+        const auto source_shift = o.source == 1 ? 60. : 0.;
+        const auto target_shift = o.target == 1 ? 60. : 0.;
+        const auto a = amplitude[o.target] * (p.y + .5) / (192. * 160.);
+        const auto world_x = p.x + source_shift +
+            amplitude[o.source] * (p.x + .5) * (p.y + .5) / (192. * 160.);
+        const auto target_x = (world_x - target_shift - .5 * a) / (1 + a);
+        if (target_x < -.5 || target_x >= 191.5) {
+            require(o.status == "outside_mesh_target_support" && !o.eligible,
+                    "Proven mesh absence fell through to sampling work exhaustion");
+            ++proven_outside;
+        } else {
+            require(o.status == "native_sampling_work_or_metric_unproved" && !o.eligible,
+                    "Sampling work exhaustion inside mesh overlap was hidden");
+            ++unknown_inside;
+        }
+    }
+    require(proven_outside > 0 && unknown_inside > 0 &&
+                limited_overlap.pairs[0].unproved_sampling == unknown_inside &&
+                !limited_overlap.image_alignment_supported,
+            "Mixed mesh coverage must distinguish physical absence from unproved sampling");
     common.maximum_sampling_work=2'000'000;auto reference=f.poses;
     rejects([&]{(void)audit_native_image_geometry(f.images,f.poses,f.pairs,common,[&](auto,auto){reference[1][2]+=.5;},{},result.source_meshes,reference);});
     std::cout<<"Native source meshes: "<<checked<<" independent bilinear coordinates, p95 "<<result.pairs[0].p95_drift<<"; absence/exhaustion and immutable snapshot controls passed\n";
@@ -673,6 +754,8 @@ int main(int argc, char **argv) {
             source_harris_grid();
         else if (name == "colour_window_means")
             colour_window_means();
+        else if (name == "window_supplement")
+            window_supplement();
         else if (name == "point_queries")
             point_queries();
         else if (name == "deformed_queries")

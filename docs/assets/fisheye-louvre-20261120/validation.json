@@ -1,0 +1,111 @@
+{
+  "data_manifest": "../../../data/series/ptgui-louvre-manifest.json",
+  "camera": {
+    "located_frames": 4,
+    "heldout_anchors": 42,
+    "anchors_within_2px_before_optical_centre_refit": 14,
+    "anchors_within_2px_after_optical_centre_refit": 39,
+    "heldout_p95_px": 1.9839621158538647,
+    "native_rgb_pass": 36,
+    "native_rgb_trials": 91,
+    "pose_and_native_rgb_outputs_identical_after_aperture_change": true
+  },
+  "aperture": {
+    "confirmed_before": 0,
+    "confirmed_after_inner_search": 1,
+    "confirmed_after": 4,
+    "frames": [
+      {"name": "IMG_1536.JPG", "border_black_level": 3, "training_inliers": 212, "training_rays": 237, "heldout_inliers": 104, "heldout_rays": 118, "radius_px": 1826.479768568606, "safe_radius_px": 1809.4884676808697},
+      {"name": "IMG_1537.JPG", "border_black_level": 4, "training_inliers": 218, "training_rays": 240, "heldout_inliers": 110, "heldout_rays": 120, "radius_px": 1828.3443024419912, "safe_radius_px": 1810.068117990854},
+      {"name": "IMG_1538.JPG", "border_black_level": 2, "training_inliers": 223, "training_rays": 234, "heldout_inliers": 107, "heldout_rays": 120, "radius_px": 1820.0378302548752, "safe_radius_px": 1801.7748273891796},
+      {"name": "IMG_1539.JPG", "border_black_level": 0, "training_inliers": 212, "training_rays": 231, "heldout_inliers": 109, "heldout_rays": 115, "radius_px": 1826.6454598928003, "safe_radius_px": 1808.7125300908981}
+    ],
+    "fully_contained_cells": 489837,
+    "covered_centres": 495138,
+    "covered_centres_before_black_level": 267796,
+    "total_centres": 524288,
+    "uncovered_centres": 29150,
+    "periodic_four_connected_uncovered_components": 1,
+    "uncovered_row_range_zero_based": [416, 509],
+    "independently_replayed_rays": 1800,
+    "independent_rgb_code_error": 0,
+    "release_and_asan_replay_identical": true,
+    "altered_transition_witness_rejected": true,
+    "altered_border_black_level_rejected": true
+  },
+  "seam": {
+    "optical_coverage_preserved": true,
+    "conflicting_before": 683,
+    "conflicting_after": 298,
+    "new_or_worsened": 0,
+    "new_clipped_centres": 0,
+    "independent_rgb_code_error": 0,
+    "colour_gain_supported": false,
+    "seams_supported": false
+  },
+  "wider_seam_repair": {
+    "previous_conflicts": 298,
+    "conflicts": 258,
+    "changed_source_centres": 397,
+    "restored_highlight_channels": 148,
+    "new_saturated_original_channels": 0,
+    "new_or_worsened_edges": 0,
+    "removed_covered_centres": 0,
+    "maximum_seam_excess": 0.35504278123565441,
+    "repair_nodes": 103543,
+    "repair_node_budget": 131072,
+    "release_and_asan_replay_identical": true,
+    "passage_regression": {"conflicts": 0, "unmeasured_transitions": 4, "source_map_and_rgb_identical": true},
+    "unprotected_variant_rejected": {"conflicts": 194, "new_saturated_original_channels": 445},
+    "release_related_tests_passed": 19,
+    "asan_spherical_tests_passed": 8
+  },
+  "radial_colour": {
+    "same_poses_optical_coverage_and_seam_rgb": true,
+    "heldout_groups": 18,
+    "worst_baseline_p95": 0.63051513188044905,
+    "constant_white_preserved_by_bilinear_interpolation": true,
+    "overlap_fit": {"worst_p95": 0.67375744444506058, "failed_groups": 18, "new_clipped_centres": 75916, "new_or_worsened_edges": 1136, "adopted": false},
+    "native_fit": {"training_points": 65, "worst_p95": 0.72586216725273589, "failed_groups": 18, "new_clipped_centres": 77500, "new_or_worsened_edges": 915, "adopted": false}
+  },
+  "rectilinear_ground": {
+    "louvre": {
+      "training": 125,
+      "training_inliers": 60,
+      "heldout": 31,
+      "heldout_inliers": 21,
+      "heldout_views": 3,
+      "isolated_training": 78,
+      "isolated_training_inliers": 32,
+      "isolated_heldout_inliers": 2,
+      "isolated_heldout_views": 1,
+      "native_crop_isolated_rgb_pass_before": 0,
+      "native_crop_isolated_rgb_pass_after": 0,
+      "native_crop_isolated_rgb_trials": 31,
+      "separate_native_grid_rgb_pass_before": 0,
+      "separate_native_grid_rgb_pass_after": 1,
+      "separate_native_grid_rgb_trials": 220,
+      "gap_centres_filled": 0
+    },
+    "passage": {
+      "training": 77,
+      "training_inliers": 49,
+      "heldout": 25,
+      "heldout_inliers": 22,
+      "isolated_training": 54,
+      "isolated_training_inliers": 34,
+      "isolated_heldout_inliers": 22,
+      "isolated_heldout_views": 3,
+      "native_crop_isolated_rgb_pass_before": 1,
+      "native_crop_isolated_rgb_pass_after": 1,
+      "native_crop_isolated_rgb_trials": 25
+    }
+  },
+  "nadir": {"heldout_pass": 0, "native_rgb_pass": 0, "trials": 10},
+  "legacy_apertures_confirmed": 4,
+  "release_fisheye_tests_passed": 11,
+  "asan_fisheye_tests_passed": 11,
+  "release_related_tests_passed": 22,
+  "asan_related_tests_passed": 15,
+  "panorama_permitted": false
+}

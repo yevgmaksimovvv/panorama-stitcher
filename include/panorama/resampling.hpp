@@ -2,6 +2,8 @@
 #include "panorama/geometry.hpp"
 #include "panorama/image.hpp"
 namespace panorama {
+inline constexpr std::size_t maximum_resampling_source_pixels = 64'000'000;
+
 struct WorkingRgbImage {
     RgbImage image{0, 0, {}};
     std::size_t original_width = 0, original_height = 0;

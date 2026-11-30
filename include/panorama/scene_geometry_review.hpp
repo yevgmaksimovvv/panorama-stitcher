@@ -3,6 +3,7 @@
 #include "panorama/planar_motion_discovery.hpp"
 #include "panorama/scene_geometry_selection.hpp"
 #include "panorama/projective_local_features.hpp"
+#include "panorama/native_window_mean_supplement.hpp"
 namespace panorama {
 struct SceneGeometryReview {
     bool completed = false, image_supported = false;
@@ -16,6 +17,7 @@ struct SceneGeometryReview {
     std::optional<ProjectiveLocalRefinement> local_refinement;
     std::optional<NativeImageGeometryAudit> global_native, local_native;
     std::optional<NativeRefinementGuard> local_guard;
+    std::optional<NativeWindowMeanSupplement> supplemental, local_supplemental;
     bool local_adopted = false;
 };
 // General scene model choice precedes the single RGB audit. Projective maps

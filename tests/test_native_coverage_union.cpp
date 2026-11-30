@@ -36,6 +36,15 @@ void rectangles() {
     constexpr double gap = 1e-10;
     require(std::abs(one({rectangle(-.5, -.5, 0, .5), rectangle(gap, -.5, .5, .5)}) - (1 - gap)) < 1e-15,
             "Numerical polygon merging erased a thin measured no-data gap");
+    const auto left=rectangle(-.5,-.5,.4123,.5),right=rectangle(.4121,-.5,.5,.5);
+    std::size_t budget=100;
+    const auto joint=native_shared_area_witness(std::array{std::cref(left),std::cref(right)},{0,0,1,1},budget);
+    require(joint && std::abs(joint->area-.0002)<1e-13 && joint->point.x>.4121 && joint->point.x<.4123 &&
+                left.reference_to_original(joint->point) && right.reference_to_original(joint->point),
+            "A real shared area between sample-grid coordinates was lost");
+    const auto disjoint=rectangle(.42,-.5,.5,.5);
+    require(!native_shared_area_witness(std::array{std::cref(left),std::cref(disjoint)},{0,0,1,1},budget),
+            "Exact overlap search filled a gap between camera supports");
 }
 void diamonds() {
     const auto a = affine(.5, -.5, .5, .5, 0, 0), b = affine(.5, -.5, .5, .5, .25, 0);

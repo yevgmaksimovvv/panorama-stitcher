@@ -1,0 +1,16 @@
+{
+  "repository": "https://github.com/opencv/opencv",
+  "tag": "4.12.0",
+  "license": "BSD-3-Clause; see LICENSE and notices retained in the source files",
+  "scope": "Full GainCompensator, ChannelsCompensator, BlocksGainCompensator and BlocksChannelsCompensator, their shared exposure base, and the overlapRoi helper",
+  "adaptations": [
+    "Private project namespace",
+    "Standalone includes and disabled OpenCV tracing/logging hooks",
+    "Factory omitted. Block compensators are used only by the opt-in fisheye experiment"
+  ],
+  "upstream_sha256": {
+    "modules/stitching/src/exposure_compensate.cpp": "a32a0c418a0ce4b2461ae0af52c5eb92a40ccb88b301738d7576dace7a737cf4",
+    "modules/stitching/include/opencv2/stitching/detail/exposure_compensate.hpp": "51c3131797c248f8ce0e58b90c1c90fef92dac51bc1134a5b0017fda6e81ea4c",
+    "modules/stitching/src/util.cpp": "a0bbebd60fd59495ee17cea576d859a859190448abb44b81b94e691b20b054b8"
+  }
+}

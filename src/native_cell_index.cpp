@@ -13,11 +13,13 @@ NativeCellEvidence observed(const NativeGeometryObservation &o, const NativeImag
     if (!o.eligible || !o.match_valid)
         return NativeCellEvidence::unobserved_or_ambiguous;
     require(std::isfinite(o.symmetric_drift) && o.symmetric_drift >= 0 &&
-                std::isfinite(o.predicted_distance) && o.predicted_distance >= 0,
+                (o.predicted_distance == -1 ||
+                 (std::isfinite(o.predicted_distance) && o.predicted_distance >= 0)),
             "Invalid measured native cell evidence");
     if (o.symmetric_drift > c.maximum_p95_drift)
         return NativeCellEvidence::measured_drift;
-    if (o.predicted_distance > c.maximum_patch_distance)
+    // A displaced match can be measured even when the nominal patch cannot be scored.
+    if (o.predicted_distance < 0 || o.predicted_distance > c.maximum_patch_distance)
         return NativeCellEvidence::unobserved_or_ambiguous;
     return NativeCellEvidence::supported_landmark_cell;
 }

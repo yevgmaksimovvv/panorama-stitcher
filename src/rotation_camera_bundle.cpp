@@ -256,12 +256,9 @@ RotationCameraResidual rotation_camera_residual(const RotationCamera &a, const R
     out.valid = true;
     return out;
 }
-RotationCamera increment_rotation_camera(const RotationCamera &camera, Direction3d delta, double log_focal,
-                                         double division_increment) {
+Homography increment_world_rotation(const Homography &camera_to_world,Direction3d delta) {
     if (!std::isfinite(delta.x) || !std::isfinite(delta.y) || !std::isfinite(delta.z) ||
-        !std::isfinite(log_focal) || !std::isfinite(division_increment) ||
-        std::hypot(delta.x, delta.y, delta.z) > 1 || std::abs(log_focal) > 1 ||
-        std::abs(division_increment) > 1)
+        std::hypot(delta.x, delta.y, delta.z) > 1)
         throw std::invalid_argument("Invalid local camera increment");
     const auto t = delta.x * delta.x + delta.y * delta.y + delta.z * delta.z;
     const auto a = t < 1e-8 ? 1 - t / 6 + t * t / 120 - t * t * t / 5040
@@ -273,15 +270,23 @@ RotationCamera increment_rotation_camera(const RotationCamera &camera, Direction
     auto exp = identity_homography;
     for (unsigned i = 0; i < 9; ++i)
         exp[i] += a * w[i] + b * square[i];
+    return orthogonal_roundoff(multiply(exp,camera_to_world));
+}
+RotationCamera increment_rotation_camera(const RotationCamera &camera, Direction3d delta, double log_focal,
+                                         double division_increment) {
+    if (!std::isfinite(log_focal) || !std::isfinite(division_increment) ||
+        std::abs(log_focal) > 1 || std::abs(division_increment) > 1)
+        throw std::invalid_argument("Invalid local camera increment");
+    const auto rotation = increment_world_rotation(camera.camera_to_world(),delta);
     auto k = camera.intrinsics();
     k.fx *= std::exp(log_focal);
     k.fy *= std::exp(log_focal);
-    return RotationCamera(k, orthogonal_roundoff(multiply(exp, camera.camera_to_world())),
+    return RotationCamera(k, rotation,
                           camera.division_coefficient() + division_increment);
 }
 std::vector<Homography> rotation_camera_pose_matrices(std::span<const RotationCamera> cameras,
                                                       std::size_t reference) {
-    if (cameras.empty() || cameras.size() > 15 || reference >= cameras.size())
+    if (cameras.empty() || reference >= cameras.size())
         throw std::invalid_argument("Invalid camera pose chart");
     std::vector<Homography> out;
     const auto k = intrinsic(cameras[reference].intrinsics());
@@ -308,10 +313,24 @@ RotationCameraBundle refine_rotation_cameras(std::span<const RotationCamera> ini
                                              std::span<const SeriesFitMatch> matches, std::size_t reference,
                                              const RotationCameraBundleConfig &c) {
     validate_rotation_camera_bundle_config(c);
-    if (initial.size() < 2 || initial.size() > 15 || reference >= initial.size() ||
+    if (initial.size() < 2 || reference >= initial.size() ||
         matches.size() > c.maximum_matches)
         throw std::invalid_argument("Invalid rotation-camera bundle context/configuration");
+    // This solver forms a dense normal matrix. Bound its workspace by the
+    // number of free parameters, which depends on the chosen camera model.
+    constexpr std::size_t maximum_normal_cells = 65'536;
     RotationCameraBundle out;
+    if (initial.size() > maximum_normal_cells) {
+        out.status = "refused_dense_normal_workspace";
+        return out;
+    }
+    const Layout layout{initial.size(), reference, c.shared_normalized_focal,
+                        c.refine_division_lenses, c.shared_division_coefficient};
+    out.parameters = layout.parameters();
+    if (out.parameters > maximum_normal_cells / out.parameters) {
+        out.status = "refused_dense_normal_workspace";
+        return out;
+    }
     out.configuration = c;
     out.reference = reference;
     out.initial.assign(initial.begin(), initial.end());
@@ -336,9 +355,6 @@ RotationCameraBundle refine_rotation_cameras(std::span<const RotationCamera> ini
             return camera.division_coefficient() != initial[reference].division_coefficient();
         }))
         throw std::invalid_argument("Shared division bundle needs identical initial coefficients");
-    const Layout layout{initial.size(), reference, c.shared_normalized_focal,
-                        c.refine_division_lenses, c.shared_division_coefficient};
-    out.parameters = layout.parameters();
     std::vector<std::size_t> parent(initial.size());
     std::iota(parent.begin(), parent.end(), 0);
     std::vector<std::optional<Point2d>> first_bearing(initial.size());

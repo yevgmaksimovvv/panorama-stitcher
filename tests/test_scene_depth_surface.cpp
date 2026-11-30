@@ -2,6 +2,7 @@
 #include "panorama/scene_depth_sweep.hpp"
 #include "panorama/scene_depth_refinement.hpp"
 #include "panorama/scene_native_reanchor.hpp"
+#include "panorama/fisheye_rotation.hpp"
 #include "panorama/native_image_geometry.hpp"
 
 #include <algorithm>
@@ -38,6 +39,46 @@ void plane() {
     }
     require(!surface.transfer(0,{151,111}).pixel,
             "A ray beyond the supported convex hull was extrapolated");
+}
+void calibrated_track_mesh() {
+    constexpr SeriesFrame size{401,401};
+    const FisheyeSensor lens(size,100,FisheyeProjection::equisolid);
+    const CalibratedRayCamera fisheye{[&](Point2d p) {return lens.direction(p);},
+                                      [&](Direction3d d) {return lens.coordinate(d);}};
+    std::array<PointPair,3> track{{{{350,190},{349,188}},{{372,200},{374,200}},{{356,219},{355,220}}}};
+    const CalibratedTrackMesh patch(fisheye,fisheye,{size,size},track,24,18);
+    require(patch.facet_count()==1,"A short calibrated triangle behind the optical axis was lost");
+    const auto reference = [&](bool right,std::array<double,3> weight) {
+        Direction3d v{0,0,0};
+        for (std::size_t i=0;i<3;++i) {
+            const auto d = lens.direction(right ? track[i].right : track[i].left).value();
+            require(d.z<0,"The test no longer exercises wide-angle acquisition");
+            v.x += weight[i]*d.x;
+            v.y += weight[i]*d.y;
+            v.z += weight[i]*d.z;
+        }
+        return lens.coordinate(v).value();
+    };
+    for (const auto weights : {std::array{.16,.29,.55},std::array{.65,.35,0.},std::array{0.,1.,0.}}) {
+        const auto p = reference(false,weights),expected = reference(true,weights);
+        const auto q = patch.transfer(0,p),back = q ? patch.transfer(1,*q) : std::nullopt;
+        require(q && back && std::hypot(q->x-expected.x,q->y-expected.y)<1e-8 &&
+                    std::hypot(p.x-back->x,p.y-back->y)<1e-8,
+                "Calibrated cone coordinates did not preserve the observed correspondence and inverse");
+    }
+    require(!patch.transfer(0,reference(false,{-.18,.42,.76})),"The calibrated triangle extrapolated");
+    std::vector<PointPair> competing(track.begin(),track.end());
+    for (const auto &p : track)
+        competing.push_back({{p.left.x-106,p.left.y},{p.right.x+1,p.right.y+1}});
+    const CalibratedTrackMesh overlap(fisheye,fisheye,{size,size},competing,24,18);
+    require(overlap.facet_count()==2,"The inverse test did not construct two competing triangles");
+    const std::array<double,3> interior{.25,.35,.40};
+    require(!overlap.transfer(1,reference(true,interior)) &&
+                !overlap.transfer(0,reference(false,interior)),
+            "Competing inverse projections selected an arbitrary source triangle");
+    std::swap(track[0].right,track[1].right);
+    const CalibratedTrackMesh flipped(fisheye,fisheye,{size,size},track,24,18);
+    require(!flipped.facet_count(),"A flipped target triangle was accepted");
 }
 void occlusion() {
     std::vector<Direction3d> points;
@@ -120,9 +161,28 @@ void rgb() {
                       << ' ' << row.symmetric_drift << '\n';
     }
     require(good == queries.size(),"Independent RGB did not recover the analytically aligned planar detail");
+    std::vector<PointPair> paired;
+    for (const auto &p : points) {
+        const auto x = camera.original_coordinate(p).value();
+        paired.push_back({x,{x.x-10,x.y}});
+    }
+    const CalibratedRayCamera rays{[&](Point2d p) {return camera.original_direction(p);},
+                                  [&](Direction3d d) {return camera.original_coordinate(d);}};
+    const SeriesFrame dimensions{intrinsics.width,intrinsics.height};
+    const CalibratedTrackMesh mesh(rays,rays,{dimensions,dimensions},paired,18,12);
+    const auto measure_mesh = [&](const RgbImage &target) {
+        return measure_native_mapped_points(a,target,queries,[&](Point2d p) {return mesh.transfer(0,p);},
+            [&](Point2d p) {return mesh.transfer(1,p);},config,{},identity_homography);
+    };
+    const auto local_rows = measure_mesh(b);
+    require(std::ranges::all_of(local_rows,[&](const auto &r) {
+                return r.match_valid && r.symmetric_drift<=config.maximum_p95_drift;
+            }),"Independent RGB could not verify the calibrated local transfer");
     std::ranges::fill(b.pixels,127);
     for (const auto &row : measure(b))
         require(!row.match_valid,"A blank photo passed a predicted depth patch");
+    for (const auto &row : measure_mesh(b))
+        require(!row.match_valid,"A blank photo passed a calibrated triangle");
 }
 void sweep() {
     NativeImageGeometryConfig config;
@@ -282,6 +342,8 @@ int main(int argc, char **argv) try {
     const std::string_view name(argv[1]);
     if (name == "plane")
         plane();
+    else if (name == "calibrated_track_mesh")
+        calibrated_track_mesh();
     else if (name == "occlusion")
         occlusion();
     else if (name == "rgb")

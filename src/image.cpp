@@ -15,9 +15,9 @@ bool inside_pixel_support(std::size_t width, std::size_t height, double x, doubl
     return x >= 0 && y >= 0 && x <= width-1 && y <= height-1;
 }
 
-std::uint64_t rgb8_fingerprint(const RgbImage &image) {
+std::uint64_t rgb8_fingerprint(const RgbImage &image,std::size_t maximum_pixels) {
     const auto area = checked_area(image.width, image.height);
-    if (area > 32'000'000 || image.pixels.size() != 3 * area)
+    if (area > maximum_pixels || area > std::numeric_limits<std::size_t>::max()/3 || image.pixels.size() != 3 * area)
         throw std::invalid_argument("Invalid RGB8 fingerprint image");
     std::uint64_t value = 14695981039346656037ULL;
     for (auto extent : {image.width, image.height})

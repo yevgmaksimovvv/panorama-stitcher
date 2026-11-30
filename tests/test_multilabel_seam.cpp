@@ -193,6 +193,19 @@ void invalid() {
     const auto empty = minimum_multilabel_cut({}, 3, {});
     require(empty.converged && empty.constraints_satisfied && empty.labels.empty(),
             "Empty objective mishandled");
+    constexpr auto count=maximum_spherical_sources;
+    constexpr auto last=count-1;
+    static_assert(last>64);
+    std::vector<double> wide_costs(2*count);
+    wide_costs[count+last]=2;
+    const std::array wide_domains{SphericalSourceMask{}.set(last),SphericalSourceMask{}.set(last).set(0)};
+    const std::array wide_edges{SeamEdge{0,1,5}};
+    const auto wide=minimum_multilabel_spherical_cut(wide_costs,count,wide_edges,wide_domains,4);
+    require(wide.constraints_satisfied && wide.converged && wide.labels==std::vector<std::uint8_t>{last,last} &&
+                wide.energy==2.,"A high source label disappeared from the spherical seam domain");
+    rejects([&] {
+        minimum_multilabel_spherical_cut(std::span(wide_costs).first(2*72),72,wide_edges,wide_domains,4);
+    });
 }
 } // namespace
 int main(int argc, char **argv) {

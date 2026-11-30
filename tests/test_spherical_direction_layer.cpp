@@ -84,6 +84,42 @@ void wrap() {
                 std::ranges::any_of(a.audit,[](const auto &r) { return r.pixel%width == width-1 && r.confirmed; }),
             "Fixed angular lattice dropped one edge of the periodic cut");
 }
+void context() {
+    constexpr auto pixel = mid+3;
+    const auto d = equirectangular_direction({double(pixel%width),double(pixel/width)},width,height);
+    const auto centre = front.original_coordinate(d);
+    require(centre.has_value(),"Native context control has no sensor centre");
+    auto image = texture(.51);
+    for (std::size_t y = 0; y < image.height; ++y)
+        for (std::size_t x = 0; x < image.width; ++x)
+            if (std::abs(double(x)-centre->x) <= 8 && std::abs(double(y)-centre->y) <= 8)
+                std::fill_n(image.pixels.data()+3*(y*image.width+x),3,134);
+    auto moved = image;
+    for (std::size_t y = 0; y < image.height; ++y)
+        for (std::size_t x = 3; x < image.width; ++x)
+            std::copy_n(image.pixels.data()+3*(y*image.width+x-3),3,
+                        moved.pixels.data()+3*(y*image.width+x));
+    const auto check = [&](const RgbImage &target,bool correct) {
+        auto depth = baseline();
+        std::ranges::fill(depth.status,SphericalDepthPixel::no_rgb_witness);
+        depth.samples.clear();
+        depth.status[pixel] = SphericalDepthPixel::unobserved;
+        SphericalDirectionLayer layer(std::move(depth));
+        const auto pair = layer.append(image,target,front,front,{0,1},identity_homography,config(),true);
+        require(pair.audit.size() == 1 && pair.context_patch_radius == 10 &&
+                    pair.audit.front().fine_status == "source_low_texture",
+                "Fine-scale texture failure did not open exactly one wider observation");
+        const auto &row = pair.audit.front();
+        require(row.confirmed == correct && row.rgb.match_valid &&
+                    (row.rgb.symmetric_drift <= config().maximum_p95_drift) == correct,
+                "Wider native patch bypassed the unchanged pixel error gate or failed to recover exact geometry");
+        const auto output = std::move(layer).finish();
+        require(std::ranges::count(output.sample_kind,2) == int(correct),
+                "Wider context coloured an unverified direction or its neighbours");
+    };
+    check(image,true);
+    check(moved,false);
+}
 } // namespace
 int main(int argc,char **argv) try {
     require(argc == 2,"Supply a spherical direction test");
@@ -94,6 +130,8 @@ int main(int argc,char **argv) try {
         colour();
     else if (mode == "wrap")
         wrap();
+    else if (mode == "context")
+        context();
     else
         throw std::invalid_argument("Unknown spherical direction test");
     return 0;

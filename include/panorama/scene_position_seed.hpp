@@ -1,6 +1,7 @@
 #pragma once
 
 #include "panorama/rotation_camera.hpp"
+#include "panorama/rotation_translation.hpp"
 #include "panorama/scene_tracks.hpp"
 
 namespace panorama {
@@ -19,6 +20,11 @@ struct ScenePositionSeed {
 // translation, sign and scale. Distinct-centre graph rank is bounded before
 // solving. Fixed rotations, no nonlinear refinement or publication claim.
 ScenePositionSeed seed_scene_positions(std::span<const RotationCamera> cameras,
+                                       std::span<const SceneTrack> tracks,
+                                       std::size_t reference = 0);
+// Wide-angle cameras may see past the optical axis. Depth sign is checked
+// along each acquired world ray rather than against the optical axis.
+ScenePositionSeed seed_scene_positions(std::span<const CalibratedRayCamera> cameras,
                                        std::span<const SceneTrack> tracks,
                                        std::size_t reference = 0);
 } // namespace panorama

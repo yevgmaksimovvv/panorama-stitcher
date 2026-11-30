@@ -46,4 +46,15 @@ NativeFragmentFusion integrate_native_area_fragments(std::span<const NativeAreaF
                                                      std::span<const radiometry::ColourMap> maps,
                                                      std::span<const std::size_t> priority,
                                                      const NativeFragmentFusionBudget &budget = {});
+
+struct NativeAreaSubcell {
+    std::array<double,3> rgb{};
+    double coverage=0;
+    std::uint16_t contributors=0;
+};
+// Repartition the same acquired fragments into a finer grid. Each subcell
+// uses the same source priority and mixture as the parent pixel.
+std::vector<NativeAreaSubcell> subdivide_native_area_pixel(
+    std::span<const NativeAreaFragment> fragments,std::span<const radiometry::ColourMap> maps,
+    std::span<const std::size_t> priority,double primary_weight,std::size_t scale);
 } // namespace panorama

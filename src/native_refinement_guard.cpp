@@ -1,4 +1,5 @@
 #include "panorama/native_refinement_guard.hpp"
+#include "panorama/native_window_mean_supplement.hpp"
 #include "panorama/rotation_sensor_map.hpp"
 #include <algorithm>
 #include <cmath>
@@ -56,9 +57,39 @@ double error(const NativeGeometryObservation &o, const NativeImageGeometryAudit 
     return std::max(std::hypot(a->x - o.matched.x, a->y - o.matched.y),
                     std::hypot(b->x - o.source_point.x, b->y - o.source_point.y));
 }
+class WindowWitnesses {
+  public:
+    WindowWitnesses(const NativeImageGeometryAudit &primary, const NativeWindowMeanSupplement *supplement) {
+        if (!supplement)
+            return;
+        entries_ = supplement->attempts;
+        std::size_t next = 0;
+        for (const auto &e : entries_) {
+            require(e.primary_row >= next && e.primary_row < primary.observations.size());
+            next = e.primary_row + 1;
+            const auto &a = primary.observations[e.primary_row];
+            const auto &b = e.observation;
+            require(a.eligible && !a.match_valid && a.source == b.source && a.target == b.target &&
+                    a.pair == b.pair && a.cell == b.cell && a.reverse == b.reverse &&
+                    a.source_point.x == b.source_point.x && a.source_point.y == b.source_point.y &&
+                    (!b.match_valid || b.eligible));
+        }
+    }
+    const NativeGeometryObservation &pick(std::size_t index, const NativeGeometryObservation &primary) {
+        if (current_ == entries_.size() || entries_[current_].primary_row != index)
+            return primary;
+        const auto &supplement = entries_[current_++].observation;
+        return supplement.match_valid ? supplement : primary;
+    }
+  private:
+    std::span<const NativeWindowMeanMeasurement> entries_;
+    std::size_t current_ = 0;
+};
 } // namespace
 NativeRefinementGuard assess_native_refinement(const NativeImageGeometryAudit &base,
-                                               const NativeImageGeometryAudit &after) {
+                                               const NativeImageGeometryAudit &after,
+                                               const NativeWindowMeanSupplement *baseline_supplement,
+                                               const NativeWindowMeanSupplement *proposal_supplement) {
     require(base.processing_completed && after.processing_completed &&
             base.configuration == after.configuration && base.columns == after.columns &&
             base.sampling_reference_poses==after.sampling_reference_poses &&
@@ -110,6 +141,7 @@ NativeRefinementGuard assess_native_refinement(const NativeImageGeometryAudit &b
         }
     }
     const auto grid = base.columns * base.rows;
+    WindowWitnesses baseline_witnesses(base, baseline_supplement), proposal_witnesses(after, proposal_supplement);
     NativeRefinementGuard out;
     bool lost_projection = false;
     for (std::size_t pair = 0; pair < base.pairs.size(); ++pair) {
@@ -128,12 +160,14 @@ NativeRefinementGuard assess_native_refinement(const NativeImageGeometryAudit &b
                 o.source_point.x == p.source_point.x && o.source_point.y == p.source_point.y &&
                 o.source_stddev == p.source_stddev && o.corner_fraction == p.corner_fraction);
             out.missing_eligible += o.eligible && !p.eligible;
-            out.missing_matches += o.match_valid && !p.match_valid;
-            if (!o.match_valid)
+            const auto &old = baseline_witnesses.pick(i, o);
+            const auto &measured = proposal_witnesses.pick(i, p);
+            out.missing_matches += old.match_valid && !measured.match_valid;
+            if (!old.match_valid)
                 continue;
-            require(o.eligible && std::isfinite(o.matched.x) && std::isfinite(o.matched.y) &&
-                    o.best_distance >= 0 && o.backward_distance >= 0 && o.roundtrip >= 0);
-            const auto before = error(o, base), proposed = error(o, after);
+            require(old.eligible && std::isfinite(old.matched.x) && std::isfinite(old.matched.y) &&
+                    old.best_distance >= 0 && old.backward_distance >= 0 && old.roundtrip >= 0);
+            const auto before = error(old, base), proposed = error(old, after);
             require(before >= 0);
             lost_projection |= proposed < 0;
             out.points.push_back({i, before, proposed});

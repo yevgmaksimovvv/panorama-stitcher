@@ -1,4 +1,5 @@
 #include "panorama/rotation_translation.hpp"
+#include "panorama/fisheye_rotation.hpp"
 
 #include <cmath>
 #include <iostream>
@@ -136,6 +137,45 @@ void rotation_bias() {
     std::cout << "Known zero movement with biased yaw: " << apparent_translation
               << " of 77 points would appear to favour translation\n";
 }
+void fisheye() {
+    const auto c = std::cos(yaw),s = std::sin(yaw);
+    const auto local = [&](Direction3d d) {return Direction3d{c*d.x-s*d.z,d.y,s*d.x+c*d.z};};
+    const auto world = [&](Direction3d d) {return Direction3d{c*d.x+s*d.z,d.y,-s*d.x+c*d.z};};
+    const FisheyeSensor lens({1921,1881},570,FisheyeProjection::equisolid);
+    const CalibratedRayCamera left{[&](Point2d p) {return lens.direction(p);},
+                                   [&](Direction3d d) {return lens.coordinate(d);}};
+    const CalibratedRayCamera right{[&](Point2d p) -> std::optional<Direction3d> {
+        const auto d = lens.direction(p);
+        return d ? std::optional(world(*d)) : std::nullopt;
+    },[&](Direction3d d) {return lens.coordinate(local(d));}};
+    const auto photograph = [](Direction3d d) {
+        const auto radial = std::hypot(d.x,d.y);
+        const auto scale = 1140*std::sin(.5*std::atan2(radial,d.z))/radial;
+        return Point2d{960+d.x*scale,940+d.y*scale};
+    };
+    const auto visible = [&](std::size_t i,bool held_out,Vec shift) {
+        const auto tilt = .41+.106*(i%13)+(held_out ? .014 : 0);
+        const auto azimuth = .34*(i/13)+.047*(i%13)+(held_out ? .17 : 0);
+        const auto radius = 4.+(i%5)+(held_out ? .6 : 0);
+        const Direction3d p{radius*std::sin(tilt)*std::cos(azimuth),radius*std::sin(tilt)*std::sin(azimuth),
+                             radius*std::cos(tilt)};
+        return PointPair{photograph(p),photograph(local({p.x-shift[0],p.y-shift[1],p.z-shift[2]}))};
+    };
+    std::vector<TranslationPairObservation> shifted,fixed;
+    for (std::size_t i=0;i<104;++i) {
+        shifted.push_back({visible(i,false,baseline),1});
+        fixed.push_back({visible(i,false,{0,0,0}),1});
+    }
+    const auto fit = fit_rotation_translation(left,right,shifted);
+    require(fit.available && fit.positive_depth_inliers == shifted.size() && alignment(fit.baseline)>1-1e-10,
+            "Calibrated fisheye rays did not recover the known translation");
+    require(!fit_rotation_translation(left,right,fixed).available,"Fisheye pure rotation fabricated an observable baseline");
+    for (std::size_t i=0;i<104;++i) {
+        const auto r = measure_rotation_translation(left,right,fit,visible(i,true,baseline));
+        require(r.status == "measured" && r.translation_correction_px < 1e-7,
+                "An independent wide-angle observation did not triangulate onto its acquired pixels");
+    }
+}
 } // namespace
 
 int main(int argc, char **argv) try {
@@ -149,6 +189,8 @@ int main(int argc, char **argv) try {
         opposite_motion();
     else if (name == "rotation_bias")
         rotation_bias();
+    else if (name == "fisheye")
+        fisheye();
     else
         throw std::invalid_argument("Unknown translation geometry test");
     return 0;

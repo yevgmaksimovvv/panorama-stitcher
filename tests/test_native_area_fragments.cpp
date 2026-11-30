@@ -59,6 +59,20 @@ void support() {
     require(std::abs(gap.coverage - .4) < 1e-15 && std::abs(gap.preferred_integral[0] - .2) < 1e-15 &&
                 std::abs(gap.preferred_integral[2] - .2) < 1e-15,
             "Area fusion painted unobserved geometry between disjoint fragments");
+    const auto detail=subdivide_native_area_pixel(std::array{rect(0,-.5,-.125,{1,0,0}),
+                                                            rect(1,.125,.5,{0,0,1})},maps,order,1.,8);
+    double mass=0,red=0,blue=0;
+    for (std::size_t p=0;p<detail.size();++p) {
+        const auto &sample=detail[p];
+        const auto col=p%8;
+        const auto sources=col<3 ? 1U : col>4 ? 2U : 0U;
+        require(sample.contributors==sources && sample.coverage==double(sources!=0),
+                "A finer raster confused two disjoint original supports or filled their gap");
+        mass+=sample.coverage;
+        red+=sample.coverage*sample.rgb[0];
+        blue+=sample.coverage*sample.rgb[2];
+    }
+    require(mass==48 && red==24 && blue==24,"Subpixel refinement changed parent area or colour mass");
     const auto empty = integrate_native_area_fragments({}, maps, order);
     require(empty.coverage == 0 && empty.preferred_integral == std::array<double, 3>{},
             "Empty source support produced rendered radiance");

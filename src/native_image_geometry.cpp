@@ -1,4 +1,4 @@
-#include "panorama/native_image_geometry.hpp"
+#include "panorama/native_window_mean_supplement.hpp"
 #include "panorama/scene_depth_sweep.hpp"
 #include "panorama/detail/native_local_minima.hpp"
 #include "panorama/detail/native_descriptor_filter.hpp"
@@ -7,6 +7,7 @@
 #include "panorama/native_footprint.hpp"
 #include "panorama/harris.hpp"
 #include "panorama/rotation_sensor_map.hpp"
+#include "panorama/resampling.hpp"
 #include <algorithm>
 #include <cmath>
 #include <limits>
@@ -203,6 +204,19 @@ std::optional<Patch> source_patch(const FloatImage &im, Point2d centre, const Na
             offsets[count++] = {dx, dy};
     return source_patch_offsets(im, centre, std::span(offsets).first(count));
 }
+std::optional<Point2d> map_audited_mesh(const ForwardSourceMesh &source, const ForwardSourceMesh &target,
+                                       Point2d p, std::size_t iterations, bool &unproved, bool &outside) {
+    const auto reference = source.original_to_reference(p);
+    if (!reference) {
+        unproved = true;
+        return {};
+    }
+    const auto query = target.query_reference(*reference, iterations);
+    unproved |= query.inside && !query.point;
+    outside |= !query.inside;
+    return query.point;
+}
+
 NativeFootprintPair footprint_at(const Homography &h,Point2d p) {
     const auto q=project(h,p);const auto z=h[6]*p.x+h[7]*p.y+h[8];
     if(!q || z==0){NativeFootprintPair out;out.status="sampling_reference_pole";return out;}
@@ -252,7 +266,8 @@ std::optional<Patch> footprint_source_patch(const FloatImage &im,Point2d centre,
 }
 std::optional<NativeFilteredRegion> footprint_target(const FloatImage &image,const NativeFootprintPair &f,
                                                      std::vector<Point2d> &points,const NativeImageGeometryConfig&c,
-                                                     bool &unproved,NativeTranslationDomain *domain=nullptr) {
+                                                     bool &unproved,NativeTranslationDomain *domain=nullptr,
+                                                     bool allow_shifted_support=false) {
     Point2d low=points.front(),high=low;
     for(auto p:points){low.x=std::min(low.x,p.x);low.y=std::min(low.y,p.y);high.x=std::max(high.x,p.x);high.y=std::max(high.y,p.y);}
     const auto margin=double(c.search_radius);
@@ -263,10 +278,25 @@ std::optional<NativeFilteredRegion> footprint_target(const FloatImage &image,con
     if(c.search_support==NativeSearchSupport::acquired_translations) {
         const Point2d acquired_minimum{-double(f.target.min_x),-double(f.target.min_y)},
             acquired_maximum{double(image.width()-1)-f.target.max_x,double(image.height()-1)-f.target.max_y};
-        // Every zero-shift descriptor sample still needs its complete filter.
-        // Low texture is not treated as absence: no RGB values enter this test.
-        if(low.x<acquired_minimum.x||low.y<acquired_minimum.y||high.x>acquired_maximum.x||high.y>acquired_maximum.y)return {};
-        if(domain) {
+        // The forward audit requires its nominal filtered descriptor. The reverse
+        // check may use a one-sided interval with complete acquired taps.
+        const bool zero_acquired = low.x >= acquired_minimum.x && low.y >= acquired_minimum.y &&
+            high.x <= acquired_maximum.x && high.y <= acquired_maximum.y;
+        if (!zero_acquired) {
+            if (!allow_shifted_support || !domain)
+                return {};
+            // The nominal halo may be outside but a complete shifted halo
+            // can be acquired. Intersect the translation box analytically.
+            const auto l = acquired_minimum.x - low.x, r = acquired_maximum.x - high.x;
+            const auto t = acquired_minimum.y - low.y, b = acquired_maximum.y - high.y;
+            *domain = {std::max(-margin, l),std::min(margin, r),std::max(-margin, t),std::min(margin, b),
+                std::uint8_t((l >= -margin ? 1 : 0) | (r <= margin ? 2 : 0) |
+                             (t >= -margin ? 4 : 0) | (b <= margin ? 8 : 0))};
+            if (domain->left > domain->right || domain->top > domain->bottom)
+                return {};
+            minimum = {low.x + domain->left,low.y + domain->top};
+            maximum = {std::floor(high.x + domain->right) + 1,std::floor(high.y + domain->bottom) + 1};
+        } else if(domain) {
             std::vector<Point2d> acquired;acquired.reserve(points.size());
             for(auto p:points)acquired.push_back({p.x-acquired_minimum.x,p.y-acquired_minimum.y});
             *domain=detail::native_acquired_translation_domain(acquired,
@@ -614,6 +644,31 @@ std::size_t cluster(std::span<const std::uint8_t> bad, std::size_t width, std::s
         }
     return largest;
 }
+void finalize_pair_audit(NativeGeometryPairAudit &audit, const std::vector<double> &drifts,
+                         const NativeImageGeometryConfig &c) {
+    audit.assessable = audit.eligible >= c.minimum_matches;
+    audit.match_fraction = audit.eligible ? double(audit.matched) / audit.eligible : 0;
+    audit.median_drift = quantile(drifts, .5);
+    audit.p95_drift = quantile(drifts, .95);
+
+    if (audit.matched < c.minimum_matches ||
+        std::min(audit.matched_direction[0], audit.matched_direction[1]) < c.minimum_matches / 4)
+        audit.reasons.push_back("insufficient_native_two_way_matches");
+    if (audit.match_fraction < c.minimum_match_fraction)
+        audit.reasons.push_back("unexplained_native_texture");
+    if (audit.median_drift < 0 || audit.median_drift > c.maximum_median_drift)
+        audit.reasons.push_back("native_median_drift");
+    if (audit.p95_drift < 0 || audit.p95_drift > c.maximum_p95_drift)
+        audit.reasons.push_back("native_tail_drift");
+    if (std::min(audit.hull_fraction[0], audit.hull_fraction[1]) < c.minimum_hull_fraction)
+        audit.reasons.push_back("native_support_not_spread");
+    if (audit.largest_failure_cluster > c.maximum_failure_cluster)
+        audit.reasons.push_back("native_failure_cluster");
+    if (audit.unproved_mappings)
+        audit.reasons.push_back("native_nonlinear_mapping_unproved");
+    if(audit.unproved_sampling)audit.reasons.push_back("native_sampling_unproved");
+    audit.supported = audit.reasons.empty();
+}
 void validate_config(const NativeImageGeometryConfig &c) {
     if ((c.query_placement != NativeQueryPlacement::grid_centres &&
          !uses_source_harris_queries(c.query_placement)) ||
@@ -656,29 +711,24 @@ void validate_config(const NativeImageGeometryConfig &c) {
 }
 } // namespace
 namespace {
-template<class Group>
-std::vector<std::optional<Point2d>> native_harris_grouped(
-    const RgbImage &image, const NativeImageGeometryConfig &config, std::size_t groups,
-    const Group &group, const std::function<bool(Point2d)> &eligible) {
+template<class Visit>
+float visit_native_harris_maxima(const RgbImage &image,const NativeImageGeometryConfig &config,
+                               std::size_t maximum_pixels,const Visit &visit) {
     validate_config(config);
     const auto area = checked_area(image.width, image.height);
-    if (!uses_source_harris_queries(config.query_placement) || area > maximum_original_image_pixels ||
+    if (!uses_source_harris_queries(config.query_placement) || area > maximum_pixels ||
         image.pixels.size() != 3 * area)
         throw std::invalid_argument("Invalid original RGB for tiled Harris queries");
 
     constexpr std::size_t tile = 512;
     const HarrisConfig detector;
     auto suppression = NmsConfig{};
-    const double relative = config.query_placement == NativeQueryPlacement::source_harris_positive
-                                ? 0 : suppression.relative_threshold;
     suppression.relative_threshold = 0;
     const auto border = suppression.border = std::max(suppression.border, harris_support_border(detector));
     const auto halo = border + suppression.radius;
-    std::vector<std::optional<Point2d>> selected(groups);
-    std::vector<float> strength(selected.size(), -std::numeric_limits<float>::infinity());
     float peak = -std::numeric_limits<float>::infinity();
     if (image.width <= 2 * border || image.height <= 2 * border)
-        return selected;
+        return peak;
     const auto end_x = image.width - border, end_y = image.height - border;
     for (std::size_t y = border; y < end_y; y += tile)
         for (std::size_t x = border; x < end_x; x += tile) {
@@ -696,27 +746,47 @@ std::vector<std::optional<Point2d>> native_harris_grouped(
                         continue;
                     const auto value = maps.response.pixels()[offset];
                     peak = std::max(peak, value);
-                    const Point2d point{double(xx), double(yy)};
-                    const auto cell = group(point);
-                    if (!cell)
-                        continue;
-                    if (*cell >= groups)
-                        throw std::invalid_argument("Native fitted witness group is out of bounds");
-                    const auto old = selected[*cell];
-                    const bool earlier = old && (yy < old->y || (yy == old->y && xx < old->x));
-                    if ((value > strength[*cell] || (value == strength[*cell] && earlier)) &&
-                        (!eligible || eligible(point))) {
-                        strength[*cell] = value;
-                        selected[*cell] = point;
-                    }
+                    visit(Point2d{double(xx),double(yy)},value);
                 }
         }
+    return peak;
+}
+bool stronger_native_corner(Point2d p,float value,const std::optional<Point2d> &old,float strength) {
+    return value>strength || (value==strength && old && (p.y<old->y || (p.y==old->y && p.x<old->x)));
+}
+std::size_t native_harris_cell(const RgbImage &image,const NativeImageGeometryConfig &config,Point2d p) {
+    return std::size_t(p.y)*config.rows/image.height*config.columns+
+           std::size_t(p.x)*config.columns/image.width;
+}
+void apply_native_harris_floor(const NativeImageGeometryConfig &config,float peak,std::span<const float> strength,
+                               std::span<std::optional<Point2d>> selected) {
+    const double relative = config.query_placement == NativeQueryPlacement::source_harris_positive
+                                ? 0 : NmsConfig{}.relative_threshold;
     // A weaker candidate never suppresses a stronger one. The global positive
     // peak survives local NMS, so apply the historical relative cutoff once.
     if (relative > 0 && peak > 0)
         for (std::size_t i = 0; i < selected.size(); ++i)
             if (strength[i] < relative * peak)
                 selected[i].reset();
+}
+template<class Group>
+std::vector<std::optional<Point2d>> native_harris_grouped(
+    const RgbImage &image,const NativeImageGeometryConfig &config,std::size_t groups,
+    const Group &group,const std::function<bool(Point2d)> &eligible) {
+    std::vector<std::optional<Point2d>> selected(groups);
+    std::vector<float> strength(groups,-std::numeric_limits<float>::infinity());
+    const auto peak = visit_native_harris_maxima(image,config,maximum_original_image_pixels,[&](Point2d p,float value) {
+        const auto cell = group(p);
+        if (!cell)
+            return;
+        if (*cell>=groups)
+            throw std::invalid_argument("Native fitted witness group is out of bounds");
+        if (stronger_native_corner(p,value,selected[*cell],strength[*cell]) && (!eligible || eligible(p))) {
+            strength[*cell] = value;
+            selected[*cell] = p;
+        }
+    });
+    apply_native_harris_floor(config,peak,strength,selected);
     return selected;
 }
 } // namespace
@@ -724,8 +794,7 @@ std::vector<std::optional<Point2d>> detail::native_harris_queries(
     const RgbImage &image, const NativeImageGeometryConfig &config,
     const std::function<bool(Point2d)> &eligible) {
     return native_harris_grouped(image,config,config.columns*config.rows,[&](Point2d p) {
-        return std::optional(std::size_t(p.y)*config.rows/image.height*config.columns+
-                             std::size_t(p.x)*config.columns/image.width);
+        return std::optional(native_harris_cell(image,config,p));
     },eligible);
 }
 std::vector<std::optional<Point2d>> detail::native_grouped_harris_queries(
@@ -736,6 +805,33 @@ std::vector<std::optional<Point2d>> detail::native_grouped_harris_queries(
     if (!groups)
         return {};
     return native_harris_grouped(image,config,groups,group,{});
+}
+std::vector<std::vector<std::optional<Point2d>>> detail::native_overlap_harris_queries(
+    const RgbImage &image,const NativeImageGeometryConfig &config,
+    std::span<const std::function<bool(Point2d)>> eligible) {
+    validate_config(config);
+    if (eligible.empty() || eligible.size()>15)
+        throw std::invalid_argument("Invalid native Harris overlap count");
+    const auto cells = config.columns*config.rows;
+    std::vector<std::vector<std::optional<Point2d>>> selected(eligible.size());
+    std::vector<std::vector<float>> strength(eligible.size());
+    for (std::size_t target=0;target<eligible.size();++target)
+        if (eligible[target]) {
+            selected[target].resize(cells);
+            strength[target].resize(cells,-std::numeric_limits<float>::infinity());
+        }
+    const auto peak = visit_native_harris_maxima(image,config,maximum_resampling_source_pixels,[&](Point2d p,float value) {
+        const auto cell = native_harris_cell(image,config,p);
+        for (std::size_t target=0;target<eligible.size();++target)
+            if (eligible[target] && stronger_native_corner(p,value,selected[target][cell],strength[target][cell]) &&
+                eligible[target](p)) {
+                selected[target][cell] = p;
+                strength[target][cell] = value;
+            }
+    });
+    for (std::size_t target=0;target<eligible.size();++target)
+        apply_native_harris_floor(config,peak,strength[target],selected[target]);
+    return selected;
 }
 void validate_native_image_geometry_config(const NativeImageGeometryConfig &config) { validate_config(config); }
 std::vector<NativeGeometryObservation> measure_native_pair_points(const RgbImage &source,
@@ -896,7 +992,7 @@ std::vector<NativeGeometryObservation> measure_native_mapped_impl(
             std::optional<NativeFilteredRegion> reverse_region;
             NativeTranslationDomain backward_domain;
             if (common && target_patch && reverse_points) {
-                reverse_region = footprint_target(a, reverse_footprint, *reverse_points, c, unproved_sampling,&backward_domain);
+                reverse_region = footprint_target(a, reverse_footprint, *reverse_points, c, unproved_sampling,&backward_domain,true);
                 if (!reverse_region) reverse_points.reset();
             }
             if (!target_patch || target_patch->deviation < c.minimum_stddev ||
@@ -1541,17 +1637,9 @@ NativeImageGeometryAudit audit_native_image_geometry(
                             outside_camera_target |= !q.has_value();
                             return q;
                         }
-                        if (!out.source_meshes.empty()) {
-                            const auto r = out.source_meshes[a].original_to_reference(p);
-                            if(!r){
-                                unproved_mapping = true;
-                                return std::optional<Point2d>{};
-                            }
-                            const auto query=out.source_meshes[b].query_reference(*r,c.maximum_inverse_iterations);
-                            unproved_mapping|=query.inside && !query.point;
-                            outside_mesh_target|=!query.inside;
-                            return query.point;
-                        }
+                        if (!out.source_meshes.empty())
+                            return map_audited_mesh(out.source_meshes[a], out.source_meshes[b], p,
+                                c.maximum_inverse_iterations, unproved_mapping, outside_mesh_target);
                         const auto q = map_deformed_pair(model, {images[a].width, images[a].height, fa},
                                                          {images[b].width, images[b].height, fb, c.maximum_inverse_iterations}, p);
                         unproved_mapping |= !q.has_value();
@@ -1621,7 +1709,7 @@ NativeImageGeometryAudit audit_native_image_geometry(
                                 std::optional<NativeFilteredRegion> reverse_region;
                                 NativeTranslationDomain backward_domain;
                                 if(common && target_patch && reverse_points) {
-                                    reverse_region=footprint_target(gray[direction],reverse_footprint,*reverse_points,c,unproved_sampling,&backward_domain);
+                                    reverse_region=footprint_target(gray[direction],reverse_footprint,*reverse_points,c,unproved_sampling,&backward_domain,true);
                                     if(!reverse_region)reverse_points.reset();
                                 }
                                 if (!target_patch || target_patch->deviation < c.minimum_stddev ||
@@ -1671,6 +1759,13 @@ NativeImageGeometryAudit audit_native_image_geometry(
                         unproved_sampling = false;
                         o.status = "outside_camera_target_support";
                     }
+                    // A certified mesh miss is outside the target acquisition.
+                    // The frozen sampling chart may be singular there, but
+                    // no target footprint is needed for an absent observation.
+                    if (!predicted && outside_mesh_target && !unproved_mapping) {
+                        unproved_sampling = false;
+                        o.status = "outside_mesh_target_support";
+                    }
                     if(lens_pair && !predicted && outside_projective_target && !unproved_mapping) {
                         unproved_sampling=false;o.status="outside_projective_lens_target_support";
                     }
@@ -1688,31 +1783,11 @@ NativeImageGeometryAudit audit_native_image_geometry(
             audit.largest_failure_cluster =
                 std::max(audit.largest_failure_cluster, cluster(bad, c.columns, c.rows));
         }
-        audit.assessable = audit.eligible >= c.minimum_matches;
-        audit.match_fraction = audit.eligible ? double(audit.matched) / audit.eligible : 0;
-        audit.median_drift = quantile(drifts, .5);
-        audit.p95_drift = quantile(drifts, .95);
         for (std::size_t d = 0; d < 2; ++d) {
             const auto s = d ? pair.second : pair.first;
             audit.hull_fraction[d] = hull_fraction(hulls[d], images[s].width, images[s].height);
         }
-        if (audit.matched < c.minimum_matches ||
-            std::min(audit.matched_direction[0], audit.matched_direction[1]) < c.minimum_matches / 4)
-            audit.reasons.push_back("insufficient_native_two_way_matches");
-        if (audit.match_fraction < c.minimum_match_fraction)
-            audit.reasons.push_back("unexplained_native_texture");
-        if (audit.median_drift < 0 || audit.median_drift > c.maximum_median_drift)
-            audit.reasons.push_back("native_median_drift");
-        if (audit.p95_drift < 0 || audit.p95_drift > c.maximum_p95_drift)
-            audit.reasons.push_back("native_tail_drift");
-        if (std::min(audit.hull_fraction[0], audit.hull_fraction[1]) < c.minimum_hull_fraction)
-            audit.reasons.push_back("native_support_not_spread");
-        if (audit.largest_failure_cluster > c.maximum_failure_cluster)
-            audit.reasons.push_back("native_failure_cluster");
-        if (audit.unproved_mappings)
-            audit.reasons.push_back("native_nonlinear_mapping_unproved");
-        if(audit.unproved_sampling)audit.reasons.push_back("native_sampling_unproved");
-        audit.supported = audit.reasons.empty();
+        finalize_pair_audit(audit, drifts, c);
         if ((pair.required || audit.assessable) && !audit.supported)
             out.image_alignment_supported = false;
         out.pairs.push_back(std::move(audit));
@@ -1766,6 +1841,140 @@ NativeImageGeometryAudit audit_native_image_geometry(
     out.processing_completed = true;
     return out;
 }
+NativeWindowMeanSupplement audit_native_window_mean_supplement(std::span<const RgbImage> images,
+                                                             const NativeImageGeometryAudit &primary) {
+    auto config = primary.configuration;
+    validate_config(config);
+    const auto cells = config.columns * config.rows;
+    const auto frames = images.size();
+    const bool meshes = !primary.source_meshes.empty();
+    if (frames < 2 || frames > 15 || primary.pairs.empty() ||
+        !primary.processing_completed || !native_projective_lens_snapshot_matches(primary) ||
+        !primary.source_cameras.empty() || !primary.source_deformations.empty() ||
+        (meshes ? primary.source_meshes.size() != frames || !primary.source_projective_lenses.empty()
+                : primary.source_projective_lenses.size() != frames) ||
+        frames != primary.original_fingerprints.size() || frames != primary.sampling_reference_poses.size() ||
+        config.sampling != NativePatchSampling::common_footprint ||
+        config.descriptor != NativePatchDescriptor::gaussian_grid ||
+        !uses_source_harris_queries(config.query_placement) ||
+        primary.columns != config.columns || primary.rows != config.rows ||
+        primary.pairs.size() * 2 * cells != primary.observations.size())
+        throw std::invalid_argument("Window mean supplement requires a complete fitted Gaussian audit");
+    for (std::size_t f = 0; f < frames; ++f) {
+        if (rgb8_fingerprint(images[f]) != primary.original_fingerprints[f])
+            throw std::invalid_argument("Window mean supplement original images changed");
+        if (meshes && (!primary.source_meshes[f].certificate().injective ||
+                       primary.source_meshes[f].width() != images[f].width ||
+                       primary.source_meshes[f].height() != images[f].height))
+            throw std::invalid_argument("Window mean supplement mesh source context differs");
+    }
+    config.descriptor = NativePatchDescriptor::colour_window_means;
+    config.query_placement = NativeQueryPlacement::grid_centres;
+    NativeWindowMeanSupplement result;
+    for (std::size_t i = 0; i < primary.pairs.size(); ++i) {
+        auto pair = primary.pairs[i];
+        const auto a = pair.first, b = pair.second;
+        if (a >= b || b >= frames)
+            throw std::invalid_argument("Window mean supplement pair identity changed");
+        const auto &frozen = primary.sampling_reference_poses;
+        const auto inverse = invert_homography(frozen[b]);
+        const auto forward = inverse ? multiply_homographies(*inverse, frozen[a]) : std::nullopt;
+        const auto reverse = forward ? invert_homography(*forward) : std::nullopt;
+        if (!forward || !reverse)
+            throw std::invalid_argument("Window mean supplement sampling chart is singular");
+        std::optional<ProjectiveLensPair> geometry;
+        if (!meshes)
+            geometry.emplace(primary.source_projective_lenses[a], primary.source_projective_lenses[b]);
+        pair.matched = pair.drift_exceeded = pair.largest_failure_cluster = 0;
+        pair.matched_direction = {};
+        pair.reasons.clear();
+        std::vector<double> drifts;
+        for (std::size_t direction = 0; direction < 2; ++direction) {
+            const auto from = direction ? b : a, to = direction ? a : b;
+            const auto start = (2 * i + direction) * cells;
+            const auto rows = std::span(primary.observations).subspan(start, cells);
+            std::vector<Point2d> queries;
+            std::vector<std::size_t> offsets;
+            for (std::size_t k = 0; k < rows.size(); ++k) {
+                const auto &row = rows[k];
+                if (row.pair != i || row.cell != k || row.source != from || row.target != to ||
+                    row.reverse != bool(direction) || (row.match_valid && !row.eligible))
+                    throw std::invalid_argument("Window mean supplement query identity changed");
+                if (row.eligible && !row.match_valid &&
+                    row.status != "native_sampling_work_or_metric_unproved" &&
+                    row.status != "native_nonlinear_mapping_unproved") {
+                    queries.push_back(row.source_point);
+                    offsets.push_back(k);
+                }
+            }
+            std::vector<NativeGeometryObservation> measured;
+            const auto chart = direction ? reverse : forward;
+            if (!queries.empty() && geometry) {
+                const auto map = [&](Point2d p) { return direction ? geometry->backward(p) : geometry->forward(p); };
+                const auto back = [&](Point2d p) { return direction ? geometry->forward(p) : geometry->backward(p); };
+                measured = measure_native_mapped_points(images[from], images[to], queries, map, back, config, {}, chart);
+            } else if (!queries.empty()) {
+                const auto &mesh_from = primary.source_meshes[from];
+                const auto &mesh_to = primary.source_meshes[to];
+                std::vector<std::uint8_t> unproved(queries.size());
+                const auto map = [&](std::size_t k, const ForwardSourceMesh &a, const ForwardSourceMesh &b, Point2d p) {
+                    bool unknown = false, outside = false;
+                    const auto q = map_audited_mesh(a, b, p, config.maximum_inverse_iterations, unknown, outside);
+                    unproved[k] |= unknown;
+                    return q;
+                };
+                std::vector<NativeMappedPointQuery> batch;
+                batch.reserve(queries.size());
+                for (std::size_t k = 0; k < queries.size(); ++k)
+                    batch.push_back({queries[k],
+                        [&, k](Point2d p) { return map(k, mesh_from, mesh_to, p); },
+                        [&, k](Point2d p) { return map(k, mesh_to, mesh_from, p); }});
+                measured = measure_native_mapped_queries(images[from], images[to], batch, config, {}, chart);
+                for (std::size_t k = 0; k < measured.size(); ++k)
+                    if (unproved[k]) {
+                        measured[k].match_valid = false;
+                        measured[k].status = "native_nonlinear_mapping_unproved";
+                    }
+            }
+            std::vector<std::uint8_t> bad(cells);
+            std::vector<Point2d> hull;
+            std::size_t next = 0;
+            for (std::size_t k = 0; k < rows.size(); ++k) {
+                auto evidence = &rows[k];
+                if (next < offsets.size() && offsets[next] == k) {
+                    auto &other = measured.at(next++);
+                    other.pair = i;
+                    other.cell = k;
+                    other.source = from;
+                    other.target = to;
+                    other.reverse = direction != 0;
+                    result.attempts.push_back({start + k, other});
+                    if (other.match_valid)
+                        evidence = &other;
+                }
+                bad[k] = rows[k].eligible && (!evidence->match_valid ||
+                                               evidence->symmetric_drift > config.maximum_p95_drift);
+                if (evidence->match_valid) {
+                    drifts.push_back(evidence->symmetric_drift);
+                    hull.push_back(rows[k].source_point);
+                    ++pair.matched;
+                    ++pair.matched_direction[direction];
+                    pair.drift_exceeded += evidence->symmetric_drift > config.maximum_p95_drift;
+                }
+            }
+            pair.largest_failure_cluster = std::max(pair.largest_failure_cluster, cluster(bad, config.columns, config.rows));
+            pair.hull_fraction[direction] = hull_fraction(hull, images[from].width, images[from].height);
+        }
+        finalize_pair_audit(pair, drifts, config);
+        result.combined_pairs.push_back(std::move(pair));
+    }
+    result.image_alignment_supported = primary.required_graph_connected &&
+        std::ranges::all_of(result.combined_pairs, [](const auto &pair) {
+            return pair.supported || (!pair.required && !pair.assessable);
+        });
+    return result;
+}
+
 bool native_camera_snapshot_matches(const NativeImageGeometryAudit &audit) {
     if (audit.source_cameras.size() != audit.source_camera_fingerprints.size())
         return false;

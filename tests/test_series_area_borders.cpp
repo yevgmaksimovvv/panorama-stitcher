@@ -137,10 +137,32 @@ void closure() {
     f.colour.frames[4].stable_key = rgb8_fingerprint(f.images[4]);
     const auto refused = review_series_area_borders(f.images, f.base, f.colour);
     require(refused.completed && !refused.transitions_supported && !refused.preference.feasible &&
-                refused.review_available && refused.unproved_transitions > 0 &&
+                refused.review_available && refused.unproved_transitions == 0 && refused.conflicts == 1 &&
+                refused.area_bridges.size()==1 && refused.area_bridges.front().colour_gap>.2 &&
                 refused.maximum_overlap_disagreement > .2 && (refused.risk[0] & 4) &&
                 refused.reconstruction.rgb[1] == std::array<float, 3>{},
-            "Unobserved aperture or measured overlap disagreement was hidden instead of retained in review");
+            "Shared subpixel RGB disagreement was not retained as a measured conflict");
+    const std::array<Point2d,4> separated{{{.75,.25},{1.5,.25},{.75,.45},{1.5,.45}}};
+    f.base.source_meshes[4]=ForwardSourceMesh(1,1,2,2,separated);
+    const auto disjoint=review_series_area_borders(f.images,f.base,f.colour);
+    require(disjoint.completed && !disjoint.transitions_supported && disjoint.area_bridges.empty() &&
+                disjoint.unproved_transitions==1 && disjoint.conflicts==0,
+            "Disjoint original apertures were reported as an observed RGB transition");
+
+    const std::array<Point2d,4> bright{{{-.5,-.5},{1.35,-.5},{-.5,.5},{1.35,.5}}},
+        dark{{{.7,-.25},{1.5,-.25},{.7,.25},{1.5,.25}}};
+    for (std::size_t i=0;i<f.base.source_meshes.size();++i)
+        f.base.source_meshes[i]=ForwardSourceMesh(1,1,2,2,i==4 ? dark : bright);
+    f.base.source_index[1]=4;
+    const auto repaired=review_series_area_borders(f.images,f.base,f.colour);
+    require(repaired.completed && repaired.transitions_supported && repaired.conflicts==0 &&
+                repaired.priority_repairs.size()==1 && repaired.priority_repairs.front().pixel==1 &&
+                repaired.primary[1]==0 && std::abs(repaired.acquired_coverage.coverage[1]-.925)<1e-14,
+            "The exact-area priority repair changed coverage or missed a safe native handoff");
+    require(repaired.area_bridges.size()==1 && repaired.area_bridges.front().selected_mixture_checked &&
+                repaired.area_bridges.front().colour_gap>.2 && repaired.area_bridges.front().rendered_colour_gap<.06 &&
+                (repaired.risk[1]&4),
+            "The accepted output mixture hid the measured disagreement of the original sources");
 }
 void measured() {
     Fixture f;

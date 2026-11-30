@@ -54,12 +54,36 @@ std::optional<Ray> sensor_ray(const RotationCamera &camera, Point2d p) {
     };
     return Ray{a, {differential({1/k.fx, 0, 2*beta*x}), differential({0, 1/k.fy, 2*beta*y})}};
 }
+std::optional<Ray> sensor_ray(const CalibratedRayCamera &camera, Point2d p) {
+    const auto direction_at = [&](Point2d q) -> std::optional<Vector> {
+        const auto result = camera.direction(q);
+        return result ? unit(vector(*result)) : std::nullopt;
+    };
+    const auto centre = direction_at(p);
+    if (!centre)
+        return {};
+    Ray ray{*centre,{}};
+    constexpr double step = .25;
+    for (std::size_t axis = 0; axis < ray.derivatives.size(); ++axis) {
+        auto lo = p,hi = p;
+        (axis ? lo.y : lo.x) -= step;
+        (axis ? hi.y : hi.x) += step;
+        const auto before = direction_at(lo),after = direction_at(hi);
+        if (!before && !after)
+            return {};
+        // Use both sides inside the sensor and the acquired side at an edge.
+        const auto delta = sum(after.value_or(*centre),scale(before.value_or(*centre),-1));
+        const auto span = before && after ? 2*step : step;
+        ray.derivatives[axis] = scale(sum(delta,scale(*centre,-dot(delta,*centre))),1/span);
+    }
+    return ray;
+}
 struct Constraint {
     Vector a, b, n;
     std::array<Vector, 4> differential;
     double weight;
 };
-std::optional<Constraint> constraint(const RotationCamera &left, const RotationCamera &right,
+template<class Camera> std::optional<Constraint> constraint(const Camera &left, const Camera &right,
                                     const TranslationPairObservation &row) {
     const auto a = sensor_ray(left, row.points.left), b = sensor_ray(right, row.points.right);
     if (!a || !b)
@@ -130,9 +154,7 @@ double pixel_error(std::optional<Point2d> a, std::optional<Point2d> b, PointPair
     return std::max(std::hypot(a->x-observed.left.x, a->y-observed.left.y),
                     std::hypot(b->x-observed.right.x, b->y-observed.right.y));
 }
-} // namespace
-
-RotationTranslationFit fit_rotation_translation(const RotationCamera &left, const RotationCamera &right,
+template<class Camera> RotationTranslationFit fit_translation(const Camera &left, const Camera &right,
                                                  std::span<const TranslationPairObservation> fitting,
                                                  double huber_pixels) {
     if (!std::isfinite(huber_pixels) || huber_pixels <= 0 || fitting.size() > 4096)
@@ -213,18 +235,19 @@ RotationTranslationFit fit_rotation_translation(const RotationCamera &left, cons
     return result;
 }
 
-RotationTranslationMeasurement measure_rotation_translation(const RotationCamera &left, const RotationCamera &right,
-                                                            const RotationTranslationFit &fit, PointPair observed) {
+template<class Direction,class Coordinate>
+RotationTranslationMeasurement measure_translation(const Direction &direction_at,const Coordinate &coordinate_at,
+                                                    const RotationTranslationFit &fit,PointPair observed) {
     RotationTranslationMeasurement result;
-    const auto a = left.original_direction(observed.left), b = right.original_direction(observed.right);
+    const auto a = direction_at(false,observed.left),b = direction_at(true,observed.right);
     if (!a || !b) {
         result.status = "unacquired_observation";
         return result;
     }
     const auto x = vector(*a), y = vector(*b);
     if (const auto rigid = unit(sum(x,y)))
-        result.rotation_correction_px = pixel_error(left.original_coordinate(direction(*rigid)),
-                                                    right.original_coordinate(direction(*rigid)), observed);
+        result.rotation_correction_px = pixel_error(coordinate_at(false,direction(*rigid)),
+                                                    coordinate_at(true,direction(*rigid)), observed);
     if (!fit.available)
         return result;
     const auto t = unit(vector(fit.baseline));
@@ -244,8 +267,35 @@ RotationTranslationMeasurement measure_rotation_translation(const RotationCamera
     const auto p = scale(sum(scale(x,(*d)[0]), sum(*t,scale(y,(*d)[1]))), .5);
     const auto from_right = sum(p,scale(*t,-1));
     result.translation_correction_px =
-        pixel_error(left.original_coordinate(direction(p)), right.original_coordinate(direction(from_right)), observed);
+        pixel_error(coordinate_at(false,direction(p)), coordinate_at(true,direction(from_right)), observed);
     result.status = result.translation_correction_px >= 0 ? "measured" : "reprojection_outside_aperture";
     return result;
+}
+} // namespace
+
+RotationTranslationFit fit_rotation_translation(const RotationCamera &left,const RotationCamera &right,
+                                                 std::span<const TranslationPairObservation> fitting,double huber_pixels) {
+    return fit_translation(left,right,fitting,huber_pixels);
+}
+RotationTranslationFit fit_rotation_translation(const CalibratedRayCamera &left,const CalibratedRayCamera &right,
+                                                 std::span<const TranslationPairObservation> fitting,double huber_pixels) {
+    if (!left.direction || !right.direction)
+        throw std::invalid_argument("Calibrated camera has no ray mapping");
+    return fit_translation(left,right,fitting,huber_pixels);
+}
+RotationTranslationMeasurement measure_rotation_translation(const RotationCamera &left,const RotationCamera &right,
+                                                            const RotationTranslationFit &fit,PointPair observed) {
+    return measure_translation([&](bool b,Point2d p) {return (b ? right : left).original_direction(p);},
+        [&](bool b,Direction3d d) {return (b ? right : left).original_coordinate(d);},fit,observed);
+}
+RotationTranslationMeasurement measure_rotation_translation(const CalibratedRayCamera &left,const CalibratedRayCamera &right,
+                                                            const RotationTranslationFit &fit,PointPair observed) {
+    if (!left.direction || !right.direction || !left.coordinate || !right.coordinate)
+        throw std::invalid_argument("Calibrated camera has incomplete projection");
+    return measure_translation([&](bool b,Point2d p) -> std::optional<Direction3d> {
+        const auto d = (b ? right : left).direction(p);
+        const auto u = d ? unit(vector(*d)) : std::nullopt;
+        return u ? std::optional(direction(*u)) : std::nullopt;
+    },[&](bool b,Direction3d d) {return (b ? right : left).coordinate(d);},fit,observed);
 }
 } // namespace panorama

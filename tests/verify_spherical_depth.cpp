@@ -168,14 +168,53 @@ DirectionCheck verify_directions(const fs::path &root,const fs::path &prior,cons
             "The angular source map and independent RGB ledger differ");
     return result;
 }
+
+struct ContextCheck {
+    std::size_t retried = 0, confirmed = 0, unchanged = 0;
+};
+ContextCheck verify_direction_context(const fs::path &root,const fs::path &prior) {
+    const auto before = csv(prior/"directional-audit.csv",12,16'000'000);
+    const auto after = csv(root/"directional-audit.csv",12,16'000'000);
+    const auto contexts = csv(root/"directional-context.csv",5,16'000'000);
+    require(before.size() == after.size(),"Wider context changed the fixed direction sample set");
+    using Key = std::pair<std::size_t,std::size_t>;
+    std::map<Key,std::size_t> by_attempt;
+    for (std::size_t i = 0; i < contexts.size(); ++i) {
+        const auto &r = contexts[i];
+        const auto fine = index(r[2]), coarse = index(r[3]);
+        require(fine >= 3 && fine < 12 && coarse == std::min(std::size_t{12},2*fine) &&
+                    by_attempt.emplace(Key{index(r[0]),index(r[1])},i).second,
+                "Invalid or repeated wider-context attempt");
+    }
+    ContextCheck result;
+    for (std::size_t i = 0; i < before.size(); ++i) {
+        const auto &old = before[i], &now = after[i];
+        require(std::equal(old.begin(),old.begin()+6,now.begin()),"Wider context moved a frozen source query");
+        const auto context = by_attempt.find({index(old[0]),index(old[1])});
+        if (context == by_attempt.end()) {
+            require(old == now,"Wider context changed a query without a texture failure");
+            ++result.unchanged;
+            continue;
+        }
+        require(old[8] == "0" && old[10] == "0" && old[11] == contexts[context->second][4] &&
+                    (old[11] == "source_low_texture" || old[11] == "source_aperture"),
+                "Wider context overrode an observable fine-scale result");
+        ++result.retried;
+        result.confirmed += index(now[10]) == 1;
+        by_attempt.erase(context);
+    }
+    require(by_attempt.empty(),"Wider context has no corresponding frozen query");
+    return result;
+}
 } // namespace
 
 int main(int argc,char **argv) try {
-    require(argc >= 4,"Supply SPHERICAL_DEPTH_OUTPUT [--before PRIOR_OUTPUT] [--fit-binding CAMERA_REVIEW TRACKS] [--verify-directions CAMERA_REVIEW] ORIGINAL_0 ORIGINAL_1 ...");
+    require(argc >= 4,"Supply SPHERICAL_DEPTH_OUTPUT [--before PRIOR_OUTPUT] [--fit-binding CAMERA_REVIEW TRACKS] [--verify-directions CAMERA_REVIEW] [--direction-context-before SINGLE_SCALE_OUTPUT] ORIGINAL_0 ORIGINAL_1 ...");
     const fs::path root(argv[1]);
     std::optional<fs::path> before;
     std::optional<std::array<fs::path,2>> fit_binding;
     std::optional<fs::path> direction_binding;
+    std::optional<fs::path> context_before;
     int first = 2;
     for (; first < argc; ++first) {
         const std::string_view option(argv[first]);
@@ -189,6 +228,9 @@ int main(int argc,char **argv) try {
         } else if (option == "--verify-directions") {
             require(first+1 < argc,"Missing common-direction camera directory");
             direction_binding = argv[++first];
+        } else if (option == "--direction-context-before") {
+            require(first+1 < argc,"Missing archived single-scale directional output");
+            context_before = argv[++first];
         } else {
             break;
         }
@@ -273,8 +315,10 @@ int main(int argc,char **argv) try {
         ? std::optional(verify_facet_witnesses(root.parent_path(),(*fit_binding)[0],(*fit_binding)[1],manifest))
         : std::nullopt;
     require(!direction_binding || before.has_value(),"Directional verification needs the protected depth output");
+    require(!context_before || direction_binding.has_value(),"Wider context verification needs the common-direction cameras");
     const auto directions = direction_binding ? std::optional(verify_directions(root,*before,*direction_binding,
         status,manifest,sample_rows)) : std::nullopt;
+    const auto context = context_before ? std::optional(verify_direction_context(root,*context_before)) : std::nullopt;
     std::cout << std::setprecision(17) << "{\"all_rgba_pixels_checked\":" << count
               << ",\"unobserved_centres\":" << hist[0] << ",\"reciprocal_unproved_centres\":" << hist[1]
               << ",\"no_rgb_witness_centres\":" << hist[2] << ",\"colour_disagreement_centres\":" << hist[3]
@@ -288,6 +332,10 @@ int main(int argc,char **argv) try {
                   << ",\"confirmed_directional_pairs_checked\":" << directions->confirmed
                   << ",\"emitted_directional_rays_checked\":" << directions->emitted
                   << ",\"finite_depth_states_unchanged\":" << directions->protected_cells;
+    if (context)
+        std::cout << ",\"wider_context_queries_checked\":" << context->retried
+                  << ",\"wider_context_confirmations_checked\":" << context->confirmed
+                  << ",\"unretried_direction_queries_unchanged\":" << context->unchanged;
     if (before) {
         int w = 0,h = 0,c = 0;
         std::unique_ptr<stbi_uc,decltype(&stbi_image_free)> prior(

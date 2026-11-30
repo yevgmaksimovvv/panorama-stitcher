@@ -15,6 +15,49 @@ void require(bool v, const char *m) {
     if (!v)
         throw std::invalid_argument(m);
 }
+struct BoundaryPortion {
+    std::size_t source;
+    double mass;
+    std::array<double,3> rgb;
+};
+const std::vector<std::pair<int,int>> &boundary_bridge_offsets() {
+    static const auto offsets=[] {
+        std::vector<std::pair<int,int>> points;
+        for (int v=-7;v<=7;++v)
+            for (int u=-15;u<=15;++u)
+                points.emplace_back(u,v);
+        const auto squared=[](auto p){return p.first*p.first+p.second*p.second;};
+        std::ranges::stable_sort(points,{},squared);
+        return points;
+    }();
+    return offsets;
+}
+struct FaceSupport {
+    std::uint16_t sources=0;
+    std::array<double,15> nearest;
+    std::vector<std::pair<double,double>> intervals;
+};
+FaceSupport face_support(std::span<const NativeAreaFragment> fragments,bool horizontal,double face) {
+    FaceSupport result;
+    result.nearest.fill(std::numeric_limits<double>::infinity());
+    for (const auto &fragment:fragments) {
+        double low=1.,high=-1.;
+        for (std::size_t i=0;i<fragment.vertices;++i) {
+            const auto p=fragment.polygon[i];
+            const auto normal=horizontal ? p.x : p.y, tangent=horizontal ? p.y : p.x;
+            result.nearest[fragment.source]=std::min(result.nearest[fragment.source],std::abs(normal-face));
+            if (normal==face) {
+                low=std::min(low,tangent);
+                high=std::max(high,tangent);
+            }
+        }
+        if (low<=high) {
+            result.sources|=std::uint16_t(1U<<fragment.source);
+            result.intervals.emplace_back(low,high);
+        }
+    }
+    return result;
+}
 } // namespace
 SeriesAreaBorderReview review_series_area_borders(std::span<const RgbImage> images,
                                                   const SeriesComposition &base,
@@ -321,9 +364,17 @@ SeriesAreaBorderReview review_series_area_borders(std::span<const RgbImage> imag
             return photo.frames[a].stable_key < photo.frames[b].stable_key;
         return a < b;
     });
+    const auto prioritize=[&](std::size_t source) {
+        auto priority=source_order;
+        const auto it=std::ranges::find(priority,source);
+        require(it!=priority.end(),"Acquired area has no primary source identity");
+        std::rotate(priority.begin(),it,it+1);
+        return priority;
+    };
     const auto absent = std::numeric_limits<std::uint32_t>::max();
     std::vector<std::uint32_t> fusion_index(area, absent);
     std::vector<NativeFragmentFusion> fusions;
+    std::vector<std::pair<std::size_t,std::size_t>> fragment_ranges;
     std::vector<std::uint16_t> preferred_bits = bits;
     auto preferred = baseline_rgb;
     std::size_t offset = 0, completed = 0;
@@ -344,13 +395,9 @@ SeriesAreaBorderReview review_series_area_borders(std::span<const RgbImage> imag
                         break;
                     }
             }
-            auto priority = source_order;
-            const auto it = std::find(priority.begin(), priority.end(), out.primary[p]);
-            require(it != priority.end(), "Acquired area has no primary source identity");
-            std::rotate(priority.begin(), it, it + 1);
             auto fusion = integrate_native_area_fragments(
                 std::span<const NativeAreaFragment>(fragments).subspan(first, offset - first), maps,
-                priority);
+                prioritize(out.primary[p]));
             require(fusion.coverage > 0, "Native fragments lost positive acquired union area");
             out.maximum_area_partition_error =
                 std::max(out.maximum_area_partition_error,
@@ -392,6 +439,7 @@ SeriesAreaBorderReview review_series_area_borders(std::span<const RgbImage> imag
             }
             fusion_index[p] = std::uint32_t(fusions.size());
             fusions.push_back(std::move(fusion));
+            fragment_ranges.emplace_back(first,offset-first);
             if (++completed % 512 == 0)
                 notify("fragment_fusion", completed, out.reconstruction.changed_pixels);
         }
@@ -405,7 +453,6 @@ SeriesAreaBorderReview review_series_area_borders(std::span<const RgbImage> imag
         out.acquired_coverage.fractional_pixels += value > 0 && value < 1;
     }
     out.acquired_coverage.acquired_union_area = double(union_area);
-    std::vector<NativeAreaFragment>().swap(fragments);
     std::vector<std::vector<double>>().swap(source_coverage);
     const auto sample = [&](std::size_t f, std::size_t p) -> std::optional<std::array<double, 3>> {
         if (!changed[p])
@@ -475,70 +522,387 @@ SeriesAreaBorderReview review_series_area_borders(std::span<const RgbImage> imag
                         std::max(out.reconstruction.maximum_change,
                                  std::abs(double(out.reconstruction.rgb[p][c]) - baseline_rgb[p][c]));
         }
+    const auto world=[&](std::size_t pixel) {
+        return Point2d{double(out.origin_x)+pixel%width,double(out.origin_y)+pixel/width};
+    };
+    const auto rendered_portions=[&](std::size_t pixel) {
+        std::vector<BoundaryPortion> result;
+        if (changed[pixel]) {
+            const auto &fusion=fusions[fusion_index[pixel]];
+            const auto weight=out.selected_primary_weights[out.preference.component[pixel]];
+            for (std::size_t f=0;f<n;++f) {
+                const auto mass=std::lerp(fusion.uniform_source_mass[f],fusion.preferred_source_mass[f],weight);
+                if (mass<=0)
+                    continue;
+                std::array<double,3> rgb;
+                for (std::size_t c=0;c<3;++c) {
+                    const auto integral=std::lerp(fusion.uniform_raw_integrals[f][c],
+                                                  fusion.preferred_raw_integrals[f][c],weight);
+                    rgb[c]=maps[f].gain[c]*integral/mass+maps[f].bias[c];
+                }
+                result.push_back({f,mass,rgb});
+            }
+            return result;
+        }
+        const auto original_x=out.origin_x-base.origin_x+static_cast<long long>(pixel%width),
+                   original_y=out.origin_y-base.origin_y+static_cast<long long>(pixel/width);
+        require(original_x>=0 && original_y>=0 && std::size_t(original_x)<base.panorama.width &&
+                    std::size_t(original_y)<base.panorama.height,"Area bridge lost its original point raster");
+        const auto prior=blended.find(std::size_t(original_y)*base.panorama.width+std::size_t(original_x));
+        for (std::size_t f=0;f<n;++f) {
+            const double weight=prior==blended.end() ? double(out.primary[pixel]==f) : prior->second->weights[f];
+            if (weight>0)
+                result.push_back({f,weight,point(f,world(pixel)).value()});
+        }
+        return result;
+    };
+    const auto area_bridge=[&](SeriesAreaEdge &edge,bool check_mixture,std::vector<SeriesAreaBridge> *ledger) {
+        const auto p=edge.first,q=edge.second;
+        const auto from=world(p),to=world(q);
+        const auto dx=to.x-from.x,dy=to.y-from.y;
+        const auto mask=std::uint16_t(out.reconstruction.contributors[p]|out.reconstruction.contributors[q]);
+        std::array<std::array<double,3>,15> common{};
+        Point2d anchor;
+        double overlap_piece_area=0;
+        const auto observe_anchor=[&](Point2d at) {
+            for (std::size_t f=0;f<n;++f) {
+                if (!(mask&(1U<<f)))
+                    continue;
+                if (out.area_bridge_probes==cache_budget)
+                    return false;
+                ++out.area_bridge_probes;
+                const auto rgb=point(f,at);
+                if (!rgb)
+                    return false;
+                common[f]=*rgb;
+            }
+            return true;
+        };
+        bool shared=false;
+        // Search the interiors of the two pixel boxes, nearest the seam first.
+        // Only geometric availability can choose an anchor.
+        for (const auto [u,v]:boundary_bridge_offsets()) {
+            anchor={.5*(from.x+to.x)+(dx*u-dy*v)/16.,.5*(from.y+to.y)+(dy*u+dx*v)/16.};
+            shared=observe_anchor(anchor);
+            if (shared)
+                break;
+        }
+        if (!shared && out.area_bridge_probes<cache_budget) {
+            std::vector<std::reference_wrapper<const ForwardSourceMesh>> sources;
+            for (std::size_t f=0;f<n;++f)
+                if (mask&(1U<<f))
+                    sources.emplace_back(footprints[f]);
+            const auto available=cache_budget-out.area_bridge_probes;
+            auto remaining=available;
+            const NativeAreaRegion region{from.x,from.y,std::size_t(1+dx),std::size_t(1+dy)};
+            const auto witness=native_shared_area_witness(sources,region,remaining);
+            out.area_bridge_probes+=available-remaining;
+            if (witness) {
+                anchor=witness->point;
+                shared=observe_anchor(anchor);
+                overlap_piece_area=witness->area;
+            }
+        }
+        if (!shared)
+            return;
+        std::array<std::array<double,3>,2> native{},at_anchor{};
+        const std::array endpoints{p,q};
+        double replay_error=0;
+        for (std::size_t side=0;side<endpoints.size();++side) {
+            double mass=0;
+            for (const auto &part:rendered_portions(endpoints[side])) {
+                require(mask&(1U<<part.source),"Area bridge used an unreported source");
+                mass+=part.mass;
+                for (std::size_t c=0;c<3;++c) {
+                    native[side][c]+=part.mass*part.rgb[c];
+                    at_anchor[side][c]+=part.mass*common[part.source][c];
+                }
+            }
+            require(mass>0,"Area bridge had no observed colour at an endpoint");
+            for (std::size_t c=0;c<3;++c) {
+                native[side][c]/=mass;
+                at_anchor[side][c]/=mass;
+                replay_error=std::max(replay_error,std::abs(native[side][c]-out.reconstruction.rgb[endpoints[side]][c]));
+            }
+        }
+        if (replay_error>2e-6)
+            return;
+        double mismatch=0;
+        for (std::size_t a=0;a<n;++a)
+            if (mask&(1U<<a))
+                for (std::size_t b=a+1;b<n;++b)
+                    if (mask&(1U<<b))
+                        for (std::size_t c=0;c<3;++c)
+                            mismatch=std::max(mismatch,std::abs(common[a][c]-common[b][c]));
+        double rendered_gap=0;
+        for (std::size_t c=0;c<3;++c) {
+            // Count only the measured within-source variation in the actual
+            // direction of the jump. Changes that cancel are not evidence.
+            const auto jump=native[1][c]-native[0][c];
+            const auto variation=(at_anchor[0][c]-native[0][c])+(native[1][c]-at_anchor[1][c]);
+            edge.native_contrast[c]=std::max(0.,jump>=0 ? variation : -variation);
+            rendered_gap=std::max(rendered_gap,std::abs(at_anchor[0][c]-at_anchor[1][c]));
+        }
+        edge.known=true;
+        edge.excess=check_mixture ? rendered_gap : mismatch;
+        if (ledger)
+            ledger->push_back({p,q,anchor,mask,mismatch,replay_error,overlap_piece_area,rendered_gap,check_mixture});
+    };
+    using NativeColour=std::array<float,3>;
+    const auto jump=[](const NativeColour &a,const NativeColour &b) {
+        return std::max({std::abs(double(a[0])-b[0]),std::abs(double(a[1])-b[1]),std::abs(double(a[2])-b[2])});
+    };
+    const auto measure_edge=[&](std::size_t p,std::size_t q,bool check_mixture,
+                                std::vector<SeriesAreaBridge> *ledger) {
+        SeriesAreaEdge edge;
+        edge.first = p;
+        edge.second = q;
+        for (std::size_t f = 0; f < n; ++f)
+            if ((out.reconstruction.contributors[p] | out.reconstruction.contributors[q]) &
+                (1U << f)) {
+                const auto a = sample(f, p), b = sample(f, q);
+                if (a && b) {
+                    edge.known = true;
+                    for (unsigned c = 0; c < 3; ++c)
+                        edge.native_contrast[c] =
+                            std::max(edge.native_contrast[c], std::abs((*a)[c] - (*b)[c]));
+                }
+            }
+        if (!edge.known && !changed[p] && !changed[q]) {
+            const Point2d a{double(out.origin_x) + p % out.width,
+                            double(out.origin_y) + p / out.width},
+                b{double(out.origin_x) + q % out.width, double(out.origin_y) + q / out.width};
+            const auto bridge = measure_subpixel_bridge(
+                a, b,
+                [&](Point2d at) -> std::optional<std::array<float, 3>> {
+                    const auto v = point(out.primary[p], at);
+                    if (!v)
+                        return {};
+                    return std::array<float, 3>{float((*v)[0]), float((*v)[1]), float((*v)[2])};
+                },
+                [&](Point2d at) -> std::optional<std::array<float, 3>> {
+                    const auto v = point(out.primary[q], at);
+                    if (!v)
+                        return {};
+                    return std::array<float, 3>{float((*v)[0]), float((*v)[1]), float((*v)[2])};
+                });
+            if (bridge.observed) {
+                edge.known = true;
+                edge.native_contrast = bridge.native_contrast;
+            }
+        }
+        if (!edge.known && (changed[p] || changed[q]) && out.area_bridge_probes<cache_budget &&
+            (check_mixture || jump(out.reconstruction.rgb[p],out.reconstruction.rgb[q])>threshold))
+            area_bridge(edge,check_mixture,ledger);
+        for (unsigned c = 0; c < 3; ++c)
+            edge.excess = std::max(edge.excess, std::abs(double(out.reconstruction.rgb[p][c]) -
+                                                         out.reconstruction.rgb[q][c]) -
+                                                    edge.native_contrast[c]);
+        edge.absolute_jump_bound = !edge.known && edge.excess <= threshold;
+        return edge;
+    };
     for (std::size_t p = 0; p < area; ++p)
         if (observed[p])
-            for (auto q : {p % out.width + 1 < out.width ? p + 1 : area,
-                           p + out.width < area ? p + out.width : area}) {
+            for (auto q : {p % width + 1 < width ? p + 1 : area, p + width < area ? p + width : area}) {
                 if (q == area || !observed[q] ||
                     (!changed[p] && !changed[q] &&
                      out.reconstruction.contributors[p] == out.reconstruction.contributors[q] &&
                      std::has_single_bit(out.reconstruction.contributors[p])))
                     continue;
-                SeriesAreaEdge edge;
-                edge.first = p;
-                edge.second = q;
-                for (std::size_t f = 0; f < n; ++f)
-                    if ((out.reconstruction.contributors[p] | out.reconstruction.contributors[q]) &
-                        (1U << f)) {
-                        const auto a = sample(f, p), b = sample(f, q);
-                        if (a && b) {
-                            edge.known = true;
-                            for (unsigned c = 0; c < 3; ++c)
-                                edge.native_contrast[c] =
-                                    std::max(edge.native_contrast[c], std::abs((*a)[c] - (*b)[c]));
-                        }
-                    }
-                if (!edge.known && !changed[p] && !changed[q]) {
-                    const Point2d a{double(out.origin_x) + p % out.width,
-                                    double(out.origin_y) + p / out.width},
-                        b{double(out.origin_x) + q % out.width, double(out.origin_y) + q / out.width};
-                    const auto bridge = measure_subpixel_bridge(
-                        a, b,
-                        [&](Point2d at) -> std::optional<std::array<float, 3>> {
-                            const auto v = point(out.primary[p], at);
-                            if (!v)
-                                return {};
-                            return std::array<float, 3>{float((*v)[0]), float((*v)[1]), float((*v)[2])};
-                        },
-                        [&](Point2d at) -> std::optional<std::array<float, 3>> {
-                            const auto v = point(out.primary[q], at);
-                            if (!v)
-                                return {};
-                            return std::array<float, 3>{float((*v)[0]), float((*v)[1]), float((*v)[2])};
-                        });
-                    if (bridge.observed) {
-                        edge.known = true;
-                        edge.native_contrast = bridge.native_contrast;
-                    }
-                }
-                for (unsigned c = 0; c < 3; ++c)
-                    edge.excess = std::max(edge.excess, std::abs(double(out.reconstruction.rgb[p][c]) -
-                                                                 out.reconstruction.rgb[q][c]) -
-                                                            edge.native_contrast[c]);
-                out.maximum_excess = std::max(out.maximum_excess, edge.excess);
-                edge.absolute_jump_bound = !edge.known && edge.excess <= threshold;
-                out.unknown += !edge.known;
-                out.absolute_jump_bound_edges += edge.absolute_jump_bound;
-                out.unproved_transitions += !edge.known && !edge.absolute_jump_bound;
-                out.conflicts += edge.known && edge.excess > threshold;
-                const auto risk = edge.known                 ? (edge.excess > threshold ? 1U : 0U)
-                                  : edge.absolute_jump_bound ? 8U
-                                                             : 2U;
-                out.risk[p] |= risk;
-                out.risk[q] |= risk;
-                out.edges.push_back(edge);
+                out.edges.push_back(measure_edge(p,q,false,&out.area_bridges));
                 require(out.edges.size() <= 2'000'000, "Area edge provenance exceeds work budget");
             }
+    if (!out.preference.feasible) {
+        std::vector<std::size_t> targets;
+        for (const auto &edge:out.edges)
+            if (edge.known && edge.excess>threshold)
+                for (const auto p:{edge.first,edge.second})
+                    if (changed[p])
+                        targets.push_back(p);
+        std::ranges::sort(targets);
+        targets.erase(std::unique(targets.begin(),targets.end()),targets.end());
+        const auto edge_key=[](const SeriesAreaEdge &e){return std::pair{e.first,e.second};};
+        constexpr std::size_t maximum_repair_pairs=128'000'000,maximum_repair_segments=64'000'000;
+        for (const auto p:targets) {
+            const auto x=p%width;
+            std::vector<std::size_t> incident;
+            for (const auto q:{x>0 ? p-1 : area,x+1<width ? p+1 : area,
+                                p>=width ? p-width : area,p+width<area ? p+width : area}) {
+                if (q==area || !observed[q])
+                    continue;
+                const auto key=std::pair{std::min(p,q),std::max(p,q)};
+                const auto it=std::ranges::lower_bound(out.edges,key,{},edge_key);
+                require(it!=out.edges.end() && edge_key(*it)==key,"Area priority repair lost a boundary edge");
+                incident.push_back(std::size_t(it-out.edges.begin()));
+            }
+            const auto id=fusion_index[p];
+            const auto original=fusions[id];
+            const auto previous=out.primary[p];
+            const auto previous_sources=out.reconstruction.contributors[p];
+            const auto previous_rgb=out.reconstruction.rgb[p];
+            const auto [first,size]=fragment_ranges[id];
+            struct Trial {
+                std::size_t source=0,repaired=0;
+                std::uint16_t contributors=0;
+                NativeColour rgb{};
+                NativeFragmentFusion fusion;
+                std::vector<SeriesAreaEdge> edges;
+                std::vector<SeriesAreaBridge> bridges;
+                double worst=0;
+            };
+            std::optional<Trial> best;
+            for (const auto source:source_order) {
+                if (source==previous || original.available_source_mass[source]<=0)
+                    continue;
+                const auto fragments_at_pixel=std::span<const NativeAreaFragment>(fragments).subspan(first,size);
+                Trial trial;
+                trial.source=source;
+                trial.fusion=integrate_native_area_fragments(fragments_at_pixel,maps,prioritize(source));
+                if (trial.fusion.segment_pairs>maximum_repair_pairs-out.fusion_segment_pairs ||
+                    trial.fusion.vertical_segments>maximum_repair_segments-out.fusion_vertical_segments)
+                    break;
+                out.fusion_segment_pairs+=trial.fusion.segment_pairs;
+                out.fusion_vertical_segments+=trial.fusion.vertical_segments;
+                if (trial.fusion.coverage!=original.coverage)
+                    continue;
+                bool safe=true;
+                for (std::size_t c=0;c<3;++c) {
+                    trial.rgb[c]=float(trial.fusion.preferred_integral[c]/original.coverage);
+                    safe&=!(previous_rgb[c]>0 && trial.rgb[c]<=0) && !(previous_rgb[c]<1 && trial.rgb[c]>=1);
+                }
+                if (!safe || trial.rgb==previous_rgb)
+                    continue;
+                for (std::size_t f=0;f<n;++f)
+                    if (trial.fusion.preferred_source_mass[f]>0)
+                        trial.contributors|=std::uint16_t(1U<<f);
+                out.primary[p]=std::uint8_t(source);
+                fusions[id]=trial.fusion;
+                out.reconstruction.rgb[p]=trial.rgb;
+                out.reconstruction.contributors[p]=trial.contributors;
+                for (const auto edge_id:incident) {
+                    const auto &before=out.edges[edge_id];
+                    const auto next=measure_edge(before.first,before.second,true,&trial.bridges);
+                    if ((!next.known && !next.absolute_jump_bound) || next.excess>threshold) {
+                        safe=false;
+                        break;
+                    }
+                    const auto q=before.first==p ? before.second : before.first;
+                    trial.repaired+=before.known && before.excess>threshold &&
+                        jump(trial.rgb,out.reconstruction.rgb[q])<jump(previous_rgb,out.reconstruction.rgb[q]);
+                    trial.worst=std::max(trial.worst,next.excess);
+                    trial.edges.push_back(next);
+                }
+                out.primary[p]=previous;
+                fusions[id]=original;
+                out.reconstruction.rgb[p]=previous_rgb;
+                out.reconstruction.contributors[p]=previous_sources;
+                if (safe && trial.repaired &&
+                    (!best || trial.repaired>best->repaired ||
+                     (trial.repaired==best->repaired && trial.worst<best->worst)))
+                    best=std::move(trial);
+            }
+            if (!best)
+                continue;
+            fusions[id]=best->fusion;
+            out.primary[p]=std::uint8_t(best->source);
+            out.reconstruction.rgb[p]=best->rgb;
+            out.reconstruction.contributors[p]=best->contributors;
+            auto ownership=std::ranges::lower_bound(out.ownership,p,{},&SeriesAreaOwnership::pixel);
+            for (;ownership!=out.ownership.end() && ownership->pixel==p;++ownership) {
+                ownership->preferred_mass=best->fusion.preferred_source_mass[ownership->source];
+                ownership->preferred_raw_integral=best->fusion.preferred_raw_integrals[ownership->source];
+            }
+            for (std::size_t i=0;i<incident.size();++i)
+                out.edges[incident[i]]=best->edges[i];
+            std::erase_if(out.area_bridges,[&](const auto &b){return b.first==p || b.second==p;});
+            out.area_bridges.insert(out.area_bridges.end(),best->bridges.begin(),best->bridges.end());
+            out.priority_repairs.push_back({p,previous,best->source,best->repaired,best->worst});
+        }
+    }
+    std::ranges::sort(out.area_bridges,{},[](const auto &b){return std::pair{b.first,b.second};});
+    if (!out.priority_repairs.empty()) {
+        out.reconstruction.maximum_change=0;
+        for (std::size_t p=0;p<area;++p)
+            if (changed[p] && point_observed[p])
+                out.reconstruction.maximum_change=std::max(out.reconstruction.maximum_change,
+                    jump(out.reconstruction.rgb[p],baseline_rgb[p]));
+    }
+    const auto fragments_at=[&](std::size_t p) {
+        const auto [first,count]=fragment_ranges[fusion_index[p]];
+        return std::span<const NativeAreaFragment>(fragments).subspan(first,count);
+    };
+    // A mixed pixel can show a jump even when the actual shared face is
+    // covered by only one original. Keep the coarse risk and export a
+    // finer, mass-conserving rendition for such observed details.
+    std::size_t detail_budget=256*1024;
+    const auto detail=[&](const SeriesAreaEdge &edge) {
+        if (edge.excess<=threshold || !changed[edge.first] || !changed[edge.second])
+            return;
+        const bool horizontal=edge.first/width==edge.second/width;
+        const auto a=face_support(fragments_at(edge.first),horizontal,.5);
+        const auto b=face_support(fragments_at(edge.second),horizontal,-.5);
+        if (!std::has_single_bit(a.sources) || a.sources!=b.sources)
+            return;
+        const auto source=std::size_t(std::countr_zero(a.sources));
+        double common=0,clearance=std::numeric_limits<double>::infinity();
+        for (const auto &[from_a,to_a]:a.intervals)
+            for (const auto &[from_b,to_b]:b.intervals)
+                common=std::max(common,std::min(to_a,to_b)-std::max(from_a,from_b));
+        for (std::size_t f=0;f<n;++f)
+            if (f!=source)
+                clearance=std::min({clearance,a.nearest[f],b.nearest[f]});
+        if (common<=0 || !std::isfinite(clearance) || clearance<=0)
+            return;
+        std::size_t scale=16;
+        while (scale<128 && 1./scale>=clearance)
+            scale*=2;
+        if (1./scale>=clearance || 2*scale*scale>detail_budget)
+            return;
+        detail_budget-=2*scale*scale;
+        SeriesAreaDetail tile{edge.first,edge.second,source,scale,0,common,0.,0.,{}};
+        const std::array parents{edge.first,edge.second};
+        for (std::size_t side=0;side<parents.size();++side) {
+            const auto p=parents[side];
+            tile.cells[side]=subdivide_native_area_pixel(fragments_at(p),maps,prioritize(out.primary[p]),
+                out.selected_primary_weights[out.preference.component[p]],scale);
+            long double mass=0;
+            std::array<long double,3> integral{};
+            for (const auto &sample:tile.cells[side]) {
+                mass+=sample.coverage;
+                for (std::size_t c=0;c<3;++c)
+                    integral[c]+=static_cast<long double>(sample.rgb[c])*sample.coverage;
+            }
+            const auto alpha=out.acquired_coverage.coverage[p];
+            tile.alpha_replay_error=std::max(tile.alpha_replay_error,std::abs(double(mass/(scale*scale))-alpha));
+            for (std::size_t c=0;c<3;++c)
+                tile.rgb_replay_error=std::max(tile.rgb_replay_error,
+                    std::abs(double(integral[c]/(scale*scale))-alpha*out.reconstruction.rgb[p][c]));
+        }
+        if (tile.alpha_replay_error>2e-8 || tile.rgb_replay_error>2e-6)
+            return;
+        for (std::size_t k=0;k<scale;++k) {
+            const auto &left=tile.cells[0][horizontal ? k*scale+scale-1 : (scale-1)*scale+k],
+                       &right=tile.cells[1][horizontal ? k*scale : k];
+            if (left.coverage==0 || right.coverage==0)
+                continue;
+            if (left.contributors!=a.sources || right.contributors!=a.sources)
+                return;
+            ++tile.paired_cells;
+        }
+        if (tile.paired_cells)
+            out.detail_tiles.push_back(std::move(tile));
+    };
+    for (const auto &edge:out.edges) {
+        detail(edge);
+        out.maximum_excess=std::max(out.maximum_excess,edge.excess);
+        out.unknown+=!edge.known;
+        out.absolute_jump_bound_edges+=edge.absolute_jump_bound;
+        out.unproved_transitions+=!edge.known&&!edge.absolute_jump_bound;
+        out.conflicts+=edge.known&&edge.excess>threshold;
+        const auto risk=edge.known ? (edge.excess>threshold ? 1U : 0U) : edge.absolute_jump_bound ? 8U : 2U;
+        out.risk[edge.first]|=risk;
+        out.risk[edge.second]|=risk;
+    }
     out.transitions_supported = !out.conflicts && !out.unproved_transitions;
     out.complete_area_export = out.review_available;
     out.status = out.transitions_supported ? "review_native_area_borders_transitions_supported"

@@ -1,6 +1,7 @@
 #pragma once
 
 #include "panorama/rotation_camera.hpp"
+#include "panorama/rotation_translation.hpp"
 
 namespace panorama {
 struct SceneDepthTransfer {
@@ -52,5 +53,25 @@ class SceneDepthSurface {
     std::vector<SceneDepthTriangle> triangles_;
     std::array<Index,2> indexes_;
     std::size_t available_landmarks_ = 0, rejected_facets_ = 0;
+};
+
+// Local two-view geometry from observed native tracks. Each short triangle
+// transfers a ray with the same cone coordinates between its two views.
+// No extrapolation, no competing inverse, and no inferred world depth.
+class CalibratedTrackMesh {
+  public:
+    CalibratedTrackMesh(CalibratedRayCamera first,CalibratedRayCamera second,
+                        std::array<SeriesFrame,2> sizes,std::span<const PointPair> landmarks,
+                        std::size_t columns,std::size_t rows);
+    std::optional<Point2d> transfer(std::size_t from,Point2d original) const;
+    std::size_t facet_count() const {return facets_.size();}
+  private:
+    struct Face {
+        std::array<Direction3d,3> rays,cofactors;
+        double determinant;
+    };
+    std::optional<Point2d> project(std::size_t from,Point2d original) const;
+    std::array<CalibratedRayCamera,2> cameras_;
+    std::vector<std::array<Face,2>> facets_;
 };
 } // namespace panorama

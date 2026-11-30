@@ -50,6 +50,9 @@ void write_series_area_border_review(const std::filesystem::path &root, const Se
          << ",\"unknown\":" << r.unknown << ",\"maximum_excess\":" << r.maximum_excess
          << ",\"unproved_transitions\":" << r.unproved_transitions
          << ",\"absolute_jump_upper_bound_edges\":" << r.absolute_jump_bound_edges
+         << ",\"area_bridge_edges\":" << r.area_bridges.size() << ",\"area_bridge_probes\":"<<r.area_bridge_probes
+         << ",\"priority_repair_pixels\":" << r.priority_repairs.size()
+         << ",\"native_detail_tiles\":" << r.detail_tiles.size()
          << ",\"maximum_area_overlap_disagreement\":" << r.maximum_overlap_disagreement
          << ",\"maximum_excess_includes_unobserved_upper_bounds\":true,\"overlap_diagnostics_scope\":\"area_"
             "operator_pixels\""
@@ -190,6 +193,61 @@ void write_series_area_border_review(const std::filesystem::path &root, const Se
     finish(samples);
     finish(edges);
     finish(ownership);
+    if (!r.area_bridges.empty()) {
+        std::ofstream bridges(root/"area-bridge-evidence.csv");
+        bridges<<std::setprecision(17)<<"first,second,anchor_x,anchor_y,sources,colour_gap,replay_error\n";
+        for (const auto &b:r.area_bridges)
+            bridges<<b.first<<','<<b.second<<','<<b.shared_point.x<<','<<b.shared_point.y<<','
+                   <<b.sources<<','<<b.colour_gap<<','<<b.maximum_replay_error<<'\n';
+        finish(bridges);
+        if (std::ranges::any_of(r.area_bridges,[](const auto &b){return b.overlap_piece_area>0;})) {
+            std::ofstream overlaps(root/"area-bridge-overlap.csv");
+            overlaps<<std::setprecision(17)<<"first,second,shared_mesh_piece_area\n";
+            for (const auto &b:r.area_bridges)
+                if (b.overlap_piece_area>0)
+                    overlaps<<b.first<<','<<b.second<<','<<b.overlap_piece_area<<'\n';
+            finish(overlaps);
+        }
+    }
+    if (!r.priority_repairs.empty()) {
+        std::ofstream repairs(root/"area-priority-repairs.csv"),seams(root/"area-repaired-seams.csv");
+        repairs<<std::setprecision(17)<<"pixel,previous_source,selected_source,repaired_edges,worst_new_excess\n";
+        seams<<std::setprecision(17)<<"first,second,original_source_colour_gap,rendered_colour_gap\n";
+        for (const auto &edit:r.priority_repairs)
+            repairs<<edit.pixel<<','<<edit.previous_source<<','<<edit.selected_source<<','
+                   <<edit.repaired_edges<<','<<edit.worst_new_excess<<'\n';
+        for (const auto &b:r.area_bridges)
+            if (b.selected_mixture_checked)
+                seams<<b.first<<','<<b.second<<','<<b.colour_gap<<','<<b.rendered_colour_gap<<'\n';
+        finish(repairs);
+        finish(seams);
+    }
+    if (!r.detail_tiles.empty()) {
+        std::ofstream details(root/"area-detail-tiles.csv");
+        details<<std::setprecision(17)<<"first,second,source,scale,common_face_length,paired_cells,"
+                                      "alpha_replay_error,rgb_replay_error,image\n";
+        for (const auto &tile:r.detail_tiles) {
+            const bool horizontal=tile.first/r.width==tile.second/r.width;
+            const auto scale=tile.scale,w=horizontal ? 2*scale:scale,h=horizontal ? scale:2*scale;
+            RgbImage image{w,h,std::vector<std::uint8_t>(3*w*h)};
+            std::vector<double> coverage(w*h);
+            for (std::size_t side=0;side<tile.cells.size();++side)
+                for (std::size_t y=0;y<scale;++y)
+                    for (std::size_t x=0;x<scale;++x) {
+                        const auto &sample=tile.cells[side][y*scale+x];
+                        const auto q=(y+(horizontal ? 0:side*scale))*w+x+(horizontal ? side*scale:0);
+                        coverage[q]=sample.coverage;
+                        for (std::size_t c=0;c<3;++c)
+                            image.pixels[3*q+c]=std::uint8_t(std::lround(255*linear_to_srgb(
+                                std::clamp(sample.rgb[c],0.,1.))));
+                    }
+            const auto path="area-detail-"+std::to_string(tile.first)+"-"+std::to_string(tile.second)+".png";
+            write_fractional_coverage_png(root/path,image,coverage);
+            details<<tile.first<<','<<tile.second<<','<<tile.source<<','<<scale<<','<<tile.common_face_length<<','
+                   <<tile.paired_cells<<','<<tile.alpha_replay_error<<','<<tile.rgb_replay_error<<','<<path<<'\n';
+        }
+        finish(details);
+    }
     std::ofstream overlap(root / "overlap-evidence.csv");
     overlap << std::setprecision(17)
             << "pixel,coobserved_area,kernel_disagreement_integral,maximum_kernel_disagreement\n";

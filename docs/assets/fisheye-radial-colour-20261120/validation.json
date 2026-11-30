@@ -1,0 +1,39 @@
+{
+  "scene": "PTGui tutorial 7, Florian Knorn",
+  "source_manifest": "../../../data/series/ptgui-viewpoint-manifest.json",
+  "frozen_geometry": "../fisheye-optical-centre-20261120/validation.json",
+  "model": "A common log gain quadratic in squared sensor radius, plus independent source/channel exposure gains. Weighted robust normal equations are solved over the cone with nonnegative radial derivative. The reference centre gain stays fixed.",
+  "original_training_points_in_correspondence_variant": 61,
+  "held_out_checks": 18,
+  "unchanged_cross_source_p95_limit": 0.06,
+  "raw_heldout_failures": 16,
+  "raw_worst_p95": 0.10239348382073911,
+  "sampling_roundoff_guard": "The shadow and white limits exclude exact code-value equality under equivalent bilinear summation orders.",
+  "dense": {
+    "heldout_failures": 18,
+    "worst_p95": 0.17032862540987415,
+    "new_clipped_centres": 962,
+    "new_or_worse_seam_edges": 24,
+    "adopted": false
+  },
+  "native_matches": {
+    "heldout_failures": 16,
+    "worst_p95": 0.10439475228349154,
+    "new_clipped_centres": 445,
+    "new_or_worse_seam_edges": 1,
+    "adopted": false
+  },
+  "independent_original_rgb_p95_and_clipping_replay": true,
+  "original_RGB_seam_and_aperture_rgba_byte_identical_to_baseline": true,
+  "panorama_permitted": false,
+  "files": {
+    "dense_fit": "dense-metrics.json",
+    "dense_checks": "dense-colour-checks.csv",
+    "dense_coefficients": "dense-centre-gains.csv",
+    "dense_independent_proof": "dense-verification.json",
+    "native_fit": "native-metrics.json",
+    "native_checks": "native-colour-checks.csv",
+    "native_coefficients": "native-centre-gains.csv",
+    "native_independent_proof": "native-verification.json"
+  }
+}

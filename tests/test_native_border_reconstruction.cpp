@@ -74,6 +74,14 @@ void bounds() {
                                 "Native sample centre changed");
                 }
         }
+    RgbImage white{2, 2, std::vector<std::uint8_t>(12, 255)};
+    for (int y = 1; y < 20; ++y)
+        for (int x = 1; x < 20; ++x) {
+            const auto sample = reconstruct_native_border(white, x / 20., y / 20., table,
+                                                          NativeBorderReconstruction::constant_edge);
+            require(sample.native_clipped && std::ranges::all_of(sample.linear_rgb, [](double v) { return v == 1; }),
+                    "Bilinear interpolation classified an already white footprint as newly clippable");
+        }
 }
 void symmetry() {
     RgbImage image{7, 5, std::vector<std::uint8_t>(3 * 7 * 5)},

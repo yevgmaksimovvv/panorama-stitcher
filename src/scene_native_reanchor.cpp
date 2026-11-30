@@ -28,10 +28,12 @@ std::optional<Point2d> map_scene_landmark_plane(
     return std::isfinite(length) && length > 1e-12 ? target.original_coordinate(target_ray) : std::nullopt;
 }
 
-std::optional<Direction3d> triangulate_fixed_scene_track(
-    std::span<const RotationCamera> cameras, std::span<const Direction3d> centres,
-    std::span<const SceneTrackObservation> observations) {
-    if (cameras.size() != centres.size() || observations.size() > cameras.size())
+namespace {
+template<class Bearing,class Acquired>
+std::optional<Direction3d> triangulate(
+    std::size_t camera_count,std::span<const Direction3d> centres,
+    std::span<const SceneTrackObservation> observations,const Bearing &bearing,const Acquired &acquired) {
+    if (camera_count != centres.size() || observations.size() > camera_count)
         throw std::invalid_argument("Fixed scene triangulation context differs");
     if (observations.size() < 2)
         return {};
@@ -40,11 +42,11 @@ std::optional<Direction3d> triangulate_fixed_scene_track(
     std::array<std::array<double,4>,3> a{};
     for (std::size_t n = 0; n < observations.size(); ++n) {
         const auto &o = observations[n];
-        if (o.frame >= cameras.size() || (n && observations[n-1].frame >= o.frame) ||
+        if (o.frame >= camera_count || (n && observations[n-1].frame >= o.frame) ||
             !std::isfinite(o.weight) || o.weight <= 0 || o.weight > 1 ||
             !std::isfinite(o.pixel_sigma) || o.pixel_sigma < 1 || !std::isfinite(o.pixel_sigma*o.pixel_sigma))
             throw std::invalid_argument("Unordered or invalid fixed triangulation observation");
-        const auto ray = cameras[o.frame].original_direction(o.pixel);
+        const auto ray = bearing(o);
         if (!ray)
             return {};
         const auto &p = centres[o.frame];
@@ -82,9 +84,37 @@ std::optional<Direction3d> triangulate_fixed_scene_track(
     for (const auto &o : observations) {
         const auto ray = minus(point,centres[o.frame]);
         const auto depth = norm(ray);
-        if (!std::isfinite(depth) || depth <= 1e-12 || !cameras[o.frame].original_coordinate(ray))
+        if (!std::isfinite(depth) || depth <= 1e-12 || !acquired(o,ray))
             return {};
     }
     return point;
+}
+} // namespace
+
+std::optional<Direction3d> triangulate_fixed_scene_track(
+    std::span<const RotationCamera> cameras,std::span<const Direction3d> centres,
+    std::span<const SceneTrackObservation> observations) {
+    return triangulate(cameras.size(),centres,observations,
+        [&](const auto &o) {return cameras[o.frame].original_direction(o.pixel);},
+        [&](const auto &o,Direction3d d) {return cameras[o.frame].original_coordinate(d).has_value();});
+}
+std::optional<Direction3d> triangulate_fixed_scene_track(
+    std::span<const CalibratedRayCamera> cameras,std::span<const Direction3d> centres,
+    std::span<const SceneTrackObservation> observations) {
+    const auto bearing = [&](const auto &o) -> std::optional<Direction3d> {
+        const auto &camera = cameras[o.frame];
+        if (!camera.direction || !camera.coordinate)
+            throw std::invalid_argument("Calibrated triangulation camera has incomplete projection");
+        const auto d = camera.direction(o.pixel);
+        if (!d)
+            return {};
+        const auto length = norm(*d);
+        return length > 0 && std::isfinite(length)
+            ? std::optional(Direction3d{d->x/length,d->y/length,d->z/length}) : std::nullopt;
+    };
+    return triangulate(cameras.size(),centres,observations,bearing,[&](const auto &o,Direction3d d) {
+        const auto observed = bearing(o);
+        return observed && dot(d,*observed)>0 && cameras[o.frame].coordinate(d).has_value();
+    });
 }
 } // namespace panorama

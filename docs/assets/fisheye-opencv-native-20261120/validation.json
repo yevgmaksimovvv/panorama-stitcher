@@ -1,0 +1,32 @@
+{
+  "source_manifest": "../../../data/series/ptgui-viewpoint-manifest.json",
+  "descriptor_experiment": "../fisheye-opencv-charts-20261120/validation.json",
+  "strict_prior_rig": "../fisheye-native-refit-20261120/validation.json",
+  "read_proposals": 635,
+  "new_original_measurements": 70,
+  "native_anchors_removed_due_to_shifted_validation_crop": 1,
+  "new_anchors_used": 69,
+  "ordinary_anchor_count": 61,
+  "candidate_crop_overlaps_after_filter": 0,
+  "fixed_native_heldout_rows": 35,
+  "heldout_within_2px_before_after": [9, 8],
+  "heldout_p95_before_after_px": [5.7198044810015443, 6.7786397171350057],
+  "strict_original_rgb_heldout_rows": 126,
+  "strict_original_rgb_before_after": [6, 7],
+  "strict_original_rgb_new_passes": 4,
+  "strict_original_rgb_lost_passes": 3,
+  "verified_candidate_nonregression": false,
+  "primary_refit_and_original_diagnostic_rgba_unchanged": true,
+  "panorama_permitted": false,
+  "files": {
+    "bound_opencv_proposals": "native-anchor-seeds.txt",
+    "supplemental_anchor_attempts_and_decisions": "supplemental-anchors.csv",
+    "fitting_report": "original-refit.json",
+    "candidate_summary": "metrics.json",
+    "unchanged_anchor_evaluation": "fixed-original-anchors.csv",
+    "original_rgb_before": "original-rgb-before.csv",
+    "original_rgb_after": "original-rgb-after.csv",
+    "candidate_poses": "poses.csv",
+    "independent_candidate_verification": "verification.json"
+  }
+}

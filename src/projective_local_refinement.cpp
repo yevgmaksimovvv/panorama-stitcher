@@ -1,4 +1,5 @@
 #include "panorama/projective_local_refinement.hpp"
+#include "panorama/native_window_mean_supplement.hpp"
 #include <algorithm>
 #include <cmath>
 #include <map>
@@ -121,11 +122,15 @@ ProjectiveLocalRefinement refine_projective_lens_local(
     out.mesh_proposal_available=true;out.status="certified_local_projective_lens_mesh_proposal";return out;
 }
 bool may_adopt_projective_local_mesh(const NativeImageGeometryAudit &baseline,
-                                      const NativeImageGeometryAudit &proposal) {
-    if(!baseline.processing_completed||!proposal.processing_completed||!proposal.image_alignment_supported||
+                                      const NativeImageGeometryAudit &proposal,
+                                      const NativeWindowMeanSupplement *baseline_supplement,
+                                      const NativeWindowMeanSupplement *proposal_supplement) {
+    const bool image_supported = proposal.image_alignment_supported ||
+        (proposal_supplement && proposal_supplement->image_alignment_supported);
+    if(!baseline.processing_completed||!proposal.processing_completed||!image_supported||
         !proposal.required_graph_connected||proposal.source_meshes.size()!=baseline.original_sizes.size()||
         !proposal.source_cameras.empty()||!proposal.source_projective_lenses.empty())return false;
-    const auto guard=assess_native_refinement(baseline,proposal);
+    const auto guard=assess_native_refinement(baseline,proposal,baseline_supplement,proposal_supplement);
     return guard.nonregressing&&guard.material_gain;
 }
 } // namespace panorama

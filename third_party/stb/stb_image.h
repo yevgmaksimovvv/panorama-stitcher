@@ -2968,9 +2968,12 @@ static int stbi__parse_entropy_coded_data(stbi__jpeg *z)
                // every data block is an MCU, so countdown the restart interval
                if (--z->todo <= 0) {
                   if (z->code_bits < 24) stbi__grow_buffer_unsafe(z);
-                  // if it's NOT a restart, then just bail, so we get corrupt data
-                  // rather than no data
-                  if (!STBI__RESTART(z->marker)) return 1;
+                  // A marker other than RST may follow the final MCU. Reject
+                  // incomplete scans before the caller reads unwritten planes.
+                  if (!STBI__RESTART(z->marker)) {
+                     if (i+1 != w || j+1 != h) return stbi__err("missing JPEG restart", "Corrupt JPEG");
+                     return 1;
+                  }
                   stbi__jpeg_reset(z);
                }
             }
@@ -3000,7 +3003,10 @@ static int stbi__parse_entropy_coded_data(stbi__jpeg *z)
                // so now count down the restart interval
                if (--z->todo <= 0) {
                   if (z->code_bits < 24) stbi__grow_buffer_unsafe(z);
-                  if (!STBI__RESTART(z->marker)) return 1;
+                  if (!STBI__RESTART(z->marker)) {
+                     if (i+1 != z->img_mcu_x || j+1 != z->img_mcu_y) return stbi__err("missing JPEG restart", "Corrupt JPEG");
+                     return 1;
+                  }
                   stbi__jpeg_reset(z);
                }
             }
@@ -3031,7 +3037,10 @@ static int stbi__parse_entropy_coded_data(stbi__jpeg *z)
                // every data block is an MCU, so countdown the restart interval
                if (--z->todo <= 0) {
                   if (z->code_bits < 24) stbi__grow_buffer_unsafe(z);
-                  if (!STBI__RESTART(z->marker)) return 1;
+                  if (!STBI__RESTART(z->marker)) {
+                     if (i+1 != w || j+1 != h) return stbi__err("missing JPEG restart", "Corrupt JPEG");
+                     return 1;
+                  }
                   stbi__jpeg_reset(z);
                }
             }
@@ -3060,7 +3069,10 @@ static int stbi__parse_entropy_coded_data(stbi__jpeg *z)
                // so now count down the restart interval
                if (--z->todo <= 0) {
                   if (z->code_bits < 24) stbi__grow_buffer_unsafe(z);
-                  if (!STBI__RESTART(z->marker)) return 1;
+                  if (!STBI__RESTART(z->marker)) {
+                     if (i+1 != z->img_mcu_x || j+1 != z->img_mcu_y) return stbi__err("missing JPEG restart", "Corrupt JPEG");
+                     return 1;
+                  }
                   stbi__jpeg_reset(z);
                }
             }

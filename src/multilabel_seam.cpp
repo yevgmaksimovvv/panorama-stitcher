@@ -4,10 +4,39 @@
 #include <limits>
 #include <numeric>
 #include <stdexcept>
+#include <type_traits>
 #include <unordered_map>
 
 namespace panorama {
 namespace {
+template<class Mask>
+bool contains(const Mask &mask,std::size_t source) {
+    if constexpr (std::is_integral_v<Mask>)
+        return (mask & (1U<<source))!=0;
+    else
+        return mask.test(source);
+}
+
+template<class Mask>
+bool populated(const Mask &mask) {
+    if constexpr (std::is_integral_v<Mask>)
+        return mask!=0;
+    else
+        return mask.any();
+}
+
+template<class Mask>
+Mask label_mask(std::size_t count) {
+    if constexpr (std::is_integral_v<Mask>)
+        return count==std::numeric_limits<Mask>::digits ? std::numeric_limits<Mask>::max() : Mask((1U<<count)-1);
+    else {
+        Mask result;
+        for (std::size_t i=0;i<count;++i)
+            result.set(i);
+        return result;
+    }
+}
+
 double energy(std::span<const double> unary, std::size_t labels, std::span<const SeamEdge> edges,
               std::span<const std::uint8_t> assignment) {
     double result = 0;
@@ -24,13 +53,14 @@ std::vector<std::uint8_t> expand(std::span<const std::uint8_t> labels, std::span
         out[i] = labels[owner[i]];
     return out;
 }
+template<class Mask>
 std::vector<std::uint8_t> alpha_move(std::span<const double> unary, std::size_t label_count,
-                                     std::span<const SeamEdge> edges, std::span<const std::uint16_t> allowed,
+                                     std::span<const SeamEdge> edges, std::span<const Mask> allowed,
                                      std::span<const std::uint8_t> current, std::size_t alpha) {
     constexpr auto absent = std::numeric_limits<std::size_t>::max();
     std::vector<std::size_t> active(current.size(), absent), original;
     for (std::size_t i = 0; i < current.size(); ++i)
-        if (current[i] != alpha && (allowed[i] & (1U << alpha))) {
+        if (current[i] != alpha && contains(allowed[i],alpha)) {
             active[i] = original.size();
             original.push_back(i);
         }
@@ -81,16 +111,16 @@ std::vector<std::uint8_t> alpha_move(std::span<const double> unary, std::size_t 
             proposed[original[i]] = std::uint8_t(alpha);
     return proposed;
 }
-} // namespace
-MultiLabelCut minimum_multilabel_cut(std::span<const double> input, std::size_t count, std::span<const SeamEdge> edges,
-                                     std::span<const std::uint16_t> domains, std::span<const std::uint32_t> groups,
+template<class Mask>
+MultiLabelCut multilabel_cut(std::span<const double> input, std::size_t count, std::span<const SeamEdge> edges,
+                                     std::span<const Mask> domains, std::span<const std::uint32_t> groups,
                                      std::span<const std::uint8_t> initial, std::size_t rounds,
-                                     const MultiCutCallback &progress) {
-    if (count < 2 || count > 15 || input.size() % count || input.size() / count > 300000 || edges.size() > 1200000 ||
+                                     const MultiCutCallback &progress,std::size_t limit) {
+    if (count < 2 || count > limit || input.size() % count || input.size() / count > 300000 || edges.size() > 1200000 ||
         !rounds || rounds > 8)
         throw std::invalid_argument("Invalid multilabel seam dimensions or budget");
     const auto n = input.size() / count;
-    const auto mask = std::uint16_t((1U << count) - 1);
+    const auto mask=label_mask<Mask>(count);
     if ((!domains.empty() && domains.size() != n) || (!groups.empty() && groups.size() != n) ||
         (!initial.empty() && initial.size() != n))
         throw std::invalid_argument("Multilabel seam arrays differ");
@@ -102,9 +132,9 @@ MultiLabelCut minimum_multilabel_cut(std::span<const double> input, std::size_t 
             throw std::invalid_argument("Invalid multilabel seam edge");
     for (std::size_t i = 0; i < n; ++i) {
         const auto allowed = domains.empty() ? mask : domains[i];
-        if (allowed & ~mask)
+        if (populated(Mask(allowed & ~mask)))
             throw std::invalid_argument("Unknown source bit in seam domain");
-        if (!initial.empty() && (initial[i] >= count || !(allowed & (1U << initial[i]))))
+        if (!initial.empty() && (initial[i] >= count || !contains(allowed,initial[i])))
             throw std::invalid_argument("Initial seam source is unavailable");
     }
     MultiLabelCut out;
@@ -122,7 +152,7 @@ MultiLabelCut minimum_multilabel_cut(std::span<const double> input, std::size_t 
         }
     }
     std::vector<double> unary(nodes * count);
-    std::vector<std::uint16_t> allowed(nodes, mask);
+    std::vector<Mask> allowed(nodes, mask);
     std::vector<std::uint8_t> current(nodes, 255);
     for (std::size_t i = 0; i < n; ++i) {
         const auto node = owner[i];
@@ -136,13 +166,13 @@ MultiLabelCut minimum_multilabel_cut(std::span<const double> input, std::size_t 
         }
     }
     for (std::size_t i = 0; i < nodes; ++i) {
-        if (!allowed[i]) {
+        if (!populated(allowed[i])) {
             out.status = "no_source_covers_exact_group";
             return out;
         }
         if (current[i] == 255) {
             for (std::size_t l = 0; l < count; ++l)
-                if ((allowed[i] & (1U << l)) &&
+                if (contains(allowed[i],l) &&
                     (current[i] == 255 || unary[i * count + l] < unary[i * count + current[i]]))
                     current[i] = std::uint8_t(l);
         }
@@ -167,7 +197,7 @@ MultiLabelCut minimum_multilabel_cut(std::span<const double> input, std::size_t 
     for (std::size_t round = 0; round < rounds; ++round) {
         bool changed = false;
         for (std::size_t alpha = 0; alpha < count; ++alpha) {
-            auto proposed = alpha_move(unary, count, contracted, allowed, current, alpha);
+            auto proposed = alpha_move<Mask>(unary, count, contracted, allowed, current, alpha);
             const auto next = energy(unary, count, contracted, proposed);
             if (!std::isfinite(next))
                 throw std::logic_error("Nonfinite expansion energy");
@@ -192,8 +222,22 @@ MultiLabelCut minimum_multilabel_cut(std::span<const double> input, std::size_t 
     out.labels = expand(current, owner);
     out.status = out.converged ? "alpha_expansion_stationary" : "alpha_expansion_round_budget";
     for (std::size_t i = 0; i < n; ++i)
-        if (!((domains.empty() ? mask : domains[i]) & (1U << out.labels[i])))
+        if (!contains(domains.empty() ? mask : domains[i],out.labels[i]))
             throw std::logic_error("Expansion selected an unobserved source");
     return out;
+}
+} // namespace
+
+MultiLabelCut minimum_multilabel_cut(std::span<const double> unary,std::size_t label_count,
+        std::span<const SeamEdge> edges,std::span<const std::uint16_t> allowed,
+        std::span<const std::uint32_t> groups,std::span<const std::uint8_t> initial,
+        std::size_t maximum_rounds,const MultiCutCallback &progress) {
+    return multilabel_cut(unary,label_count,edges,allowed,groups,initial,maximum_rounds,progress,
+                          default_fisheye_source_limit);
+}
+
+MultiLabelCut minimum_multilabel_spherical_cut(std::span<const double> unary,std::size_t label_count,
+        std::span<const SeamEdge> edges,std::span<const SphericalSourceMask> allowed,std::size_t maximum_rounds) {
+    return multilabel_cut(unary,label_count,edges,allowed,{},{},maximum_rounds,{},maximum_spherical_sources);
 }
 } // namespace panorama

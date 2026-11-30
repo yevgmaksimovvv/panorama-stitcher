@@ -1,0 +1,30 @@
+{
+  "scene": "PASSTA Lunch Room",
+  "input_manifest": "../../../data/series/passta-horizontal-manifest.json",
+  "original_dimensions": [3648, 5472],
+  "spherical_dimensions": [1024, 512],
+  "prior": "../spherical-directional-20261120/native/spherical-hybrid",
+  "test_flag": "--direction-context",
+  "fine_patch_radius_px": 5,
+  "context_patch_radius_px": 10,
+  "retry_conditions": ["source_low_texture", "source_aperture"],
+  "drift_limit_px": 2,
+  "original_colour_difference_limit": 0.06,
+  "same_directional_queries": 10905,
+  "wider_context_queries": 10078,
+  "new_reciprocal_measurements": 6,
+  "new_measurements_passing_drift_limit": 0,
+  "combined_original_rgb_centres": 3965,
+  "prior_depth_ledger_byte_identical": true,
+  "prior_hybrid_rgba_source_map_and_kind_byte_identical": true,
+  "altered_fine_scale_reason_refused_by_verifier": true,
+  "continuous_sphere_coverage_proved": false,
+  "panorama_permitted": false,
+  "results": {
+    "effective_audit": "directional-audit.csv",
+    "context_attempts": "directional-context.csv",
+    "summary": "directional-summary.json",
+    "independent_original_rgb_and_context_verification": "verification.json",
+    "byte_identical_prior_rgba": "../spherical-directional-20261120/native/spherical-hybrid/depth-diagnostic-rgba.png"
+  }
+}

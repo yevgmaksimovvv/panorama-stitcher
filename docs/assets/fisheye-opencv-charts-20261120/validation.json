@@ -1,0 +1,28 @@
+{
+  "source_manifest": "../../../data/series/ptgui-viewpoint-manifest.json",
+  "conditional_reference_poses": "../fisheye-native-refit-20261120/validation.json",
+  "conditional_reference_floor_plane": "../fisheye-plane-20261120/validation.json",
+  "stereographic_matching_reference": "https://hugin.sourceforge.io/docs/html/PanoDetector_8cpp_source.html",
+  "opencv_version": "4.12.0",
+  "opencv_license": "https://github.com/opencv/opencv/blob/4.x/LICENSE",
+  "experiment": "The installed OpenCV SIFT and reciprocal two-nearest-neighbour matching, with the same detector mask on both branches. The stereo branch reprojects candidates back to the prepared fisheye grids. The original lens calibration is fixed for the chart transform and the conditional score.",
+  "input_domain": "Verified working copies of the five real original JPEGs.",
+  "same_ratio_test": 0.8,
+  "working_pixel_gate": 2.5,
+  "duplicate_endpoint_distance_px": 3,
+  "conditioned_distinct_ring_matches": {"fisheye": 187, "stereo": 184, "union": 273},
+  "conditioned_distinct_floor_matches": {"fisheye": 25, "stereo": 29, "union": 45},
+  "separate_fisheye_reconstruction_evaluates_all_mutual_proposals": true,
+  "new_refit_working_ring_links": {"fisheye": 0, "stereo": 0, "union": 3, "existing": 4, "existing_plus_opencv": 4},
+  "existing_closure_pair_F0_F3": {"heldout_inliers": 22, "heldout_claims": 30},
+  "augmented_closure_pair_F0_F3": {"heldout_inliers": 44, "heldout_claims": 55},
+  "working_holdout_sets_differ_by_detector": true,
+  "original_rgb_acceptance_rechecked": false,
+  "panorama_permitted": false,
+  "files": {
+    "all_proposals_and_conditioned_errors": "matches.csv",
+    "per_chart_counts": "pairs.csv",
+    "combined_distinct_counts": "union.csv",
+    "separate_camera_refit": "refitted-graphs.csv"
+  }
+}

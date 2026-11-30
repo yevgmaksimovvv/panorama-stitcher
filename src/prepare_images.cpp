@@ -54,7 +54,7 @@ int main(int argc, char **argv) {
                  << "index,original_path,original_width,original_height,working_path,working_width,working_height,h0,"
                     "h1,h2,h3,h4,h5,h6,h7,h8\n";
         for (std::size_t i = 0; i < inputs.size(); ++i) {
-            const auto original = read_rgb8(inputs[i], 32000000);
+            const auto original = read_rgb8(inputs[i], maximum_resampling_source_pixels);
             const auto prepared = prepare_working_rgb(original, maximum);
             const auto name = "F" + std::to_string(i) + ".png";
             write_rgb_png(output / name, prepared.image);

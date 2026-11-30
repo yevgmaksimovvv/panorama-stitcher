@@ -1,0 +1,32 @@
+{
+  "scene": "PTGui tutorial 7, Florian Knorn",
+  "source_manifest": "../../../data/series/ptgui-viewpoint-manifest.json",
+  "rig_reference": "../fisheye-native-refit-20261120/validation.json",
+  "source_scan": "360 native-pixel rays per input, with interleaved five-degree angular blocks reserved before fitting.",
+  "optical_models": "Circle RANSAC plus empirical holdout verification and an inward support margin. Both lens intrinsics and world rotations remain frozen.",
+  "input_photos": 5,
+  "located_frames_with_verified_circle": 4,
+  "unlocated_frame_with_unconfirmed_circle": 4,
+  "original_rim_records_tested": 1800,
+  "spherical_grid": [1024, 512],
+  "nominal_rectangle_supported_centres": 524288,
+  "conservative_optical_support_centres": 524004,
+  "centres_switched_to_another_photo": 148,
+  "removed_by_conservative_optical_aperture": 284,
+  "all_removed_centres_still_inside_at_least_one_measured_circle": true,
+  "removed_centres_with_non_dark_original_rim_taps": 68,
+  "removed_centres_with_multiple_exposed_sources": 0,
+  "zero_based_removed_rows": [491, 494],
+  "verified_full_cells_on_the_frozen_aperture_geometry": 523231,
+  "maximum_output_native_rgb8_error": 0,
+  "primary_fisheye_poses_and_nominal_rgba_byte_identical": true,
+  "continuous_coverage_full": false,
+  "geometric_registration_or_seams_certified_here": false,
+  "panorama_permitted": false,
+  "files": {
+    "circle_guards": "circles.csv",
+    "original_optical_observations": "rim-evidence.csv",
+    "conservative_metrics": "metrics.json",
+    "independent_original_rgb_and_containment_evidence": "verification.json"
+  }
+}

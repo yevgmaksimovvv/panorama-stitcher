@@ -10,6 +10,8 @@
 namespace panorama {
 namespace {
 constexpr std::size_t maximum_centre_parameters = 42;
+constexpr auto maximum_cameras = 1 + maximum_centre_parameters / 3;
+using CameraLinks = std::array<std::array<bool, maximum_cameras>, maximum_cameras>;
 using Vector = std::array<double,3>;
 using Equation = std::array<double,3+maximum_centre_parameters>;
 using Normal = std::array<std::array<double,maximum_centre_parameters>,maximum_centre_parameters>;
@@ -33,16 +35,69 @@ Vector minus(Vector a, Vector b) { return {a[0]-b[0],a[1]-b[1],a[2]-b[2]}; }
 std::size_t centre_offset(std::size_t frame, std::size_t reference) {
     return 3*(frame-(frame>reference));
 }
-} // namespace
+std::optional<Direction3d> acquired_ray(const RotationCamera &camera,Point2d p) {
+    return camera.original_direction(p);
+}
+std::optional<Direction3d> acquired_ray(const CalibratedRayCamera &camera,Point2d p) {
+    const auto ray = camera.direction(p);
+    if (!ray)
+        return {};
+    const auto length = norm(vec(*ray));
+    return length > 0 && std::isfinite(length) ? std::optional(dir(scale(vec(*ray),1/length))) : std::nullopt;
+}
+double observed_depth(const RotationCamera &camera,Point2d,Vector relative) {
+    return dot(relative,vec(camera.optical_axis()));
+}
+double observed_depth(const CalibratedRayCamera &camera,Point2d pixel,Vector relative) {
+    return dot(relative,vec(acquired_ray(camera,pixel).value()));
+}
+std::optional<Point2d> acquired_coordinate(const RotationCamera &camera,Direction3d ray) {
+    return camera.original_coordinate(ray);
+}
+std::optional<Point2d> acquired_coordinate(const CalibratedRayCamera &camera,Direction3d ray) {
+    return camera.coordinate(ray);
+}
 
-ScenePositionSeed seed_scene_positions(std::span<const RotationCamera> cameras,
-                                       std::span<const SceneTrack> tracks, std::size_t reference) {
+struct CameraSupport {
+    std::size_t components = 0, scale_blocks = 0;
+};
+CameraSupport camera_support(const CameraLinks &links, std::size_t frames) {
+    CameraSupport result;
+    std::array<std::size_t, maximum_cameras> visited{}, low{};
+    std::size_t visit = 0;
+    const auto walk = [&](auto &&self, std::size_t from, std::size_t parent) -> void {
+        visited[from] = low[from] = ++visit;
+        for (std::size_t to = 0; to < frames; ++to) {
+            if (!links[from][to] || to == parent)
+                continue;
+            if (visited[to]) {
+                low[from] = std::min(low[from], visited[to]);
+                continue;
+            }
+            self(self, to, from);
+            low[from] = std::min(low[from], low[to]);
+            // A bridge is its own block. A shared articulation camera fixes
+            // a centre for both blocks but supplies no common scale.
+            result.scale_blocks += low[to] >= visited[from];
+        }
+    };
+    for (std::size_t frame = 0; frame < frames; ++frame)
+        if (!visited[frame]) {
+            ++result.components;
+            walk(walk, frame, frames);
+        }
+    return result;
+}
+
+template<class Camera> ScenePositionSeed seed_positions(std::span<const Camera> cameras,
+                                                        std::span<const SceneTrack> tracks,std::size_t reference) {
     if (cameras.size() < 2 || cameras.size() > 15 || reference >= cameras.size() || tracks.size() > 4096)
         throw std::invalid_argument("Invalid global scene-position work budget");
     const auto dimension = 3*(cameras.size()-1);
     ScenePositionSeed result;
     result.required_rank = dimension-1;
     Normal normal{};
+    CameraLinks links{};
     std::vector<PointBackSubstitution> points;
     std::map<std::pair<std::size_t,std::size_t>,std::size_t> two_view;
     std::size_t rank_bound = 0;
@@ -60,7 +115,7 @@ ScenePositionSeed seed_scene_positions(std::span<const RotationCamera> cameras,
                 !std::isfinite(o.weight) || o.weight <= 0 || o.weight > 1 ||
                 !std::isfinite(o.pixel_sigma) || o.pixel_sigma < 1 || !std::isfinite(o.pixel_sigma*o.pixel_sigma))
                 throw std::invalid_argument("Invalid scene-position track slot or weight");
-            const auto d = cameras[o.frame].original_direction(o.pixel);
+            const auto d = acquired_ray(cameras[o.frame],o.pixel);
             if (!d)
                 throw std::invalid_argument("Scene-position observation is outside its acquired sensor");
             const auto ray = vec(*d);
@@ -100,6 +155,13 @@ ScenePositionSeed seed_scene_positions(std::span<const RotationCamera> cameras,
             continue;
         }
         ++result.finite_tracks;
+        // A single finite landmark ties every camera observing it into one
+        // block, so retain its whole co-observation clique.
+        for (std::size_t a = 0; a < views; ++a)
+            for (std::size_t b = a + 1; b < views; ++b) {
+                const auto i = track.observations[a].frame, j = track.observations[b].frame;
+                links[i][j] = links[j][i] = true;
+            }
         if (views == 2)
             ++two_view[{track.observations[0].frame,track.observations[1].frame}];
         else
@@ -112,9 +174,16 @@ ScenePositionSeed seed_scene_positions(std::span<const RotationCamera> cameras,
     }
     for (const auto &[edge, count] : two_view)
         rank_bound += std::min(count,std::size_t{2});
-    result.structural_rank_bound = std::min(rank_bound,result.required_rank);
+    const auto support = camera_support(links, cameras.size());
+    const auto independent_gauges = 3 * (support.components - 1) + support.scale_blocks;
+    result.structural_rank_bound = std::min({rank_bound, dimension - independent_gauges, result.required_rank});
     if (result.structural_rank_bound < result.required_rank) {
-        result.status = "refused_insufficient_finite_track_constraints";
+        if (rank_bound < result.required_rank)
+            result.status = "refused_insufficient_finite_track_constraints";
+        else if (support.components > 1)
+            result.status = "refused_disconnected_camera_centres";
+        else
+            result.status = "refused_independent_baseline_scales";
         return result;
     }
     for (std::size_t i = 0; i < dimension; ++i)
@@ -172,7 +241,7 @@ ScenePositionSeed seed_scene_positions(std::span<const RotationCamera> cameras,
         positions.push_back(point);
         std::array<bool,2> positive{true,true};
         for (const auto &o : tracks[p.track].observations) {
-            const auto z = dot(minus(point,centres[o.frame]),vec(cameras[o.frame].optical_axis()));
+            const auto z = observed_depth(cameras[o.frame],o.pixel,minus(point,centres[o.frame]));
             positive[0] &= z > 0;
             positive[1] &= z < 0;
         }
@@ -195,8 +264,8 @@ ScenePositionSeed seed_scene_positions(std::span<const RotationCamera> cameras,
         bool complete = true;
         for (const auto &o : tracks[id].observations) {
             const auto ray = minus(point,vec(result.centres[o.frame]));
-            const auto projected = dot(ray,vec(cameras[o.frame].optical_axis())) > 0
-                ? cameras[o.frame].original_coordinate(dir(ray)) : std::nullopt;
+            const auto projected = observed_depth(cameras[o.frame],o.pixel,ray) > 0
+                ? acquired_coordinate(cameras[o.frame],dir(ray)) : std::nullopt;
             complete &= projected.has_value();
             if (projected)
                 errors.push_back(std::hypot(projected->x-o.pixel.x,projected->y-o.pixel.y));
@@ -214,5 +283,17 @@ ScenePositionSeed seed_scene_positions(std::span<const RotationCamera> cameras,
     result.status = result.fully_projected_tracks == result.finite_tracks
         ? "finite_position_seed" : "refused_incomplete_positive_projection";
     return result;
+}
+} // namespace
+
+ScenePositionSeed seed_scene_positions(std::span<const RotationCamera> cameras,
+                                       std::span<const SceneTrack> tracks,std::size_t reference) {
+    return seed_positions(cameras,tracks,reference);
+}
+ScenePositionSeed seed_scene_positions(std::span<const CalibratedRayCamera> cameras,
+                                       std::span<const SceneTrack> tracks,std::size_t reference) {
+    if (std::ranges::any_of(cameras,[](const auto &camera) {return !camera.direction || !camera.coordinate;}))
+        throw std::invalid_argument("Calibrated scene-position camera has incomplete projection");
+    return seed_positions(cameras,tracks,reference);
 }
 } // namespace panorama

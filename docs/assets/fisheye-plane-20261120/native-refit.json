@@ -1,0 +1,1 @@
+{"training":32,"steps":24,"loss_before":454.09002771652979,"loss_after":266.68283198324281,"fixed_anchors":12,"common_finite":12,"within_2px_before":0,"within_2px_after":1,"lost_fixed_anchors":0,"p95_before":10.922642165647584,"p95_after":6.1031057967138107,"rgb_trials":53,"rgb_pass":1,"rgb_gained":1,"rgb_lost":0,"panorama_permitted":false}

@@ -1,0 +1,27 @@
+<!doctype html>
+<html lang="ru">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Просмотр панорам 360°</title>
+  <link rel="stylesheet" href="./pannellum.css">
+  <link rel="stylesheet" href="./viewer.css">
+  <script defer src="./pannellum.js"></script>
+  <script defer src="./marzipano.js"></script>
+  <script type="module" src="./app.js"></script>
+</head>
+<body>
+  <header>
+    <h1>Панорамы 360°</h1>
+    <nav id="scenes" aria-label="Панорамы"></nav>
+    <div class="options">
+      <md-outlined-button id="tiles">Тайлы</md-outlined-button>
+      <md-filled-button id="mode">Открыть в Marzipano</md-filled-button>
+    </div>
+  </header>
+  <main>
+    <div id="viewport" aria-label="Сферическая панорама" tabindex="0"></div>
+    <p id="status" role="status"></p>
+  </main>
+</body>
+</html>

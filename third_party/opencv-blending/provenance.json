@@ -1,0 +1,17 @@
+{
+  "repository": "https://github.com/opencv/opencv",
+  "tag": "4.12.0",
+  "commit": "cbee6841638edb6fbc8110df7cd52bb8e3d66211",
+  "license": "BSD-3-Clause; see the upstream notices in LICENSE and both source files",
+  "scope": "OpenCV stitching blenders and their resultRoi overloads, using the CPU implementation",
+  "adaptations": [
+    "Private project namespace and standalone headers",
+    "Unused OpenCL, CUDA and internal logging paths omitted",
+    "Built against the public OpenCV core and imgproc libraries"
+  ],
+  "source_paths": [
+    "modules/stitching/src/blenders.cpp",
+    "modules/stitching/include/opencv2/stitching/detail/blenders.hpp",
+    "modules/stitching/src/util.cpp"
+  ]
+}

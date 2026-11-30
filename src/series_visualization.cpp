@@ -387,6 +387,25 @@ void write_series_geometry(const std::filesystem::path &output, std::span<const 
     }
     finish(relaxation);
     finish(tree_poses);
+    const auto &graph=run.initial.graph;
+    if (graph.status=="rejected_ambiguous") {
+        const auto support=graph.hypotheses.at(graph.selected_hypothesis).compatible_edges;
+        std::ofstream alternatives(output/"ambiguous-poses.csv");
+        alternatives<<std::setprecision(17)<<"hypothesis,selected_for_diagnostics,compatible_edges,frame,"
+                                             "h0,h1,h2,h3,h4,h5,h6,h7,h8\n";
+        for (std::size_t i=0;i<graph.hypotheses.size();++i) {
+            const auto &candidate=graph.hypotheses[i];
+            if (candidate.compatible_edges!=support)
+                continue;
+            for (std::size_t frame=0;frame<candidate.to_reference.size();++frame) {
+                alternatives<<i<<','<<(i==graph.selected_hypothesis)<<','<<support<<','<<frame;
+                for (const auto value:candidate.to_reference[frame])
+                    alternatives<<','<<value;
+                alternatives<<'\n';
+            }
+        }
+        finish(alternatives);
+    }
     json << std::setprecision(17)
          << "{\"stage\":\"series_geometry_only\",\"implementation\":\"own_cpp20\",\"status\":";
     quoted(json, run.status);

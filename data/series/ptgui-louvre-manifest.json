@@ -1,0 +1,16 @@
+{
+  "source": "https://www.ptgui.com/examples/masktutorial.html",
+  "source_archive": "https://www.ptgui.com/images/masktut/louvre.zip",
+  "archive_sha256": "7dd5fda7eddab3bc9232958e756261a00de954f4d1ed8fb3f077ed4fa7991134",
+  "rights_holder": "New House Internet Services BV",
+  "usage": "Local educational test from the masking tutorial. The archive's readme.txt reserves all rights. Source images and renders stay local.",
+  "source_frames": [
+    {"name": "IMG_1536.JPG", "size": [5616, 3744], "sha256": "ed317c4ad5b1d7c5ac3b7c2667fa1ca0c69139be8f14e0f74f912b489c169a1a"},
+    {"name": "IMG_1537.JPG", "size": [5616, 3744], "sha256": "6a5198731e319695f93bda07d2cb4c09e64f3e3dd562d006fd9af196e87357b5"},
+    {"name": "IMG_1538.JPG", "size": [5616, 3744], "sha256": "1874c535869fc9ae03a6248b36a7cd2f50d8332732cd6731b411152e9585ed88"},
+    {"name": "IMG_1539.JPG", "size": [5616, 3744], "sha256": "d4550901299262751a9d1950eba1242e88e359349fbbe66243d6db882820dbf0"},
+    {"name": "IMG_1540.JPG", "size": [5616, 3744], "sha256": "9b2dacf0cede031c13f6eab487508622bf79ec0379ff1cc7364113148240d286"}
+  ],
+  "input": "Original JPEGs in filename order. No PTGui project, poses, masks, or control points.",
+  "verification": "../../docs/assets/fisheye-louvre-20261120/validation.json"
+}

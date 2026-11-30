@@ -1,4 +1,7 @@
 #include "panorama/scene_position_seed.hpp"
+#include "panorama/scene_native_reanchor.hpp"
+#include "panorama/fisheye_rotation.hpp"
+#include "panorama/rotation_camera_bundle.hpp"
 #include "panorama/scene_bundle.hpp"
 #include "panorama/scene_bundle_validation.hpp"
 #include "panorama/detail/scene_bundle_projection.hpp"
@@ -121,6 +124,104 @@ void position() {
     std::cout << "Analytic full-rank " << result.numerical_rank << '/' << result.required_rank
               << ", projected P95 " << result.projected_p95_px << " px\n";
 }
+void fisheye_position() {
+    const FisheyeSensor lens({1921,1881},450,FisheyeProjection::equisolid);
+    std::vector<CalibratedRayCamera> cameras;
+    for (const auto yaw : angles) {
+        const auto c = std::cos(yaw),s = std::sin(yaw);
+        cameras.push_back({[=](Point2d p) -> std::optional<Direction3d> {
+            const auto d = lens.direction(p);
+            return d ? std::optional(Direction3d{c*d->x+s*d->z,d->y,-s*d->x+c*d->z}) : std::nullopt;
+        },[=](Direction3d d) {return lens.coordinate({c*d.x-s*d.z,d.y,s*d.x+c*d.z});}});
+    }
+    const auto capture = [&](std::size_t camera,Direction3d p) {
+        const auto &o = known_centres[camera];
+        const auto x = p.x-o[0],y = p.y-o[1],z = p.z-o[2];
+        const auto c = std::cos(angles[camera]),s = std::sin(angles[camera]);
+        const auto u = c*x-s*z,forward = s*x+c*z;
+        const auto radial = std::hypot(u,y);
+        const auto scale = 900*std::sin(.5*std::atan2(radial,forward))/radial;
+        return Point2d{960+u*scale,940+y*scale};
+    };
+    std::vector<SceneTrack> fitting;
+    for (std::size_t i = 0; i < 64; ++i) {
+        const auto q = point(i);
+        const Direction3d p{q[0],q[1],i%2 ? q[2] : -q[2]};
+        SceneTrack track;
+        for (std::size_t f = 0; f < cameras.size(); ++f)
+            track.observations.push_back({f,capture(f,p)});
+        fitting.push_back(std::move(track));
+    }
+    const auto result = seed_scene_positions(cameras,fitting);
+    require(result.status == "finite_position_seed" && result.fully_projected_tracks==fitting.size() &&
+                result.numerical_rank==result.required_rank && result.projected_p95_px<1e-7,
+            "Wide-angle pose recovery lost an acquired ray behind the optical axis");
+    const Direction3d independent{.52,-.14,-5.19};
+    const std::array<SceneTrackObservation,2> recorded{{{1,capture(1,independent)},{3,capture(3,independent)}}};
+    const auto x = triangulate_fixed_scene_track(cameras,result.centres,recorded);
+    require(x.has_value(),"Two acquired fisheye observations did not triangulate the independent point");
+    const auto t = result.centres[4];
+    const auto u = cameras[4].coordinate({x->x-t.x,x->y-t.y,x->z-t.z});
+    const auto expected = capture(4,independent);
+    require(u && std::hypot(u->x-expected.x,u->y-expected.y)<1e-7,
+            "Fisheye triangulation failed to predict the untouched third JPEG");
+    auto reversed = result.centres;
+    for (auto &d : reversed)
+        d = {-d.x,-d.y,-d.z};
+    require(!triangulate_fixed_scene_track(cameras,reversed,recorded),
+            "A flipped baseline was accepted on unsigned fisheye bearings");
+
+    auto initial_cameras = cameras;
+    auto initial = result;
+    for (std::size_t f = 1; f < cameras.size(); ++f) {
+        const auto bias = increment_world_rotation(identity_homography,{.006*f,-.003*f,.004*f});
+        initial_cameras[f] = apply_world_rotation(cameras[f],bias);
+        initial.centres[f].y += .013*f;
+        if (f!=2)
+            initial.centres[f].x -= .009*f;
+    }
+    const auto joint = refine_scene_bundle(initial_cameras,fitting,initial);
+    require(joint.improved && joint.numerical_rank==joint.camera_parameters &&
+                joint.active_tracks==fitting.size() && joint.final_loss<1e-8 &&
+                joint.cameras[0]==identity_homography,
+            "Joint fisheye refinement failed to recover perturbed poses on acquired rays");
+    std::vector<CalibratedRayCamera> refined;
+    for (std::size_t f = 0; f < cameras.size(); ++f)
+        refined.push_back(apply_world_rotation(initial_cameras[f],joint.cameras[f]));
+    const auto recovered = triangulate_fixed_scene_track(refined,joint.centres,recorded);
+    require(recovered.has_value(),"Jointly adjusted cameras lost the independent scene point");
+    const auto origin = joint.centres[4];
+    const auto projected = refined[4].coordinate({recovered->x-origin.x,recovered->y-origin.y,recovered->z-origin.z});
+    require(projected && std::hypot(projected->x-expected.x,projected->y-expected.y)<1e-4,
+            "Joint refinement did not transfer its corrections to the untouched third frame");
+
+    const auto angular_capture = [&](std::size_t f,Direction3d d) {
+        const auto &c = known_centres[f];
+        return capture(f,{d.x+c[0],d.y+c[1],d.z+c[2]});
+    };
+    std::vector<SceneTrack> directions;
+    for (std::size_t i = 0; i < 64; ++i) {
+        const auto q = point(i);
+        const Direction3d d{q[0],q[1],i%2 ? q[2] : -q[2]};
+        auto &track = directions.emplace_back();
+        for (std::size_t f = 0; f < cameras.size(); ++f)
+            track.observations.push_back({f,angular_capture(f,d)});
+    }
+    const auto angular = refine_scene_directions(initial_cameras,directions);
+    require(angular.improved && angular.camera_parameters==3*(cameras.size()-1) &&
+                angular.numerical_rank==angular.camera_parameters && angular.final_loss<1e-8 &&
+                angular.active_tracks==directions.size(),
+            "Direction adjustment gained or lost a physical degree of freedom");
+    for (const auto &c : angular.centres)
+        require(c.x==0 && c.y==0 && c.z==0,"Common-centre adjustment introduced a camera translation");
+    const auto recovered_ray = apply_world_rotation(initial_cameras[1],angular.cameras[1])
+                                 .direction(angular_capture(1,independent));
+    const auto out = recovered_ray
+        ? apply_world_rotation(initial_cameras[4],angular.cameras[4]).coordinate(*recovered_ray) : std::nullopt;
+    const auto angular_truth = angular_capture(4,independent);
+    require(out && std::hypot(out->x-angular_truth.x,out->y-angular_truth.y)<1e-4,
+            "Directional refinement did not transfer its corrections to an unseen point behind the optical axes");
+}
 void rank() {
     const auto cameras = analytic_cameras();
     const auto pure = seed_scene_positions(cameras,scene(false));
@@ -141,6 +242,27 @@ void rank() {
     const auto deficient = seed_scene_positions(cameras,ring);
     require(deficient.centres.empty() && deficient.structural_rank_bound == 10 && deficient.required_rank == 11,
             "Two-view-only five-camera ring gained a nonexistent scale relation");
+
+    std::vector<SceneTrack> blocks;
+    const auto add_track = [&](std::array<std::size_t, 3> frames, std::size_t point_id) {
+        auto &track = blocks.emplace_back();
+        const auto p = point(point_id);
+        for (auto frame : frames)
+            track.observations.push_back({frame, independent_pixel(p, known_centres[frame], angles[frame])});
+    };
+    for (std::size_t i = 0; i < 16; ++i) {
+        add_track({0, 1, 2}, i);
+        add_track({2, 3, 4}, i + 16);
+    }
+    const auto independent = seed_scene_positions(cameras, blocks);
+    require(independent.status == "refused_independent_baseline_scales" && independent.centres.empty() &&
+                independent.structural_rank_bound == 10 && independent.numerical_rank == 0,
+            "An articulation camera was treated as an observed common scale");
+    add_track({1, 2, 3}, 32);
+    const auto joined = seed_scene_positions(cameras, blocks);
+    require(joined.status == "finite_position_seed" && joined.structural_rank_bound == 11 &&
+                joined.centres.size() == 5 && joined.fully_projected_tracks == blocks.size(),
+            "An acquired three-view track failed to tie the two baseline scales together");
 }
 RgbImage textured_image(std::size_t width, std::size_t height) {
     RgbImage original{width,height,std::vector<std::uint8_t>(3*width*height)};
@@ -189,6 +311,23 @@ void direct_triplets() {
     auto config = rotation_camera_native_config();
     config.columns = config.rows = 4;
     const auto reserved = detail::native_harris_queries(images[0],config);
+    const std::array<std::function<bool(Point2d)>,3> overlap{
+        [](Point2d p) {return p.x>47 && p.y<130;},
+        [](Point2d p) {return p.x<180 && p.y>32;},
+        {}};
+    for (const auto mode : {NativeQueryPlacement::source_harris,NativeQueryPlacement::source_harris_positive}) {
+        auto query = config;
+        query.query_placement = mode;
+        const auto multi = detail::native_overlap_harris_queries(images[0],query,overlap);
+        require(multi.size()==overlap.size() && multi.back().empty(),
+                "An absent overlap allocated native features");
+        for (std::size_t i=0;i<2;++i) {
+            const auto separate = detail::native_harris_queries(images[0],query,overlap[i]);
+            require(std::ranges::equal(multi[i],separate,[](const auto &a,const auto &b) {
+                return bool(a)==bool(b) && (!a || (a->x==b->x && a->y==b->y));
+            }),"A batched native overlap changed the strongest eligible feature");
+        }
+    }
     const auto original_only = [&](Point2d p, double radius) {
         return std::ranges::none_of(reserved,[&](const auto &r) {
             return r && std::max(std::abs(r->x-p.x),std::abs(r->y-p.y)) <= radius;
@@ -410,6 +549,8 @@ int main(int argc, char **argv) try {
         assembly();
     else if (name == "position")
         position();
+    else if (name == "fisheye_position")
+        fisheye_position();
     else if (name == "rank")
         rank();
     else if (name == "extension")

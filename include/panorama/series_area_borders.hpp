@@ -20,6 +20,24 @@ struct SeriesAreaEdge {
     std::array<double, 3> native_contrast{};
     double excess = 0;
 };
+struct SeriesAreaBridge {
+    std::size_t first=0,second=0;
+    Point2d shared_point;
+    std::uint16_t sources=0;
+    double colour_gap=0,maximum_replay_error=0;
+    double overlap_piece_area=0; // Zero for a directly observed grid sample.
+    double rendered_colour_gap=0;
+    bool selected_mixture_checked=false;
+};
+struct SeriesAreaPriorityRepair {
+    std::size_t pixel=0,previous_source=0,selected_source=0,repaired_edges=0;
+    double worst_new_excess=0;
+};
+struct SeriesAreaDetail {
+    std::size_t first=0,second=0,source=0,scale=0,paired_cells=0;
+    double common_face_length=0,alpha_replay_error=0,rgb_replay_error=0;
+    std::array<std::vector<NativeAreaSubcell>,2> cells;
+};
 struct SeriesAreaOverlap {
     std::size_t pixel = 0;
     double area = 0, disagreement_integral = 0, maximum_disagreement = 0;
@@ -51,6 +69,10 @@ struct SeriesAreaBorderReview {
     double maximum_area_partition_error = 0;
     bool complete_area_export = false;
     std::vector<SeriesAreaEdge> edges;
+    std::vector<SeriesAreaBridge> area_bridges;
+    std::vector<SeriesAreaPriorityRepair> priority_repairs;
+    std::vector<SeriesAreaDetail> detail_tiles;
+    std::size_t area_bridge_probes=0;
     std::vector<std::uint64_t> original_fingerprints;
     std::vector<std::uint8_t> primary;
     std::vector<radiometry::ColourMap> colour_maps;

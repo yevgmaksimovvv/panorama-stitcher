@@ -22,6 +22,14 @@ double length(V a) { return std::hypot(a[0],a[1],a[2]); }
 Direction3d moved(Direction3d p, V d, double step) {
     return {p.x+step*d[0],p.y+step*d[1],p.z+step*d[2]};
 }
+Direction3d turned(const Homography &r,Direction3d d,bool transpose = false) {
+    const auto v = components(d);
+    V p{};
+    for (std::size_t i = 0; i < 3; ++i)
+        for (std::size_t j = 0; j < 3; ++j)
+            p[i] += r[transpose ? 3*j+i : 3*i+j]*v[j];
+    return {p[0],p[1],p[2]};
+}
 constexpr auto absent = std::numeric_limits<std::size_t>::max();
 constexpr auto infinite = std::numeric_limits<double>::infinity();
 } // namespace
@@ -67,6 +75,50 @@ std::optional<detail::SceneBundleProjection> detail::scene_bundle_projection(
 }
 
 namespace {
+std::optional<detail::SceneBundleProjection> calibrated_projection(
+    const CalibratedRayCamera &camera,const Homography &correction,Direction3d centre,Direction3d point,Point2d observed) {
+    const auto bearing = camera.direction(observed);
+    if (!bearing)
+        return {};
+    const auto v = difference(point,centre);
+    const auto distance = length(v);
+    if (!(distance > 0) || !std::isfinite(distance))
+        return {};
+    const auto project = [&](V w) -> std::optional<Point2d> {
+        const auto native_frame = turned(correction,{w[0],w[1],w[2]},true);
+        if (!(dot(components(native_frame),components(*bearing))>0))
+            return {};
+        const auto p = camera.coordinate(native_frame);
+        return p && std::isfinite(p->x) && std::isfinite(p->y) ? p : std::nullopt;
+    };
+    const auto pixel = project(v);
+    if (!pixel)
+        return {};
+    detail::SceneBundleProjection result{};
+    result.pixel = *pixel;
+    const double step = 1e-6*distance;
+    if (!(step>0))
+        return {};
+    for (std::size_t axis = 0; axis < 3; ++axis) {
+        auto lo = v,hi = v;
+        lo[axis] -= step;
+        hi[axis] += step;
+        const auto a = project(lo),b = project(hi);
+        if (!a && !b)
+            return {};
+        const auto from = a.value_or(*pixel),to = b.value_or(*pixel);
+        const auto span = a && b ? 2*step : step;
+        result.point_jacobian[0][axis] = (to.x-from.x)/span;
+        result.point_jacobian[1][axis] = (to.y-from.y)/span;
+    }
+    for (std::size_t row = 0; row < 2; ++row) {
+        const auto &j = result.point_jacobian[row];
+        result.rotation_jacobian[row] = {j[1]*v[2]-j[2]*v[1],j[2]*v[0]-j[0]*v[2],j[0]*v[1]-j[1]*v[0]};
+        if (!std::isfinite(length(j)) || !std::isfinite(length(result.rotation_jacobian[row])))
+            return {};
+    }
+    return result;
+}
 struct Layout {
     std::vector<std::array<std::size_t,6>> camera;
     std::size_t parameters = 0;
@@ -116,9 +168,11 @@ void solve_factor(std::span<const double> lower, std::span<double> values) {
     }
 }
 
-double evaluate(std::span<const RotationCamera> cameras, std::span<const Direction3d> centres,
+template<class Camera,class Projection>
+double evaluate(const std::vector<Camera> &cameras, std::span<const Direction3d> centres,
                 std::span<const std::optional<Direction3d>> points, std::span<const SceneTrack> tracks,
-                const Layout &layout, double huber, Normal *normal = nullptr) {
+                const Layout &layout,double huber,const Projection &projection,bool unit_directions,
+                Normal *normal = nullptr) {
     double total = 0;
     const auto n = layout.parameters;
     if (normal) {
@@ -131,7 +185,7 @@ double evaluate(std::span<const RotationCamera> cameras, std::span<const Directi
             continue;
         PointNormal point{i,{},{},{}};
         for (const auto &o : tracks[i].observations) {
-            const auto p = detail::scene_bundle_projection(cameras[o.frame],centres[o.frame],*points[i]);
+            const auto p = projection(cameras[o.frame],o,centres[o.frame],*points[i]);
             if (!p)
                 return infinite;
             const std::array residual{p->pixel.x-o.pixel.x,p->pixel.y-o.pixel.y};
@@ -142,11 +196,18 @@ double evaluate(std::span<const RotationCamera> cameras, std::span<const Directi
             const double weight = (o.weight/(o.pixel_sigma*o.pixel_sigma)) * (error <= huber ? 1 : huber/error);
             const auto &indices = layout.camera[o.frame];
             std::array<std::array<double,6>,2> camera_derivatives{};
+            auto point_derivatives = p->point_jacobian;
             for (std::size_t row = 0; row < 2; ++row) {
-                const auto &j = p->point_jacobian[row];
+                auto &j = point_derivatives[row];
+                if (unit_directions) {
+                    const auto axis = components(*points[i]);
+                    const auto radial = dot(j,axis);
+                    for (std::size_t k = 0; k < j.size(); ++k)
+                        j[k] -= radial*axis[k];
+                }
                 for (std::size_t k = 0; k < 3; ++k) {
                     camera_derivatives[row][k] = p->rotation_jacobian[row][k];
-                    camera_derivatives[row][3+k] = -j[k];
+                    camera_derivatives[row][3+k] = -p->point_jacobian[row][k];
                     point.gradient[k] += weight*j[k]*residual[row];
                     for (std::size_t l = 0; l < 3; ++l)
                         point.matrix[3*k+l] += weight*j[k]*j[l];
@@ -163,13 +224,23 @@ double evaluate(std::span<const RotationCamera> cameras, std::span<const Directi
                         if (indices[b] != absent)
                             normal->matrix[indices[a]*n+indices[b]] += ja*camera_derivatives[row][b];
                     for (std::size_t k = 0; k < 3; ++k)
-                        cross.normal[k] += ja*p->point_jacobian[row][k];
+                        cross.normal[k] += ja*point_derivatives[row][k];
                 }
                 point.cross.push_back(cross);
             }
         }
-        if (normal)
+        if (normal) {
+            if (unit_directions) {
+                // The direction has two local degrees of freedom. Complete
+                // the tangent system with a radial zero-step constraint.
+                const auto d = components(*points[i]);
+                const auto trace = point.matrix[0]+point.matrix[4]+point.matrix[8];
+                for (std::size_t a = 0; a < 3; ++a)
+                    for (std::size_t b = 0; b < 3; ++b)
+                        point.matrix[3*a+b] += trace*d[a]*d[b];
+            }
             normal->points.push_back(std::move(point));
+        }
     }
     return total;
 }
@@ -250,19 +321,20 @@ std::optional<CentreAnchor> select_centre_anchor(
         }
     return best;
 }
-} // namespace
-
-SceneBundle refine_scene_bundle(std::span<const RotationCamera> cameras, std::span<const SceneTrack> tracks,
-                                const ScenePositionSeed &seed, std::size_t reference,
-                                const SceneBundleConfig &config) {
+template<class Camera,class Projection,class Acquired,class Increment>
+SceneBundleResult<Camera> refine_bundle(std::span<const Camera> cameras,std::span<const SceneTrack> tracks,
+                                        const ScenePositionSeed &seed,std::size_t reference,
+                                        const SceneBundleConfig &config,const Projection &projection,
+                                        const Acquired &acquired,const Increment &increment,
+                                        bool unit_directions = false) {
     if (cameras.size() < 2 || cameras.size() > 15 || reference >= cameras.size() || tracks.size() > 4096 ||
         !config.maximum_iterations || config.maximum_iterations > 100 || !config.maximum_damping_trials ||
         config.maximum_damping_trials > 16 || !std::isfinite(config.huber_pixels) || config.huber_pixels <= 0 ||
         !std::isfinite(config.initial_damping) || config.initial_damping <= 0)
         throw std::invalid_argument("Invalid joint scene bundle budget or loss");
-    SceneBundle result;
+    SceneBundleResult<Camera> result;
     result.input_tracks = tracks.size();
-    result.camera_parameters = 6*(cameras.size()-1)-1;
+    result.camera_parameters = unit_directions ? 3*(cameras.size()-1) : 6*(cameras.size()-1)-1;
     result.unconstrained_parameters = result.camera_parameters;
     result.status = "refused_no_initial_scene";
     if (seed.centres.empty())
@@ -282,7 +354,7 @@ SceneBundle refine_scene_bundle(std::span<const RotationCamera> cameras, std::sp
                 result.gauge_axis = axis;
             }
     }
-    if (!(gauge > 1e-12))
+    if (!unit_directions && !(gauge > 1e-12))
         return result;
     for (std::size_t id = 0; id < tracks.size(); ++id) {
         if (!seed.points[id])
@@ -296,32 +368,34 @@ SceneBundle refine_scene_bundle(std::span<const RotationCamera> cameras, std::sp
             if (o.frame >= cameras.size() || (i && t.observations[i-1].frame >= o.frame) ||
                 !std::isfinite(o.weight) || o.weight <= 0 || o.weight > 1 ||
                 !std::isfinite(o.pixel_sigma) || o.pixel_sigma < 1 || !std::isfinite(o.pixel_sigma*o.pixel_sigma) ||
-                !cameras[o.frame].original_direction(o.pixel))
+                !acquired(cameras[o.frame],o))
                 throw std::invalid_argument("Invalid acquired scene bundle observation");
         }
         ++result.active_tracks;
         result.active_observations += t.observations.size();
     }
     result.status = "refused_insufficient_initialized_observations";
-    if (2*result.active_observations < 3*result.active_tracks+result.camera_parameters)
+    if (2*result.active_observations < (unit_directions ? 2 : 3)*result.active_tracks+result.camera_parameters)
         return result;
     Layout layout;
     layout.camera.resize(cameras.size());
     for (std::size_t f = 0; f < cameras.size(); ++f)
         for (std::size_t k = 0; k < 6; ++k)
-            layout.camera[f][k] = f == reference || (f == result.gauge_frame && k == 3+result.gauge_axis)
+            layout.camera[f][k] = f == reference || (unit_directions && k>=3) ||
+                                  (!unit_directions && f == result.gauge_frame && k == 3+result.gauge_axis)
                 ? absent : layout.parameters++;
     result.cameras.assign(cameras.begin(),cameras.end());
     result.centres = seed.centres;
     result.points = seed.points;
     Normal normal;
-    const auto first = evaluate(result.cameras,result.centres,result.points,tracks,layout,config.huber_pixels,&normal);
+    const auto first = evaluate(result.cameras,result.centres,result.points,tracks,layout,config.huber_pixels,
+                                projection,unit_directions,&normal);
     if (!std::isfinite(first)) {
         result.status = "refused_initial_nonpositive_projection";
         return result;
     }
     result.initial_loss = result.final_loss = first;
-    if (config.anchor_one_unobservable_centre) {
+    if (config.anchor_one_unobservable_centre && !unit_directions) {
         const auto unconstrained = reduce(normal,diagonal_scaling(normal,layout.parameters),0);
         if (unconstrained.valid) {
             const auto [rank,pivot] = detail::normal_rank(unconstrained.matrix,layout.parameters);
@@ -339,7 +413,8 @@ SceneBundle refine_scene_bundle(std::span<const RotationCamera> cameras, std::sp
                                 --k;
                         }
                     result.camera_parameters = --layout.parameters;
-                    evaluate(result.cameras,result.centres,result.points,tracks,layout,config.huber_pixels,&normal);
+                    evaluate(result.cameras,result.centres,result.points,tracks,layout,config.huber_pixels,
+                             projection,unit_directions,&normal);
                 }
             }
         }
@@ -396,10 +471,11 @@ SceneBundle refine_scene_bundle(std::span<const RotationCamera> cameras, std::sp
             for (std::size_t f = 0; f < cameras.size(); ++f)
                 if (f != reference) {
                     const auto rot = camera_delta(reduced.gradient,std::span(layout.camera[f]).first<3>());
-                    candidate_cameras[f] = increment_rotation_camera(candidate_cameras[f],moved({0,0,0},rot,step),0);
+                    candidate_cameras[f] = increment(candidate_cameras[f],moved({0,0,0},rot,step));
                     const auto shift = camera_delta(reduced.gradient,std::span(layout.camera[f]).last<3>());
                     candidate_centres[f] = moved(candidate_centres[f],shift,step);
                 }
+            bool valid_points = true;
             for (std::size_t i = 0; i < normal.points.size(); ++i) {
                 const auto &p = normal.points[i];
                 V delta{};
@@ -409,11 +485,24 @@ SceneBundle refine_scene_bundle(std::span<const RotationCamera> cameras, std::sp
                     for (std::size_t k = 0; k < 3; ++k)
                         delta[k] -= row.normal[k]*reduced.gradient[row.camera];
                 solve_factor(reduced.point_factors[i],delta);
-                candidate_points[p.track] = moved(*candidate_points[p.track],delta,step);
+                auto q = moved(*candidate_points[p.track],delta,step);
+                if (unit_directions) {
+                    const auto size = length(components(q));
+                    if (!(size>0) || !std::isfinite(size)) {
+                        valid_points = false;
+                        break;
+                    }
+                    q = {q.x/size,q.y/size,q.z/size};
+                }
+                candidate_points[p.track] = q;
+            }
+            if (!valid_points) {
+                damping *= 10;
+                continue;
             }
             Normal candidate_normal;
             const auto cost = evaluate(candidate_cameras,candidate_centres,candidate_points,tracks,layout,
-                                       config.huber_pixels,&candidate_normal);
+                                       config.huber_pixels,projection,unit_directions,&candidate_normal);
             if (!(cost < result.final_loss)) {
                 damping *= 10;
                 continue;
@@ -449,5 +538,84 @@ SceneBundle refine_scene_bundle(std::span<const RotationCamera> cameras, std::sp
     }
     result.improved = result.accepted_steps > 0;
     return result;
+}
+} // namespace
+
+SceneBundle refine_scene_bundle(std::span<const RotationCamera> cameras,std::span<const SceneTrack> tracks,
+                                const ScenePositionSeed &seed,std::size_t reference,const SceneBundleConfig &config) {
+    return refine_bundle(cameras,tracks,seed,reference,config,
+        [](const RotationCamera &c,const SceneTrackObservation &,Direction3d centre,Direction3d p) {
+            return detail::scene_bundle_projection(c,centre,p);
+        },[](const RotationCamera &c,const SceneTrackObservation &o) {return c.original_direction(o.pixel).has_value();},
+        [](const RotationCamera &c,Direction3d r) {return increment_rotation_camera(c,r,0);});
+}
+static CalibratedSceneBundle refine_calibrated(std::span<const CalibratedRayCamera> cameras,
+                                              std::span<const SceneTrack> tracks,const ScenePositionSeed &seed,
+                                              std::size_t reference,const SceneBundleConfig &config,bool unit_directions) {
+    if (std::ranges::any_of(cameras,[](const auto &camera) {return !camera.direction || !camera.coordinate;}))
+        throw std::invalid_argument("Calibrated scene bundle camera has incomplete projection");
+    const std::vector<Homography> rotations(cameras.size(),identity_homography);
+    return refine_bundle(std::span<const Homography>(rotations),tracks,seed,reference,config,
+        [&](const Homography &r,const SceneTrackObservation &o,Direction3d centre,Direction3d p) {
+            return calibrated_projection(cameras[o.frame],r,centre,p,o.pixel);
+        },[&](const Homography &,const SceneTrackObservation &o) {return cameras[o.frame].direction(o.pixel).has_value();},
+        [](const Homography &r,Direction3d d) {return increment_world_rotation(r,d);},unit_directions);
+}
+CalibratedSceneBundle refine_scene_bundle(std::span<const CalibratedRayCamera> cameras,
+                                          std::span<const SceneTrack> tracks,const ScenePositionSeed &seed,
+                                          std::size_t reference,const SceneBundleConfig &config) {
+    return refine_calibrated(cameras,tracks,seed,reference,config,false);
+}
+CalibratedSceneBundle refine_scene_directions(std::span<const CalibratedRayCamera> cameras,
+                                              std::span<const SceneTrack> tracks,std::size_t reference,
+                                              const SceneBundleConfig &config) {
+    if (cameras.size()<2 || cameras.size()>15 || tracks.size()>4096)
+        throw std::invalid_argument("Invalid scene-direction work budget");
+    ScenePositionSeed seed;
+    seed.centres.assign(cameras.size(),{0,0,0});
+    seed.points.resize(tracks.size());
+    for (std::size_t i = 0; i < tracks.size(); ++i) {
+        const auto &track = tracks[i];
+        if (track.status != SceneTrackStatus::usable || track.observations.size()<2)
+            continue;
+        V sum{};
+        for (std::size_t j = 0; j < track.observations.size(); ++j) {
+            const auto &o = track.observations[j];
+            if (o.frame>=cameras.size() || (j && track.observations[j-1].frame>=o.frame) ||
+                !std::isfinite(o.weight) || o.weight<=0 || o.weight>1 ||
+                !std::isfinite(o.pixel_sigma*o.pixel_sigma) || o.pixel_sigma<1)
+                throw std::invalid_argument("Invalid scene-direction observation");
+            const auto &camera = cameras[o.frame];
+            if (!camera.direction || !camera.coordinate)
+                throw std::invalid_argument("Scene-direction camera has incomplete projection");
+            const auto ray = camera.direction(o.pixel);
+            if (!ray)
+                throw std::invalid_argument("Scene-direction track lacks an acquired ray");
+            const auto norm = length(components(*ray));
+            if (!(norm>0) || !std::isfinite(norm))
+                throw std::invalid_argument("Scene-direction track has an invalid ray");
+            const auto scale = o.weight/(norm*o.pixel_sigma*o.pixel_sigma);
+            sum = {sum[0]+scale*ray->x,sum[1]+scale*ray->y,sum[2]+scale*ray->z};
+        }
+        const auto norm = length(sum);
+        if (!(norm>0) || !std::isfinite(norm))
+            continue;
+        const Direction3d d{sum[0]/norm,sum[1]/norm,sum[2]/norm};
+        if (std::ranges::all_of(track.observations,[&](const auto &o) {
+                const auto &camera = cameras[o.frame];
+                return camera.coordinate(d) &&
+                    dot(components(d),components(camera.direction(o.pixel).value()))>0;
+            }))
+            seed.points[i] = d;
+    }
+    return refine_calibrated(cameras,tracks,seed,reference,config,true);
+}
+CalibratedRayCamera apply_world_rotation(const CalibratedRayCamera &camera,const Homography &correction) {
+    if (!camera.direction || !camera.coordinate)
+        throw std::invalid_argument("Calibrated camera has incomplete projection");
+    return {[direction=camera.direction,correction](Point2d p) -> std::optional<Direction3d> {
+        const auto ray = direction(p);
+        return ray ? std::optional(turned(correction,*ray)) : std::nullopt;
+    },[coordinate=camera.coordinate,correction](Direction3d r) {return coordinate(turned(correction,r,true));}};
 }
 } // namespace panorama

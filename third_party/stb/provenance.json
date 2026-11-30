@@ -4,8 +4,13 @@
   "purpose": "PNG/JPEG decoding and PNG encoding only; no filtering or image algorithms",
   "license": "MIT or public domain; see LICENSE",
   "sha256": {
-    "stb_image.h": "594c2fe35d49488b4382dbfaec8f98366defca819d916ac95becf3e75f4200b3",
+    "stb_image.h": "98b6fde42f3189315710ca86fac25faa46f22320aab012517b32f9a1574f25d1",
     "stb_image_write.h": "cbd5f0ad7a9cf4468affb36354a1d2338034f2c12473cf1a8e32053cb6914a05",
     "LICENSE": "bebfe904b14301657e4e5d655c811d51fd31b97c455b9cc2d8600d6bac6cff63"
+  },
+  "local_patch": {
+    "file": "stb_image.h",
+    "upstream_sha256": "594c2fe35d49488b4382dbfaec8f98366defca819d916ac95becf3e75f4200b3",
+    "change": "Reject a missing JPEG restart marker before the final MCU of a scan, without exposing incomplete image planes."
   }
 }

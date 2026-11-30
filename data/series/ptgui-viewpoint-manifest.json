@@ -1,0 +1,25 @@
+{
+  "source": "https://ptgui.com/video",
+  "source_archive": "https://ptgui.com/images/tutorial7.zip",
+  "archive_sha256": "2dbb562326d8b8660e8eddd534bd5caf90ee7aa9c2260f67608559f036971a3f",
+  "photographer": "Florian Knorn",
+  "usage": "Local educational use according to the archive's copyright.txt. Permission from the copyright holder is required for redistribution or publication.",
+  "source_frames": [
+    {"name": "DSC01319.jpg", "size": [5304, 7952], "sha256": "55e8c86b60bafaca10552a140b4290e3367957038fb7f9fe8e3dda99ea5efeed"},
+    {"name": "DSC01322.jpg", "size": [5304, 7952], "sha256": "8d2f2bcccb8c44e2fa11b9cc5807ba38a30e3ef5f1de990c6be292cb3456e9d1"},
+    {"name": "DSC01325.jpg", "size": [5304, 7952], "sha256": "d45f966be77fb782b13e446842b99efdf7b25a867a090722ca4969ff6c956680"},
+    {"name": "DSC01328.jpg", "size": [5304, 7952], "sha256": "a553617d9bcef9c34e314ad0f1a536fb35cdc82fdc6fb7460a029bbe60d3a5fc"},
+    {"name": "DSC01337.jpg", "size": [7952, 5304], "sha256": "c8b935ac187ddf3227d1521b578b5d217a3fa5192e0a48b3061203ae3e99c0af"}
+  ],
+  "working_pixel_limit": 1000000,
+  "working_sizes_in_capture_order": [[816, 1224], [816, 1224], [816, 1224], [816, 1224], [1224, 816]],
+  "preparation": "C++ area integration in linear RGB. Each original was read separately and all image support was retained.",
+  "scene_acceptance": {
+    "original_resolution_fit": "Refused by the original-pixel budget of panorama_align_series.",
+    "working_pair_attempts": 10,
+    "working_pairs_accepted": 0,
+    "working_geometry_status": "rejected_initial_graph",
+    "fisheye_review": "../../docs/assets/fisheye-20261120/validation.json",
+    "full_spherical_coverage_certified": false
+  }
+}

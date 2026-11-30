@@ -1,6 +1,7 @@
 #include "panorama/native_composition_evidence.hpp"
 #include <algorithm>
 #include <iostream>
+#include <limits>
 #include <stdexcept>
 using namespace panorama;
 namespace {
@@ -52,6 +53,17 @@ void classes(){
     f.audit.observations[5].eligible=f.audit.observations[5].match_valid=false;
     r=project_native_cell_evidence(f.images,f.composition,f.audit);
     require(r.cell_class_pixels[4]==256&&r.cell_class_pixels[3]==0,"Unobservable texture was falsely classified as a measured geometric displacement");
+    auto &observation = f.audit.observations[5];
+    observation.eligible = observation.match_valid = true;
+    observation.symmetric_drift = .45;
+    observation.predicted_distance = -1;
+    r = project_native_cell_evidence(f.images, f.composition, f.audit);
+    require(r.cell_class_pixels[4] == 256 && r.cell_class_pixels[3] == 0,
+            "A measured near match without a nominal patch score was promoted to support");
+    observation.symmetric_drift = 3.25;
+    r = project_native_cell_evidence(f.images, f.composition, f.audit);
+    require(r.cell_class_pixels[3] == 256 && r.cell_class_pixels[4] == 0,
+            "An unavailable nominal patch score hid a measured geometric disagreement");
     f.composition.source_index[0]=255;r=project_native_cell_evidence(f.images,f.composition,f.audit);
     require(r.cell_class_pixels[0]==1,"Unobserved output was given landmark support");
 }
@@ -71,6 +83,11 @@ void contributors(){
 void invalid(){
     Fixture f;auto images=f.images;images[0].pixels[0]^=1;
     rejects([&]{(void)project_native_cell_evidence(images,f.composition,f.audit);});
+    auto invalid_distance = f.audit;
+    for (auto value : {-2., std::numeric_limits<double>::quiet_NaN()}) {
+        invalid_distance.observations[5].predicted_distance = value;
+        rejects([&]{ (void)project_native_cell_evidence(f.images, f.composition, invalid_distance); });
+    }
     auto stale=f.audit;stale.observations[1].cell=0;
     rejects([&]{(void)project_native_cell_evidence(f.images,f.composition,stale);});
     stale=f.audit;stale.source_meshes[0]=f.composition.source_meshes[1];

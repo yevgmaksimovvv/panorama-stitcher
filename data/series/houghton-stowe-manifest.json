@@ -1,0 +1,21 @@
+{
+  "source": "https://www.johnhpanos.com/ptgvpt_V11.htm",
+  "source_archive": "https://www.johnhpanos.com/vp_tut_files.zip",
+  "archive_sha256": "30135695283e7844675113130fd56930991b597e8764a4b1b2aaf6c6c7b08e77",
+  "photographer": "John Houghton",
+  "usage": "Local educational test linked by the author's tutorial. The originals and rendered photographs stay local.",
+  "source_frames": [
+    {"name": "StoweLib01.jpg", "size": [3000,4500], "sha256": "0a8f3dd2b7cafacda74e6c3c4a9d90f30cbc8499cb3eeac6c48562af9a668ebd"},
+    {"name": "StoweLib02.jpg", "size": [3000,4500], "sha256": "7d718e1978eb2471132f539482ac3756bdef59bfd65ffdc6699880986db4fd00"},
+    {"name": "StoweLib03.jpg", "size": [3000,4500], "sha256": "c7265729e4699fb4f934015a3369944590054e727d5d37070567ab215b72754c"},
+    {"name": "StoweLib04.jpg", "size": [3000,4500], "sha256": "6c86a91934eedc4cdc862e57a5c21eb2accbf234d43b8bf0356d55151c435a39"},
+    {"name": "StoweLib05.jpg", "size": [3000,4500], "sha256": "7b99948fb7b75b0b1b180a2e4ebcef22298829cbb5c2682bdbe7c4d5c15f92e7"},
+    {"name": "StoweLib06.jpg", "size": [3000,4500], "sha256": "4e1685fedf06d22fcadc810c91e3eaad82f2dbee5ee8bb4c30162a749483cb28"},
+    {"name": "StoweLib07.jpg", "size": [3000,4500], "sha256": "8da0e360b12c98a7652f6edea2923be74abd98090b2a0827e4bd670c603def10"},
+    {"name": "StoweLib08.jpg", "size": [3000,4500], "sha256": "554c532ff49993fa6a998e5192a5b4ec5c3d07437cd0347126f0ddcd38d8aa9f"},
+    {"name": "StoweLib09.jpg", "size": [3000,4500], "sha256": "14bfbd224fc8295b85b8926a483abb45c69f4ed55c2d40eadb33fa6481aa9e34"},
+    {"name": "StoweLib10.jpg", "size": [3000,4500], "sha256": "382b7afd4e771c1f7d940894d80101ba3fb51a826186b87d7a5a74a7b518812a"}
+  ],
+  "input": "Original JPEGs in filename order. No PTGui projects, poses, masks, or control points were extracted or used.",
+  "verification": "../../docs/assets/fisheye-stowe-20261120/validation.json"
+}

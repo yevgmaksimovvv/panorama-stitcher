@@ -237,7 +237,7 @@ void write_native_image_geometry(const std::filesystem::path &root, std::span<co
     }
     if(c.search_support==NativeSearchSupport::acquired_translations) {
         std::ofstream policy(root/"search-support.csv"),domains(root/"search-domains.csv");
-        policy<<"policy,version,descriptor_cropped,missing_pixel_padding,acquisition_boundary_accepted\nacquired_translations,1,0,0,0\n";
+        policy<<"policy,version,descriptor_cropped,missing_pixel_padding,acquisition_boundary_accepted\nacquired_translations,2,0,0,0\n";
         domains<<std::setprecision(17)<<"observation,reverse,left,right,top,bottom,acquisition_sides\n";
         for(std::size_t i=0;i<audit.observations.size();++i) {
             const auto&o=audit.observations[i];
@@ -469,7 +469,7 @@ void write_native_image_geometry(const std::filesystem::path &root, std::span<co
          << ",\"sampling_mode\":\"" << (common ? "common_footprint" : "point")
          << "\",\"frozen_sampling_reference_exported\":" << (common ? "true" : "false")
          << ",\"sampling_operator_version\":" << (common ? 3 : 0)
-         << ",\"search_support\":\"" << (c.search_support==NativeSearchSupport::acquired_translations?"acquired_translations_v1":"full_window")
+         << ",\"search_support\":\"" << (c.search_support==NativeSearchSupport::acquired_translations?"acquired_translations_v2":"full_window")
          << "\",\"descriptor_operator\":\""
          << (c.descriptor == NativePatchDescriptor::gaussian_grid         ? "gaussian_grid_v1"
              : c.descriptor == NativePatchDescriptor::colour_window_means ? "colour_window_means_v1"

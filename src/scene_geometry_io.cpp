@@ -1,4 +1,5 @@
 #include "panorama/scene_geometry_io.hpp"
+#include "planar_exposure_review.hpp"
 #include "panorama/detail/raster_canvas.hpp"
 #include "panorama/native_cell_index.hpp"
 #include "panorama/mesh_io.hpp"
@@ -94,8 +95,62 @@ bool same_pool(std::span<const SeriesFitMatch> a, std::span<const SeriesFitMatch
     }
     return true;
 }
+void write_supplemental(const std::filesystem::path &folder, const NativeImageGeometryAudit &primary,
+                        const NativeWindowMeanSupplement &proof) {
+    std::filesystem::create_directory(folder);
+    std::ofstream attempts(folder / "attempts.csv"), pairs(folder / "combined-pairs.csv"),
+        stats(folder / "metrics.json");
+    attempts << std::setprecision(17)
+             << "primary_row,pair,cell,source,target,sx,sy,px,py,mx,my,rx,ry,eligible,match_valid,"
+                "forward_distance,backward_distance,roundtrip,symmetric_drift,primary_status,secondary_status\n";
+    std::size_t added = 0, added_over_limit = 0;
+    for (const auto &entry : proof.attempts) {
+        const auto &o = entry.observation;
+        added += o.match_valid;
+        added_over_limit += o.match_valid && o.symmetric_drift > primary.configuration.maximum_p95_drift;
+        attempts << entry.primary_row << ',' << o.pair << ',' << o.cell << ',' << o.source << ',' << o.target
+                 << ',' << o.source_point.x << ',' << o.source_point.y << ',' << o.predicted.x << ','
+                 << o.predicted.y << ',' << o.matched.x << ',' << o.matched.y << ',' << o.returned.x
+                 << ',' << o.returned.y << ',' << o.eligible << ',' << o.match_valid << ',' << o.best_distance
+                 << ',' << o.backward_distance << ',' << o.roundtrip << ',' << o.symmetric_drift << ','
+                 << primary.observations.at(entry.primary_row).status << ',' << o.status << '\n';
+    }
+    pairs << std::setprecision(17)
+          << "pair,first,second,required,assessable,primary_supported,combined_supported,eligible,primary_matched,"
+             "combined_matched,primary_cluster,combined_cluster,combined_median,combined_p95,combined_drift_exceeded,reasons\n";
+    std::size_t required = 0, primary_supported = 0, combined_supported = 0;
+    for (std::size_t i = 0; i < proof.combined_pairs.size(); ++i) {
+        const auto &p = proof.combined_pairs[i];
+        const auto &before = primary.pairs.at(i);
+        if (p.required) {
+            ++required;
+            primary_supported += before.supported;
+            combined_supported += p.supported;
+        }
+        pairs << i << ',' << p.first << ',' << p.second << ',' << p.required << ',' << p.assessable << ','
+              << before.supported << ',' << p.supported << ',' << p.eligible << ',' << before.matched << ','
+              << p.matched << ',' << before.largest_failure_cluster << ',' << p.largest_failure_cluster
+              << ',' << p.median_drift << ',' << p.p95_drift << ',' << p.drift_exceeded << ',';
+        for (std::size_t j = 0; j < p.reasons.size(); ++j)
+            pairs << (j ? "|" : "") << p.reasons[j];
+        pairs << '\n';
+    }
+    stats << std::boolalpha << "{\"descriptor\":\"colour_window_means_v1\",\"window_radius\":"
+          << primary.configuration.colour_window_radius << ",\"primary_queries\":" << primary.observations.size()
+          << ",\"rechecked_queries\":" << proof.attempts.size() << ",\"added_matches\":" << added
+          << ",\"added_drift_exceeded\":" << added_over_limit << ",\"required_pairs\":" << required
+          << ",\"primary_supported_required_pairs\":" << primary_supported
+          << ",\"combined_supported_required_pairs\":" << combined_supported
+          << ",\"combined_image_alignment_supported\":" << proof.image_alignment_supported
+          << ",\"panorama_publication_permitted\":false}\n";
+    finish(attempts);
+    finish(pairs);
+    finish(stats);
+}
+
 void planar_preview(const std::filesystem::path &output, std::span<const RgbImage> images,
-                    std::span<const ProjectiveLensSource> sources, const NativeImageGeometryAudit &audit) {
+                    std::span<const ProjectiveLensSource> sources, const NativeImageGeometryAudit &audit,
+                    std::optional<std::size_t> exposure_reference = {}, bool supplemental_supported = false) {
     const NativeCellIndex evidence(audit);
     ProjectiveLensBounds bounds{INFINITY, INFINITY, -INFINITY, -INFINITY};
     if(!audit.source_meshes.empty()) {
@@ -181,11 +236,14 @@ void planar_preview(const std::filesystem::path &output, std::span<const RgbImag
     write_rgb_png(output / "planar-diagnostic.png", rgb);
     write_rgb_png(output / "planar-landmark-evidence.png", risk);
     write_rgb_png(output / "planar-source-index.png", ownership);
+    if (exposure_reference)
+        detail::write_planar_exposure_review(output, images, audit, *exposure_reference, rgb, ownership);
     detail::raster::Canvas figure(1100, 900);
     figure.text(20, 20,audit.source_meshes.empty()?"EXACT PROJECTIVE LENS MAP / PLANAR DIAGNOSTIC":
         "CERTIFIED LOCAL SOURCE MESH / PLANAR DIAGNOSTIC",2);
     figure.text(20, 60,
-                audit.image_alignment_supported ? "NATIVE LANDMARKS SUPPORTED / COLOUR AND SEAMS UNVERIFIED"
+                supplemental_supported ? "LANDMARKS SUPPORTED BY BOTH DESCRIPTORS / COLOUR AND SEAMS UNVERIFIED"
+                : audit.image_alignment_supported ? "NATIVE LANDMARKS SUPPORTED / COLOUR AND SEAMS UNVERIFIED"
                           : "NATIVE RGB REFUSED / UNVERIFIED GEOMETRIC PROPOSAL",
                 1);
     figure.fit(rgb, 20, 95, 1060, 720, true);
@@ -228,6 +286,9 @@ void write_scene_geometry_review(const std::filesystem::path &output, std::span<
     for (std::size_t f = 0; f < images.size(); ++f)
         if (base.frames[f].width != images[f].width || base.frames[f].height != images[f].height)
             throw std::invalid_argument("Scene review RGB/frame context differs");
+    std::optional<NativeWindowMeanSupplement> supplemental, local_supplemental;
+    if (r.supplemental && !r.projective)
+        throw std::invalid_argument("Supplemental image evidence lacks its projective model");
     if (r.projective) {
         const auto &global_native=r.global_native?*r.global_native:r.native;
         if (!s.selected || unsigned(*s.selected) < 2 || r.rotation ||
@@ -257,7 +318,17 @@ void write_scene_geometry_review(const std::filesystem::path &output, std::span<
                 projective_lens_fingerprint(replay.proposed[f]) !=
                     global_native.source_projective_lens_fingerprints.at(f))
                 throw std::invalid_argument("Scene planar source map changed after RGB");
-        if (r.image_supported != r.native.image_alignment_supported)
+        if (!global_native.image_alignment_supported) {
+            supplemental = audit_native_window_mean_supplement(images, global_native);
+            if (!r.supplemental || r.supplemental->image_alignment_supported != supplemental->image_alignment_supported)
+                throw std::invalid_argument("Window mean evidence decision changed");
+        } else if (r.supplemental) {
+            throw std::invalid_argument("Unexpected window mean recheck after successful primary audit");
+        }
+        const bool has_supplement = r.local_adopted
+            ? r.local_supplemental && r.local_supplemental->image_alignment_supported
+            : supplemental && supplemental->image_alignment_supported;
+        if (r.image_supported != (r.native.image_alignment_supported || has_supplement))
             throw std::invalid_argument("Scene RGB decision changed");
     }
     if (!r.motion_proposals.empty() && !r.projective)
@@ -312,14 +383,23 @@ void write_scene_geometry_review(const std::filesystem::path &output, std::span<
             if(!same_source_mesh(expected.meshes[f],local.meshes[f]))throw std::invalid_argument("Local source mesh changed");
         const auto *proposal=r.local_adopted?&r.native:r.local_native?&*r.local_native:nullptr;
         if(local.mesh_proposal_available) {
-            if(!proposal||proposal->source_meshes.size()!=local.meshes.size()||
-                r.local_adopted!=may_adopt_projective_local_mesh(global_native,*proposal))
+            if(!proposal||proposal->source_meshes.size()!=local.meshes.size())
+                throw std::invalid_argument("Local source adoption decision changed");
+            if (!proposal->image_alignment_supported) {
+                local_supplemental = audit_native_window_mean_supplement(images, *proposal);
+                if (!r.local_supplemental || r.local_supplemental->image_alignment_supported != local_supplemental->image_alignment_supported)
+                    throw std::invalid_argument("Local window mean evidence decision changed");
+            } else if (r.local_supplemental) {
+                throw std::invalid_argument("Unexpected local window mean evidence");
+            }
+            if (r.local_adopted != may_adopt_projective_local_mesh(global_native, *proposal,
+                    supplemental ? &*supplemental : nullptr, local_supplemental ? &*local_supplemental : nullptr))
                 throw std::invalid_argument("Local source adoption decision changed");
             for(std::size_t f=0;f<local.meshes.size();++f)
                 if(!same_source_mesh(proposal->source_meshes[f],local.meshes[f]))
                     throw std::invalid_argument("Local RGB audit belongs to a different source mesh");
-        }else if(proposal||r.local_adopted)throw std::invalid_argument("Unavailable local mesh was selected");
-    }else if(r.local_features||r.local_native||r.global_native||r.local_adopted)
+        }else if(proposal||r.local_adopted||r.local_supplemental)throw std::invalid_argument("Unavailable local mesh was selected");
+    }else if(r.local_features||r.local_native||r.global_native||r.local_adopted||r.local_supplemental)
         throw std::invalid_argument("Local source evidence is incomplete");
     write_scene_geometry_selection(output / "selection", s);
     if (r.rotation)
@@ -332,7 +412,11 @@ void write_scene_geometry_review(const std::filesystem::path &output, std::span<
                                     false);
         if(r.global_native)write_native_image_geometry(output/"global-native-audit",images,poses,*r.global_native,
             r.global_native->configuration,false);
-        planar_preview(output, images, r.projective->proposed, r.native);
+        if (supplemental)
+            write_supplemental(output / "window-mean-supplement", r.global_native ? *r.global_native : r.native, *supplemental);
+        const auto &selected_proof = r.local_adopted ? local_supplemental : supplemental;
+        planar_preview(output, images, r.projective->proposed, r.native, {},
+                       selected_proof && selected_proof->image_alignment_supported);
     }
     if(r.local_refinement) {
         const auto folder=output/"local-refinement";fs::create_directories(folder);
@@ -375,10 +459,16 @@ void write_scene_geometry_review(const std::filesystem::path &output, std::span<
             write_source_meshes(folder/"meshes",local.meshes);
             const auto &audit=r.local_adopted?r.native:*r.local_native;
             if(r.local_native)write_native_image_geometry(folder/"native-audit",images,audit.original_poses,audit,audit.configuration,false);
-            planar_preview(folder,images,r.projective->proposed,audit);
+            if (local_supplemental)
+                write_supplemental(folder/"window-mean-supplement", audit, *local_supplemental);
+            planar_preview(folder, images, r.projective->proposed, audit, local.reference,
+                           local_supplemental && local_supplemental->image_alignment_supported);
             const auto &base_audit=r.global_native?*r.global_native:r.native;
-            const auto guard=assess_native_refinement(base_audit,audit);
-            std::ofstream decision(folder/"decision.json");decision<<std::boolalpha<<"{\"absolute_native_supported\":"<<audit.image_alignment_supported
+            const auto guard=assess_native_refinement(base_audit,audit,
+                supplemental ? &*supplemental : nullptr, local_supplemental ? &*local_supplemental : nullptr);
+            std::ofstream decision(folder/"decision.json");decision<<std::boolalpha<<"{\"absolute_native_supported\":"
+                <<(audit.image_alignment_supported || (local_supplemental && local_supplemental->image_alignment_supported))
+                <<",\"primary_native_supported\":"<<audit.image_alignment_supported
                 <<",\"nonregressing\":"<<guard.nonregressing<<",\"frozen_targets_nonregressing\":"<<guard.frozen_targets_nonregressing
                 <<",\"material_gain\":"<<guard.material_gain<<",\"missing_eligible\":"<<guard.missing_eligible<<",\"missing_matches\":"<<guard.missing_matches
                 <<",\"regressed_pairs\":"<<guard.regressed_pairs<<",\"adopted\":"<<r.local_adopted<<"}\n";finish(decision);

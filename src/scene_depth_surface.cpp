@@ -242,4 +242,111 @@ SceneDepthTransfer SceneDepthSurface::transfer(std::size_t from, Point2d origina
         return {{}, "target_surface_occlusion",{},0,false};
     return {pixel,"surface_transfer",start->world,start->facet,start->extended};
 }
+
+CalibratedTrackMesh::CalibratedTrackMesh(CalibratedRayCamera a,CalibratedRayCamera b,
+                                        std::array<SeriesFrame,2> sizes,std::span<const PointPair> landmarks,
+                                        std::size_t columns,std::size_t rows)
+    : cameras_{std::move(a),std::move(b)} {
+    if (!columns || !rows || columns>32 || rows>32 || landmarks.size()>4096 ||
+        std::ranges::any_of(cameras_,[](const auto &c) {return !c.direction || !c.coordinate;}) ||
+        std::ranges::any_of(sizes,[](auto s) {return s.width<2 || s.height<2;}))
+        throw std::invalid_argument("Invalid calibrated track mesh");
+    struct Vertex {
+        std::array<Point2d,2> pixel;
+        std::array<Direction3d,2> ray;
+    };
+    using PixelKey = std::pair<double,double>;
+    const auto key = [](Point2d p) {return PixelKey{p.x,p.y};};
+    std::array<std::map<PixelKey,std::size_t>,2> seen;
+    std::vector<Vertex> acquired;
+    for (const auto &m : landmarks) {
+        const std::array pixels{m.left,m.right};
+        Vertex v{pixels,{}};
+        bool valid = true;
+        for (std::size_t view=0;view<2;++view) {
+            const auto &p = pixels[view];
+            if (!std::isfinite(p.x) || !std::isfinite(p.y) || p.x<0 || p.y<0 ||
+                p.x>sizes[view].width-1 || p.y>sizes[view].height-1) {
+                valid = false;
+                break;
+            }
+            const auto d = cameras_[view].direction(p);
+            const auto n = d ? norm(*d) : 0.;
+            if (!(n>0) || !std::isfinite(n)) {
+                valid = false;
+                break;
+            }
+            v.ray[view] = {d->x/n,d->y/n,d->z/n};
+        }
+        if (valid) {
+            ++seen[0][key(pixels[0])];
+            ++seen[1][key(pixels[1])];
+            acquired.push_back(v);
+        }
+    }
+    std::vector<Vertex> unique;
+    std::vector<Point2d> locations;
+    for (const auto &v : acquired)
+        if (seen[0][key(v.pixel[0])]==1 && seen[1][key(v.pixel[1])]==1) {
+            unique.push_back(v);
+            locations.push_back(v.pixel[0]);
+        }
+    for (const auto &t : triangulate(std::move(locations))) {
+        std::array<Face,2> faces{};
+        bool valid = true;
+        for (std::size_t f=0;f<2;++f) {
+            auto &face = faces[f];
+            std::array<Point2d,3> pixel{};
+            for (std::size_t i=0;i<3;++i) {
+                const auto &x = unique[t[i]],&y = unique[t[(i+1)%3]];
+                pixel[i] = x.pixel[f];
+                face.rays[i] = x.ray[f];
+                valid &= std::abs(x.pixel[f].x-y.pixel[f].x)*columns <= 2.*sizes[f].width &&
+                         std::abs(x.pixel[f].y-y.pixel[f].y)*rows <= 2.*sizes[f].height;
+            }
+            for (std::size_t i=0;i<3;++i)
+                face.cofactors[i] = cross(face.rays[(i+1)%3],face.rays[(i+2)%3]);
+            face.determinant = dot(face.rays[0],face.cofactors[0]);
+            valid &= area(pixel[0],pixel[1],pixel[2])>1e-8 && std::abs(face.determinant)>1e-12;
+        }
+        if (valid && (faces[0].determinant>0)==(faces[1].determinant>0))
+            facets_.push_back(faces);
+    }
+}
+
+std::optional<Point2d> CalibratedTrackMesh::project(std::size_t from,Point2d p) const {
+    const auto d = cameras_[from].direction(p);
+    if (!d)
+        return {};
+    const auto to = 1-from;
+    std::optional<Point2d> result;
+    for (const auto &pair : facets_) {
+        const auto &face = pair[from];
+        const auto &target = pair[to];
+        std::array<double,3> w{};
+        for (std::size_t i=0;i<3;++i)
+            w[i] = dot(*d,face.cofactors[i])/face.determinant;
+        const auto sum = w[0]+w[1]+w[2];
+        if (!(sum>0) || !std::isfinite(sum) || *std::min_element(w.begin(),w.end()) < -1e-10*sum)
+            continue;
+        Direction3d ray{0,0,0};
+        for (std::size_t i=0;i<3;++i)
+            ray = moved(ray,target.rays[i],w[i]/sum);
+        const auto q = cameras_[to].coordinate(ray);
+        if (!q || !std::isfinite(q->x) || !std::isfinite(q->y))
+            return {};
+        if (result && std::hypot(result->x-q->x,result->y-q->y)>1e-6)
+            return {};
+        result = q;
+    }
+    return result;
+}
+
+std::optional<Point2d> CalibratedTrackMesh::transfer(std::size_t from,Point2d p) const {
+    if (from>1)
+        throw std::invalid_argument("Invalid calibrated track mesh source slot");
+    const auto q = project(from,p);
+    const auto again = q ? project(1-from,*q) : std::nullopt;
+    return again && std::hypot(p.x-again->x,p.y-again->y)<=1e-6 ? q : std::nullopt;
+}
 } // namespace panorama

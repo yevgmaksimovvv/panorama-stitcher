@@ -33,7 +33,8 @@ SphericalDirectionLayer::SphericalDirectionLayer(SphericalDepthResult depth) : d
 
 SphericalDirectionPairReport SphericalDirectionLayer::append(
     const RgbImage &first,const RgbImage &second,const RotationCamera &a,const RotationCamera &b,
-    std::array<std::uint8_t,2> slots,const Homography &frozen_sampling,const NativeImageGeometryConfig &config) {
+    std::array<std::uint8_t,2> slots,const Homography &frozen_sampling,const NativeImageGeometryConfig &config,
+    bool try_wider_context) {
     if (slots[0] >= 15 || slots[1] >= 15 || slots[0] == slots[1] ||
         first.width != a.intrinsics().width || first.height != a.intrinsics().height ||
         second.width != b.intrinsics().width || second.height != b.intrinsics().height ||
@@ -93,13 +94,38 @@ SphericalDirectionPairReport SphericalDirectionLayer::append(
         const auto d = source.original_direction(p);
         return d ? target.original_coordinate(*d) : std::nullopt;
     };
-    auto measured = measure_native_mapped_points(first,second,queries,
-        [&](Point2d p){return map(a,b,p);},[&](Point2d p){return map(b,a,p);},sampler,{},frozen_sampling);
+    const NativeCoordinateMap forward = [&](Point2d p) { return map(a,b,p); };
+    const NativeCoordinateMap backward = [&](Point2d p) { return map(b,a,p); };
+    const auto measure = [&](std::span<const Point2d> centres,const NativeImageGeometryConfig &settings) {
+        return measure_native_mapped_points(first,second,centres,forward,backward,settings,{},frozen_sampling);
+    };
+    auto measured = measure(queries,sampler);
+    auto context = sampler;
+    context.patch_radius = std::min(std::size_t{12},2*sampler.patch_radius);
+    std::vector<std::size_t> context_indices;
+    std::vector<Point2d> context_queries;
+    if (try_wider_context && context.patch_radius > sampler.patch_radius)
+        for (std::size_t i = 0; i < measured.size(); ++i)
+            if (measured[i].status == "source_low_texture" || measured[i].status == "source_aperture") {
+                context_indices.push_back(i);
+                context_queries.push_back(queries[i]);
+            }
+    std::vector<std::optional<std::string_view>> fine_status(measured.size());
+    if (!context_queries.empty()) {
+        report.context_patch_radius = context.patch_radius;
+        auto wider = measure(context_queries,context);
+        for (std::size_t i = 0; i < wider.size(); ++i) {
+            const auto original = context_indices[i];
+            fine_status[original] = measured[original].status;
+            wider[i].cell = original;
+            measured[original] = std::move(wider[i]);
+        }
+    }
     report.audit.reserve(measured.size());
     for (std::size_t i = 0; i < measured.size(); ++i) {
         const auto &q = candidates[i];
         const bool supported = measured[i].match_valid && measured[i].symmetric_drift <= sampler.maximum_p95_drift;
-        report.audit.push_back({q.pixel,std::move(measured[i]),supported});
+        report.audit.push_back({q.pixel,std::move(measured[i]),fine_status[i],supported});
         if (!supported)
             continue;
         ++report.confirmed;
