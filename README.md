@@ -2,6 +2,8 @@
 
 [Подробный журнал изменений движка и скриншоты — 30.11.2026](CHANGELOG.md)
 
+[Технический отчёт по движку в Word — 32 страницы](results/panorama-engine-report-2026-11-30.docx)
+
 [Текущий статус и новые картинки — 16.11.2026](docs/CURRENT_STATUS.md)
 
 [Предыдущая галерея](docs/RESULTS.md) · [Сборка](docs/BUILDING.md)
