@@ -3,7 +3,8 @@ import {leveledView} from "./leveled-view.js";
 import '@material/web/button/filled-button.js';
 import '@material/web/button/outlined-button.js';
 
-const configuration = await fetch('./scenes.json').then(response => {
+const embedded = document.getElementById('panorama-scenes');
+const configuration = embedded ? JSON.parse(embedded.textContent) : await fetch('./scenes.json').then(response => {
   if (!response.ok) throw Error('Не удалось загрузить список панорам');
   return response.json();
 });
@@ -21,6 +22,8 @@ const sceneButtons = document.getElementById('scenes');
 const mode = document.getElementById('mode');
 const tiles = document.getElementById('tiles');
 const status = document.getElementById('status');
+const sceneCredit = document.getElementById('scene-credit');
+tiles.hidden = Boolean(embedded);
 
 function dispose() {
   viewer?.destroy();
@@ -34,7 +37,9 @@ function dispose() {
 function openPannellum(id) {
   dispose();
   const item = scenarios.get(id);
-  const config = {autoLoad: true, hfov: 90, compass: false, mouseZoom: true};
+  const start = item.startView ?? {};
+  const config = {autoLoad: true, compass: false, mouseZoom: true,
+    yaw: start.yaw ?? 0, pitch: start.pitch ?? 0, hfov: start.hfov ?? 90};
   if (item.horizon) {
     config.horizonPitch = item.horizon.pitch;
     config.horizonRoll = item.horizon.roll;
@@ -73,7 +78,15 @@ function openMarzipano(id) {
         })))
       : new M.EquirectGeometry([{width: item.width}]);
     const limiter = M.RectilinearView.limit.traditional(item.width / 2, 115 * Math.PI / 180);
-    const view = leveledView(M.RectilinearView, {yaw: 0, pitch: 0, fov: 75 * Math.PI / 180}, limiter, item.horizon);
+    const radians = Math.PI / 180;
+    const start = item.startView ?? {};
+    const aspect = viewport.clientWidth / viewport.clientHeight;
+    const fov = start.hfov != null && aspect > 0
+      ? 2 * Math.atan(Math.tan(start.hfov * radians / 2) / aspect)
+      : 75 * radians;
+    const view = leveledView(M.RectilinearView, {
+      yaw: (start.yaw ?? 0) * radians, pitch: (start.pitch ?? 0) * radians, fov,
+    }, limiter, item.horizon);
     scene = marzipano.createScene({ source, geometry, view, pinFirstLevel: true });
     marzipanoScenes.set(id, scene);
   }
@@ -94,7 +107,8 @@ function open(id) {
   tiles.textContent = tiled && !tiles.disabled ? 'Один PNG' : 'Тайлы';
   const params = new URLSearchParams({scene: id, engine});
   if (tiled) params.set('tiles', '1');
-  history.replaceState(null, '', '?' + params);
+  if (location.protocol !== 'file:') history.replaceState(null, '', '?' + params);
+  if (sceneCredit) sceneCredit.textContent = scenarios.get(id).credit ?? '';
 }
 
 for (const [id, item] of scenarios) {

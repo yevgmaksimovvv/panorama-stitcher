@@ -65,6 +65,7 @@ function horizonConfiguration(horizon) {
 const publicAssets = Object.fromEntries(Object.entries(assets).map(([id, item]) => [id, {
   label: item.label, width: item.width, image: '/sphere/' + id + '.png',
   ...horizonConfiguration(item.horizon),
+  ...(item.startView && {startView: item.startView}),
   ...(item.tiles && {tiles: {basePath: '/tiles/' + id, levels: item.tiles.levels,
     size: item.tiles.size, tileSize: item.tiles.tileSize}}),
 }]));

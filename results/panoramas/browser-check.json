@@ -1,0 +1,95 @@
+{
+  "browser": "158.0.8127.37",
+  "offline": true,
+  "scenes": {
+    "building": {
+      "yaw": 95,
+      "pitch": 10,
+      "hfov": 82,
+      "horizonPitch": 179.8199124128561,
+      "horizonRoll": 0.09375027221994608
+    },
+    "road": {
+      "yaw": 85,
+      "pitch": 0,
+      "hfov": 82,
+      "horizonPitch": 180,
+      "horizonRoll": 0
+    },
+    "building-in": {
+      "yaw": 20,
+      "pitch": 0,
+      "hfov": 82,
+      "horizonPitch": -179.80593013263316,
+      "horizonRoll": -0.3889095086912742
+    }
+  },
+  "interaction": {
+    "before": {
+      "yaw": 95,
+      "pitch": 10,
+      "hfov": 82,
+      "horizonPitch": 179.8199124128561,
+      "horizonRoll": 0.09375027221994608
+    },
+    "mouse": {
+      "yaw": 111.37170854593978,
+      "pitch": 13.445741904914938,
+      "hfov": 82,
+      "horizonPitch": 179.8199124128561,
+      "horizonRoll": 0.09375027221994608
+    },
+    "zoom": {
+      "yaw": 111.53286660305776,
+      "pitch": 13.48336059920638,
+      "hfov": 75.36160000181198,
+      "horizonPitch": 179.8199124128561,
+      "horizonRoll": 0.09375027221994608
+    },
+    "touch": {
+      "yaw": 81.57164384560804,
+      "pitch": 5.211774497263498,
+      "hfov": 74.76217383409042,
+      "horizonPitch": 179.8199124128561,
+      "horizonRoll": 0.09375027221994608
+    }
+  },
+  "limits": {
+    "west": {
+      "yaw": -180,
+      "pitch": 0,
+      "hfov": 80,
+      "horizonPitch": 179.8199124128561,
+      "horizonRoll": 0.09375027221994608
+    },
+    "east": {
+      "yaw": -180,
+      "pitch": 0,
+      "hfov": 80,
+      "horizonPitch": 179.8199124128561,
+      "horizonRoll": 0.09375027221994608
+    },
+    "zenith": {
+      "yaw": 0,
+      "pitch": 89,
+      "hfov": 80,
+      "horizonPitch": 179.8199124128561,
+      "horizonRoll": 0.09375027221994608
+    },
+    "nadir": {
+      "yaw": 0,
+      "pitch": -89,
+      "hfov": 80,
+      "horizonPitch": 179.8199124128561,
+      "horizonRoll": 0.09375027221994608
+    }
+  },
+  "marzipano": {
+    "yaw": 95,
+    "pitch": 9.99999999999999,
+    "hfov": 99.04953694566838,
+    "minimumHfov": 99.04953694566838
+  },
+  "externalRequests": 0,
+  "errors": []
+}

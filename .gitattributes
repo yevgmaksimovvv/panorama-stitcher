@@ -8,3 +8,4 @@
 *.jpg binary
 *.jpeg binary
 *.docx binary
+results/panoramas/panoramas-360.html -text -diff

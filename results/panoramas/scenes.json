@@ -1,0 +1,92 @@
+{
+  "building": {
+    "label": "FIORD · Здание снаружи",
+    "width": 2048,
+    "height": 1024,
+    "image": "building.png",
+    "sha256": "216d85633c9d0e32becbee025cc15444719bf4b138993299ee0e2bf8eec45019",
+    "sourceJpegSha256": "7be1ee4e39712c05d52a684609dc3839a67ab35926461726369a2914465dce4b",
+    "source": "https://doi.org/10.5281/zenodo.15187630",
+    "license": "https://creativecommons.org/licenses/by/4.0/",
+    "credit": "Ulas Gunes, FIORD · FIORD · Здание снаружи · C++-склейка · требуется проверка швов",
+    "startView": {
+      "yaw": 95,
+      "pitch": 10,
+      "hfov": 82
+    },
+    "horizon": {
+      "pitch": 179.8199124128561,
+      "roll": 0.09375027221994608,
+      "status": "signed_orientation_candidate",
+      "source": "stationary_capture_imu_and_visual_verticals"
+    },
+    "status": "review_required",
+    "seamAudit": {
+      "aligned": 0,
+      "displaced": 168,
+      "unmeasured": 2268
+    },
+    "opaquePixels": 2097152,
+    "cleanFloorVerified": false
+  },
+  "road": {
+    "label": "FIORD · Дорога",
+    "width": 2048,
+    "height": 1024,
+    "image": "road.png",
+    "sha256": "ede9afd7ff58fc4f9936477eeaabf561fa3138f096d4ecdbefa7db8839e89ab0",
+    "sourceJpegSha256": "4c786355cf4bfd6faf96ebb67028fe8991971d1f8644f0053c251eb205d7e127",
+    "source": "https://doi.org/10.5281/zenodo.15182335",
+    "license": "https://creativecommons.org/licenses/by/4.0/",
+    "credit": "Ulas Gunes, FIORD · FIORD · Дорога · C++-склейка · требуется проверка швов",
+    "startView": {
+      "yaw": 85,
+      "pitch": 0,
+      "hfov": 82
+    },
+    "horizon": {
+      "pitch": 180,
+      "roll": 0,
+      "status": "signed_orientation_candidate",
+      "source": "stationary_capture_imu_with_inverted_visual_axis"
+    },
+    "status": "review_required",
+    "seamAudit": {
+      "aligned": 0,
+      "displaced": 147,
+      "unmeasured": 2309
+    },
+    "opaquePixels": 2097152,
+    "cleanFloorVerified": false
+  },
+  "building-in": {
+    "label": "FIORD · Интерьер",
+    "width": 2048,
+    "height": 1024,
+    "image": "building-in.png",
+    "sha256": "368f2968e8b30cd2fce3a2bffc7a17d3465928bc62028f69120c6d5e45ac14bb",
+    "sourceJpegSha256": "529c276c73e16b378f6a2070ed4da32d3d4462c55da253412270df342f592f54",
+    "source": "https://doi.org/10.5281/zenodo.15181976",
+    "license": "https://creativecommons.org/licenses/by/4.0/",
+    "credit": "Ulas Gunes, FIORD · FIORD · Интерьер · C++-склейка · требуется проверка швов",
+    "startView": {
+      "yaw": 20,
+      "pitch": 0,
+      "hfov": 82
+    },
+    "horizon": {
+      "pitch": -179.80593013263316,
+      "roll": -0.3889095086912742,
+      "status": "signed_orientation_candidate",
+      "source": "stationary_capture_imu_and_split_visual_verticals"
+    },
+    "status": "review_required",
+    "seamAudit": {
+      "aligned": 0,
+      "displaced": 69,
+      "unmeasured": 2283
+    },
+    "opaquePixels": 2097152,
+    "cleanFloorVerified": false
+  }
+}
