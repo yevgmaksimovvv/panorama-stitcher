@@ -107,6 +107,17 @@ FisheyeSensor::FisheyeSensor(SeriesFrame frame,double focal,FisheyeProjection pr
         (projection == FisheyeProjection::rectilinear && (radial_bend != 0 || outer_bend != 0)))
         throw std::invalid_argument("Invalid fisheye sensor parameters");
 }
+FisheyeSensor FisheyeSensor::calibrated_equidistant(SeriesFrame frame,double focal,Point2d shift,double k1,double k2) {
+    FisheyeSensor camera(frame,focal,FisheyeProjection::equidistant,0.,shift);
+    const double b=k1*pi*pi,e=k2*pi*pi*pi*pi;
+    const auto slope=[&](double z){return 1.+3.*b*z+5.*e*z*z;};
+    const double vertex=e!=0.?-3.*b/(10.*e):0.;
+    if(!std::isfinite(b)||!std::isfinite(e)||!std::isfinite(slope(1.))||slope(1.)<=0.||
+       (vertex>0.&&vertex<1.&&slope(vertex)<=0.))
+        throw std::invalid_argument("Non-monotone calibrated fisheye");
+    camera.radial_bend_=b;camera.outer_bend_=e;
+    return camera;
+}
 FisheyeSensor::FisheyeSensor(SeriesFrame frame,FisheyeRadialProfile profile,Point2d shift)
     : FisheyeSensor(frame,1.,FisheyeProjection::equidistant,0.,shift) {
     if (!monotone_profile(profile))

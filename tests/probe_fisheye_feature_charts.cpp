@@ -1,3 +1,4 @@
+#include "fisheye_annular.hpp"
 #include "fisheye_commands.hpp"
 #include "fisheye_floor_selection.hpp"
 #include "native_probe_io.hpp"
@@ -32,6 +33,7 @@
 #include <stb_image.h>
 
 using namespace panorama;
+using namespace panorama::fisheye_cli::sift;
 using namespace verification::native_io;
 
 constexpr int optical_black_code = 8;
@@ -54,11 +56,6 @@ struct Chart {
     std::optional<double> pixels_per_unit;
     Point2d center;
 };
-struct Features {
-    std::vector<Point2d> positions;
-    cv::Mat descriptors;
-};
-
 bool acquired_ground_taps(const RgbImage &image,const std::optional<FisheyeAcquiredAperture> &aperture,
                           Point2d p,Direction3d ray) {
     if (aperture)
@@ -92,16 +89,6 @@ void verify_acquired_ground_taps() {
             "A whole angular footprint accepted a black or out-of-sensor tap");
 }
 
-cv::Mat support(const cv::Mat &gray) {
-    // Same detector mask in both arms. Only low-code pixels linked to the
-    // image exterior are suppressed. This is not a physical aperture proof.
-    cv::Mat dark,border,mask;
-    cv::compare(gray,optical_black_code,dark,cv::CMP_LE);
-    cv::copyMakeBorder(dark,border,1,1,1,1,cv::BORDER_CONSTANT,cv::Scalar(255));
-    panorama::vendor::opencv_features::fill_equal_region_8(border,{0,0},128);
-    cv::compare(border(cv::Rect(1,1,gray.cols,gray.rows)),128,mask,cv::CMP_NE);
-    return mask;
-}
 Direction3d stereo_ray(Point2d p) {
     const auto v = .25*(p.x*p.x+p.y*p.y);
     return {p.x/(1+v),p.y/(1+v),(1-v)/(1+v)};
@@ -164,51 +151,6 @@ Features detect(const SampledFrame &source,bool stereo) {
     return stereo ? detect(stereo_chart(source),&source.lens)
                   : detect(Chart{source.gray,source.valid,{},{}});
 }
-using SiftNeighbours=std::array<panorama::vendor::opencv_features::Neighbour,2>;
-
-std::vector<std::pair<int,int>> reciprocal_sift_matches(std::span<const SiftNeighbours> ab,
-                                                        std::span<const SiftNeighbours> ba) {
-    const auto unique=[](const SiftNeighbours &x){ return x[1].index>=0 && x[0].distance < .8*x[1].distance; };
-    std::vector<std::pair<int,int>> out;
-    for(std::size_t i=0;i<ab.size();++i) if(unique(ab[i])){
-        const auto j=ab[i][0].index;
-        if(unique(ba[j]) && ba[j][0].index==int(i)) out.emplace_back(i,j);
-    }
-    return out;
-}
-
-std::vector<std::pair<int,int>> match(const Features &a,const Features &b) {
-    if(a.descriptors.rows<2 || b.descriptors.rows<2) return {};
-    using panorama::vendor::opencv_features::two_neighbours;
-    return reciprocal_sift_matches(two_neighbours(a.descriptors,b.descriptors),two_neighbours(b.descriptors,a.descriptors));
-}
-
-double circular_chart_distance(Point2d a,Point2d b,double period) {
-    return std::hypot(std::remainder(a.x-b.x,period),a.y-b.y);
-}
-
-std::vector<std::pair<int,int>> match_in_circular_neighbourhood(const Features &a,const Features &b,
-                                                               double period,double radius) {
-    constexpr SiftNeighbours empty{{{-1,0.f},{-1,0.f}}};
-    std::vector<SiftNeighbours> ab(a.positions.size(),empty),ba(b.positions.size(),empty);
-    const auto offer=[](SiftNeighbours &nearest,int index,float distance) {
-        if(nearest[0].index<0 || distance<nearest[0].distance) {
-            nearest[1]=nearest[0];
-            nearest[0]={index,distance};
-        } else if(nearest[1].index<0 || distance<nearest[1].distance) {
-            nearest[1]={index,distance};
-        }
-    };
-    for(std::size_t i=0;i<a.positions.size();++i)
-        for(std::size_t j=0;j<b.positions.size();++j) {
-            if(circular_chart_distance(a.positions[i],b.positions[j],period)>radius) continue;
-            const auto distance=float(cv::norm(a.descriptors.row(int(i)),b.descriptors.row(int(j)),cv::NORM_L2));
-            offer(ab[i],int(j),distance);
-            offer(ba[j],int(i),distance);
-        }
-    return reciprocal_sift_matches(ab,ba);
-}
-
 struct PairClaims {
     std::size_t first,second;
     std::vector<std::pair<int,int>> matches;
@@ -629,7 +571,8 @@ std::optional<Direction3d> estimate_ground_direction(std::span<const std::option
 
 std::optional<panorama::fisheye_cli::RingOrientationEstimate> measure_ring_orientation(
         const fs::path &aperture_dir,const Table &records,const FisheyeOriginalRig &rig,
-        std::span<char *> originals,int side=512,int half_field_degrees=33,bool use_exposure_witness=false) {
+        std::span<char *> originals,int side=512,int half_field_degrees=33,bool use_exposure_witness=false,
+        bool allow_partial_ring=false) {
     const auto reference=aperture_dir/"device-aperture-reference.txt";
     if (records.size()!=rig.poses.size() || rig.lens!=FisheyeProjection::equisolid)
         return {};
@@ -637,12 +580,25 @@ std::optional<panorama::fisheye_cli::RingOrientationEstimate> measure_ring_orien
     for (std::size_t i=0;i<rig.poses.size();++i)
         if (rig.poses[i])
             ring_slots.push_back(i);
-    if (ring_slots.size()!=6)
+    if (ring_slots.size()!=6 && !allow_partial_ring)
         return {};
     const auto calibration=fs::is_regular_file(reference) ? std::optional(replay_device_aperture(reference))
                                                          : std::nullopt;
+    const auto circles=csv(aperture_dir/"circles.csv",13);
+    if (std::ranges::any_of(ring_slots,[&](auto slot){return slot>=circles.size();}))
+        return {};
+    const auto bracket_witnesses=read_bracket_apertures(aperture_dir/"bracket-apertures.txt",circles.size());
+    const bool bracket_certified_partial=ring_slots.size()!=6 &&
+        std::ranges::all_of(ring_slots,[&](auto slot){return bracket_witnesses[slot].has_value();});
+    if (ring_slots.size()!=6) {
+        const std::vector<fs::path> paths(originals.begin(),originals.end());
+        if (!allow_partial_ring || (!calibration && !bracket_certified_partial) ||
+            (ring_slots.size()==3 && !bracket_certified_partial) || ring_slots.size()!=paths.size() ||
+            !is_incomplete_pro2_lens_ring(paths))
+            return {};
+    }
     std::vector<std::optional<std::size_t>> rectangles(records.size());
-    if (!calibration) {
+    if (!calibration && !bracket_certified_partial) {
         const std::vector<fs::path> paths(originals.begin(),originals.end());
         if (!is_single_pro2_capture(paths))
             return {};
@@ -659,11 +615,6 @@ std::optional<panorama::fisheye_cli::RingOrientationEstimate> measure_ring_orien
                 rectangles[slot]=inset;
             }
     }
-    const auto circles=csv(aperture_dir/"circles.csv",13);
-    if (std::ranges::any_of(ring_slots,[&](auto slot){return slot>=circles.size();}))
-        return {};
-    const auto bracket_witnesses=read_bracket_apertures(aperture_dir/"bracket-apertures.txt",circles.size());
-
     const auto as_cv=[](Direction3d d){return cv::Vec3d{d.x,d.y,d.z};};
     std::vector<Direction3d> forward;
     cv::Vec3d native_right{0.,0.,0.};
@@ -702,7 +653,7 @@ std::optional<panorama::fisheye_cli::RingOrientationEstimate> measure_ring_orien
     const auto normalize=cv::createCLAHE(2.);
     const auto margin=2*int(std::lround(5.*side/512.))+1;
     const auto safety=cv::getStructuringElement(cv::MORPH_RECT,{margin,margin});
-    std::array<std::array<Features,6>,2> features;
+    std::array features{std::vector<Features>(ring_slots.size()),std::vector<Features>(ring_slots.size())};
     bool used_exposure_witness=false;
     for (std::size_t i=0;i<ring_slots.size();++i) {
         const auto slot=ring_slots[i];
@@ -2273,7 +2224,7 @@ int review_ground_attachments(const fs::path &run,const fs::path &out,const Tabl
                               const FisheyeOriginalRig &rig,const fs::path &base_seams,
                               std::span<char *> paths,std::optional<std::size_t> isolated,
                               panorama::fisheye_cli::FloorSelection *result,bool request_preview_guide,
-                              bool measure_orientation) {
+                              bool measure_orientation,bool allow_partial_ring) {
     require(paths.size()==records.size(),"Automatic floor selection requires the complete frozen image set");
     using ImageKey=std::tuple<std::size_t,std::size_t,std::uint64_t>;
     std::map<ImageKey,std::size_t> slots;
@@ -2292,20 +2243,23 @@ int review_ground_attachments(const fs::path &run,const fs::path &out,const Tabl
         ordered[found->second]=path;
     }
     auto orientation=measure_orientation
-        ? measure_ring_orientation(run/"aperture",records,rig,ordered) : std::nullopt;
-    if (measure_orientation && !orientation && fs::is_regular_file(run/"aperture/bracket-apertures.txt")) {
+        ? measure_ring_orientation(run/"aperture",records,rig,ordered,512,33,false,allow_partial_ring)
+        : std::nullopt;
+    const bool bracket_witnesses=measure_orientation && !orientation &&
+        fs::is_regular_file(run/"aperture/bracket-apertures.txt");
+    if (measure_orientation && !orientation && (bracket_witnesses || allow_partial_ring)) {
         constexpr int cubemap_face_half_field=45;
-        orientation=measure_ring_orientation(run/"aperture",records,rig,ordered,768);
+        orientation=measure_ring_orientation(run/"aperture",records,rig,ordered,768,33,false,allow_partial_ring);
         // A feature-poor pole may still have reliable depths at the
         // periphery of a standard cubemap face.
         if (!orientation)
-            orientation=measure_ring_orientation(run/"aperture",records,rig,ordered,512,cubemap_face_half_field);
+            orientation=measure_ring_orientation(run/"aperture",records,rig,ordered,512,cubemap_face_half_field,false,allow_partial_ring);
         if (!orientation)
-            orientation=measure_ring_orientation(run/"aperture",records,rig,ordered,768,cubemap_face_half_field);
+            orientation=measure_ring_orientation(run/"aperture",records,rig,ordered,768,cubemap_face_half_field,false,allow_partial_ring);
         // A registered exposure from this same shutter event can reveal more
         // texture while leaving the export sources and their geometry intact.
-        if (!orientation)
-            orientation=measure_ring_orientation(run/"aperture",records,rig,ordered,512,33,true);
+        if (!orientation && bracket_witnesses)
+            orientation=measure_ring_orientation(run/"aperture",records,rig,ordered,512,33,true,allow_partial_ring);
     }
 
     std::size_t attempts=0,preview_guides=0;
@@ -2391,13 +2345,18 @@ int panorama::fisheye_cli::ground(int argc,char **argv,FloorSelection *result,bo
         verify_floor_gap_matching();
         return 0;
     }
+    if (argc == 2 && mode == "--verify-annular-recovery") {
+        verify_annular_recovery();
+        return 0;
+    }
     if (argc == 2 && mode == "--verify-local-features") {
         verify_local_features();
         return 0;
     }
     const bool gap_audit = argc >= 8 && mode == "--ground-gap-controls";
     const bool patch = argc >= 8 && (mode == "--ground-patch" || gap_audit);
-    const bool measure_orientation=mode=="--ground-auto-patch-orientation";
+    const bool allow_partial_ring=mode=="--ground-auto-patch-orientation-partial";
+    const bool measure_orientation=mode=="--ground-auto-patch-orientation" || allow_partial_ring;
     const bool auto_patch = argc >= 7 && (mode == "--ground-auto-patch" || measure_orientation);
     const bool compare_references = mode == "--ground-references";
     const bool line_audit = mode == "--ground-lines";
@@ -2459,7 +2418,7 @@ int panorama::fisheye_cli::ground(int argc,char **argv,FloorSelection *result,bo
         if (auto_patch)
             return review_ground_attachments(reference_run,out,records,geometry,floor_seams,
                                              std::span(argv+5,std::size_t(argc-5)),isolated,result,
-                                             request_preview_guide,measure_orientation);
+                                             request_preview_guide,measure_orientation,allow_partial_ring);
         const auto originals = patch ? 6 : 5;
         const auto base_seams = patch ? std::optional(fs::path(argv[5])) : std::nullopt;
         return review_ground_charts(run,out,index(argv[4]),records,geometry,

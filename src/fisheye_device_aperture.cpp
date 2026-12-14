@@ -125,11 +125,11 @@ std::optional<ExifFields> read_ifd(std::span<const std::uint8_t> data,bool read_
     return fields;
 }
 
-std::optional<ExifFields> jpeg_exif(const std::filesystem::path &file,bool read_capture_time=false) {
+template<class Visitor>
+void visit_jpeg_app1(const std::filesystem::path &file,Visitor visit) {
     std::ifstream in(file,std::ios::binary);
     if (in.get()!=0xff || in.get()!=0xd8)
-        return {};
-    constexpr std::array<std::uint8_t,6> exif{'E','x','i','f',0,0};
+        return;
     std::size_t inspected=2;
     constexpr std::size_t header_budget=1024*1024;
     while (inspected<header_budget && in.get()==0xff) {
@@ -140,13 +140,13 @@ std::optional<ExifFields> jpeg_exif(const std::filesystem::path &file,bool read_
             ++inspected;
         } while (marker==0xff && inspected<header_budget);
         if (marker<0xc0 || marker==0xda || marker==0xd9 || inspected>=header_budget)
-            return {};
+            return;
         const int high=in.get(),low=in.get();
         if (high<0 || low<0)
-            return {};
+            return;
         const int length=high*256+low;
         if (length<2 || std::size_t(length)>header_budget-inspected)
-            return {};
+            return;
         inspected+=length;
         if (marker!=0xe1) {
             in.ignore(length-2);
@@ -154,17 +154,116 @@ std::optional<ExifFields> jpeg_exif(const std::filesystem::path &file,bool read_
         }
         std::vector<std::uint8_t> segment(length-2);
         if (!in.read(reinterpret_cast<char *>(segment.data()),length-2))
-            return {};
-        if (segment.size()>=exif.size() && std::ranges::equal(std::span(segment).first(exif.size()),exif))
-            return read_ifd(std::span(segment).subspan(exif.size()),read_capture_time);
+            return;
+        if (visit(std::span<const std::uint8_t>(segment)))
+            return;
     }
-    return {};
 }
 
-std::optional<CaptureStamp> stamp(const std::filesystem::path &original) {
-    const auto slot=original_lens_slot(original);
-    if (!slot)
-        return {};
+std::optional<ExifFields> jpeg_exif(const std::filesystem::path &file,bool read_capture_time=false) {
+    std::optional<ExifFields> fields;
+    constexpr std::array<std::uint8_t,6> exif{'E','x','i','f',0,0};
+    visit_jpeg_app1(file,[&](std::span<const std::uint8_t> segment) {
+        if (segment.size()<exif.size() || !std::ranges::equal(segment.first(exif.size()),exif))
+            return false;
+        fields=read_ifd(segment.subspan(exif.size()),read_capture_time);
+        return true;
+    });
+    return fields;
+}
+
+bool xml_space(char ch) {
+    return ch==' ' || ch=='\r' || ch=='\n' || ch=='\t';
+}
+
+bool has_standard_xmp_projection(std::string_view xmp) {
+    // Only the standard GPano spelling in JPEG's main XMP packet is used.
+    // Unknown or malformed packets are left to ordinary sensor intake.
+    struct Element {std::string_view name;bool gpano_namespace;};
+    std::vector<Element> elements;
+    bool saw_projection=false,equirectangular=true;
+    const auto observe=[&](std::string_view value) {
+        saw_projection=true;
+        equirectangular &= value=="equirectangular";
+    };
+    for (std::size_t next; (next=xmp.find('<'))!=std::string_view::npos;) {
+        xmp.remove_prefix(next+1);
+        const auto skip=[&](std::string_view close) {
+            const auto end=xmp.find(close);
+            if(end==std::string_view::npos)return false;
+            xmp.remove_prefix(end+close.size());
+            return true;
+        };
+        if(xmp.starts_with("!--")) {
+            if(!skip("-->"))return false;
+            continue;
+        }
+        if(xmp.starts_with("?")) {
+            if(!skip("?>"))return false;
+            continue;
+        }
+        if(xmp.starts_with("!"))return false;
+        if(xmp.starts_with("/")) {
+            const auto close=xmp.find('>');
+            if(close==std::string_view::npos || elements.empty())return false;
+            auto closing_name=xmp.substr(1,close-1);
+            while(!closing_name.empty() && xml_space(closing_name.back()))closing_name.remove_suffix(1);
+            if(closing_name!=elements.back().name)return false;
+            elements.pop_back();
+            xmp.remove_prefix(close+1);
+            continue;
+        }
+        const auto end_name=xmp.find_first_of(" \r\n\t/>");
+        if(end_name==std::string_view::npos || end_name==0)return false;
+        const auto element=xmp.substr(0,end_name);
+        bool has_gpano=!elements.empty() && elements.back().gpano_namespace;
+        std::optional<std::string_view> projection_attribute;
+        xmp.remove_prefix(end_name);
+        while (!xmp.empty() && xml_space(xmp.front()))xmp.remove_prefix(1);
+        while(!xmp.empty() && xmp.front()!='/' && xmp.front()!='>') {
+            const auto equals=xmp.find_first_of("=<>");
+            if(equals==std::string_view::npos || xmp[equals]!='=')return false;
+            auto key=xmp.substr(0,equals);
+            while(!key.empty() && xml_space(key.back()))key.remove_suffix(1);
+            if(key.empty() || key.find_first_of(" \r\n\t")!=std::string_view::npos)return false;
+            xmp.remove_prefix(equals+1);
+            while(!xmp.empty() && xml_space(xmp.front()))xmp.remove_prefix(1);
+            if(xmp.empty() || (xmp.front()!='\'' && xmp.front()!='"'))return false;
+            const auto quote=xmp.front();
+            xmp.remove_prefix(1);
+            const auto end=xmp.find(quote);
+            if(end==std::string_view::npos)return false;
+            const auto value=xmp.substr(0,end);
+            if(key=="xmlns:GPano")
+                has_gpano=value=="http://ns.google.com/photos/1.0/panorama/";
+            if(key=="GPano:ProjectionType") {
+                if(projection_attribute)return false;
+                projection_attribute=value;
+            }
+            xmp.remove_prefix(end+1);
+            while(!xmp.empty() && xml_space(xmp.front()))xmp.remove_prefix(1);
+        }
+        if(xmp.empty())return false;
+        const auto self_closing=xmp.front()=='/';
+        if(self_closing)xmp.remove_prefix(1);
+        if(!xmp.starts_with(">"))return false;
+        xmp.remove_prefix(1);
+        if(!self_closing) elements.push_back({element,has_gpano});
+        if(has_gpano && projection_attribute)observe(*projection_attribute);
+        if(has_gpano && element=="GPano:ProjectionType" && !self_closing) {
+            const auto close=xmp.find("<");
+            if(close==std::string_view::npos || !xmp.substr(close).starts_with("</GPano:ProjectionType>"))
+                return false;
+            auto value=xmp.substr(0,close);
+            while(!value.empty() && xml_space(value.front()))value.remove_prefix(1);
+            while(!value.empty() && xml_space(value.back()))value.remove_suffix(1);
+            observe(value);
+        }
+    }
+    return elements.empty() && saw_projection && equirectangular;
+}
+
+std::optional<ExifFields> pro2_metadata(const std::filesystem::path &original) {
     const auto fields=jpeg_exif(original);
     if (!fields || fields->make!="Insta360" || fields->model!="Insta360 Pro2" ||
         !fields->software.starts_with("sn=") || fields->time.size()!=19 || fields->orientation!=1)
@@ -174,6 +273,16 @@ std::optional<CaptureStamp> stamp(const std::filesystem::path &original) {
         !std::ranges::all_of(std::string_view(fields->software).substr(3,suffix-3),[](char c){
             return (c>='A' && c<='Z') || (c>='a' && c<='z') || (c>='0' && c<='9');
         }))
+        return {};
+    return fields;
+}
+
+std::optional<CaptureStamp> stamp(const std::filesystem::path &original) {
+    const auto slot=original_lens_slot(original);
+    if (!slot)
+        return {};
+    const auto fields=pro2_metadata(original);
+    if (!fields)
         return {};
     // Match the entire device and firmware token, without logging its serial.
     return CaptureStamp{fields->software,fields->time,*slot};
@@ -331,6 +440,19 @@ DeviceApertureCalibration measure_device_aperture(const std::filesystem::path &r
     return measure(std::move(references),false);
 }
 
+bool jpeg_declares_equirectangular(const std::filesystem::path &file) {
+    constexpr std::string_view xmp_id{"http://ns.adobe.com/xap/1.0/\0",29};
+    bool declared=false;
+    visit_jpeg_app1(file,[&](std::span<const std::uint8_t> segment) {
+        const std::string_view data(reinterpret_cast<const char *>(segment.data()),segment.size());
+        if (!data.starts_with(xmp_id))
+            return false;
+        declared=has_standard_xmp_projection(data.substr(xmp_id.size()));
+        return true;
+    });
+    return declared;
+}
+
 std::optional<std::string> jpeg_datetime_hint(const std::filesystem::path &original) {
     const auto fields=jpeg_exif(original,true);
     if (!fields)
@@ -348,9 +470,8 @@ std::optional<std::string> jpeg_datetime_hint(const std::filesystem::path &origi
     return std::nullopt;
 }
 
-bool is_single_pro2_capture(std::span<const std::filesystem::path> originals) {
-    if (originals.size()!=lens_count)
-        return false;
+namespace {
+bool same_pro2_capture(std::span<const std::filesystem::path> originals) {
     const auto first=stamp(originals.front());
     if (!first)
         return false;
@@ -363,6 +484,19 @@ bool is_single_pro2_capture(std::span<const std::filesystem::path> originals) {
         lenses[current->slot]=true;
     }
     return true;
+}
+}
+
+bool has_pro2_capture_signature(const std::filesystem::path &original) {
+    return pro2_metadata(original).has_value();
+}
+
+bool is_single_pro2_capture(std::span<const std::filesystem::path> originals) {
+    return originals.size()==lens_count && same_pro2_capture(originals);
+}
+
+bool is_incomplete_pro2_lens_ring(std::span<const std::filesystem::path> originals) {
+    return originals.size()>=3 && originals.size()<lens_count && same_pro2_capture(originals);
 }
 
 bool is_pro2_exposure_input(std::span<const std::filesystem::path> originals) {
@@ -414,15 +548,23 @@ DeviceExposureSelection select_pro2_exposures(std::span<const std::filesystem::p
         throw std::invalid_argument(reason);
     }
     std::map<unsigned,std::array<std::optional<std::size_t>,lens_count>> brackets;
+    const bool recover_available=incomplete==IncompleteBracketPolicy::recover_available_lenses;
+    const bool surviving_only=recover_available || incomplete==IncompleteBracketPolicy::surviving_lenses_only;
+    std::array<bool,lens_count> participating{};
+    participating.fill(!surviving_only);
     for (std::size_t i=0;i<output.exposures.size();++i) {
         const auto &entry=output.exposures[i];
+        participating[entry.lens-1]=true;
         auto &slot=brackets[entry.bracket][entry.lens-1];
         if (slot)
             throw std::invalid_argument("Repeated lens slot in exposure originals: "+entry.original.filename().string());
         slot=i;
     }
+    if (surviving_only && std::ranges::count(participating,true)<2)
+        throw InsufficientLensPositions{};
     std::size_t complete_brackets=0;
     for (const auto &[exposure,slots]:brackets) {
+        bool complete=true;
         if (std::ranges::any_of(slots,[](const auto &slot){return !slot;})) {
             std::string reason="Exposure bracket "+std::to_string(exposure)+" is missing";
             for (std::size_t lens=0;lens<lens_count;++lens) {
@@ -431,16 +573,16 @@ DeviceExposureSelection select_pro2_exposures(std::span<const std::filesystem::p
                 const auto missing="origin_"+std::to_string(exposure)+"_"+std::to_string(lens+1)+".jpg";
                 output.missing_originals.push_back(missing);
                 reason+=" "+missing;
+                complete&=!participating[lens];
             }
             if (incomplete==IncompleteBracketPolicy::reject)
                 throw std::invalid_argument(reason);
-        } else {
-            ++complete_brackets;
         }
+        complete_brackets+=complete;
     }
     if (brackets.size()<2)
         throw std::invalid_argument("Exposure selection requires at least two complete Insta360 Pro 2 exposure brackets");
-    if (preserve_common_exposure && !complete_brackets) {
+    if (preserve_common_exposure && !complete_brackets && !recover_available) {
         std::string reason="No complete exposure bracket remains. Missing originals:";
         for (const auto &file:output.missing_originals)
             reason+=" "+file;
@@ -456,6 +598,7 @@ DeviceExposureSelection select_pro2_exposures(std::span<const std::filesystem::p
         const auto distance=rank>middle ? rank-middle : middle-rank;
         bool complete=true;
         for (std::size_t lens=0;lens<lens_count;++lens) {
+            if (!participating[lens]) continue;
             if (!slots[lens]) {
                 complete=false;
                 continue;
@@ -495,7 +638,7 @@ DeviceExposureSelection select_pro2_exposures(std::span<const std::filesystem::p
         }
         ++rank;
     }
-    if (preserve_common_exposure && !common_slots) {
+    if (preserve_common_exposure && !common_slots && !recover_available) {
         std::string reason="No complete decodable exposure bracket remains. JPEG decode failed for";
         for (const auto &entry:output.exposures)
             if (entry.evidence=="jpeg_decode_failed")
@@ -503,10 +646,11 @@ DeviceExposureSelection select_pro2_exposures(std::span<const std::filesystem::p
         throw std::invalid_argument(reason);
     }
     for (std::size_t lens=0;lens<lens_count;++lens)
-        if (chosen[lens]==output.exposures.size())
+        if (participating[lens] && chosen[lens]==output.exposures.size())
             throw std::invalid_argument("No decodable JPEG remains for lens "+std::to_string(lens+1));
     const auto assign=[&](DeviceExposureSelection &selection,const auto *slots) {
         for (std::size_t lens=0;lens<lens_count;++lens) {
+            if (!participating[lens]) continue;
             const auto selected=slots ? *(*slots)[lens] : chosen[lens];
             auto &entry=selection.exposures[selected];
             entry.selected=true;
@@ -516,15 +660,19 @@ DeviceExposureSelection select_pro2_exposures(std::span<const std::filesystem::p
                 selection.aperture_pairs.push_back({entry.original,best.original});
         }
     };
-    if (primary_recoveries && preserve_common_exposure && common_distance!=0) {
+    if (primary_recoveries && preserve_common_exposure && common_slots && common_distance!=0) {
         const auto &primary=std::next(brackets.begin(),static_cast<std::ptrdiff_t>(middle))->second;
         const auto unavailable=[&](const auto &slot) {
             return !slot || output.exposures[*slot].evidence=="jpeg_decode_failed";
         };
         // Replacing one raw slot keeps the remaining primary observations and avoids
         // trying a cross product of exposures. Every attempt still has to pass export verification.
-        if (std::ranges::count_if(primary,unavailable)==1) {
-            const auto lens=static_cast<std::size_t>(std::ranges::find_if(primary,unavailable)-primary.begin());
+        std::vector<std::size_t> unavailable_lenses;
+        for (std::size_t lens=0;lens<lens_count;++lens)
+            if (participating[lens] && unavailable(primary[lens]))
+                unavailable_lenses.push_back(lens);
+        if (unavailable_lenses.size()==1) {
+            const auto lens=unavailable_lenses.front();
             std::vector<std::pair<std::size_t,std::size_t>> replacements;
             std::size_t order=0;
             for (const auto &slots:brackets | std::views::values) {

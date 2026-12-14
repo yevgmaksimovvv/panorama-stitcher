@@ -64,6 +64,23 @@ void lens_roundtrip() {
                     !lens.coordinate({0,0,0}),
                 "Fisheye camera accepted an antipodal, undefined or unacquired ray");
     }
+    const auto calibrated=FisheyeSensor::calibrated_equidistant(frame,200,{3,-4},-.035,.005);
+    for(double angle : {.2,1.3,1.98}) {
+        const Direction3d ray{std::sin(angle),0,std::cos(angle)};
+        const auto radius=200*angle*(1-.035*angle*angle+.005*std::pow(angle,4));
+        const auto pixel=calibrated.coordinate(ray);
+        const auto inverse=calibrated.direction({603+radius,496});
+        require(pixel && inverse && std::hypot(pixel->x-603-radius,pixel->y-496)<1e-8 &&
+                std::hypot(inverse->x-ray.x,inverse->z-ray.z)<1e-10,
+                "Calibrated angular quintic failed its independent forward/inverse test");
+    }
+    bool folded_quintic_rejected=false;
+    try {
+        (void)FisheyeSensor::calibrated_equidistant(frame,200,{},-1,.2);
+    } catch (const std::invalid_argument&) {
+        folded_quintic_rejected=true;
+    }
+    require(folded_quintic_rejected,"Calibrated quintic folded between two positive endpoint slopes");
     const FisheyeSensor pinhole(frame,800,FisheyeProjection::rectilinear,0.,{5,-7});
     const auto front=pinhole.coordinate({.6,-.45,2});
     const auto inverted=pinhole.direction({845,313});

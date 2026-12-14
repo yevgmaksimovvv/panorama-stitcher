@@ -7,6 +7,7 @@
 #include <filesystem>
 #include <optional>
 #include <span>
+#include <string_view>
 #include <vector>
 
 namespace panorama::fisheye_cli {
@@ -37,6 +38,16 @@ struct DuplicateAudit {
     std::size_t charts_with_sources = 0;
     std::size_t tested_pairs = 0;
     std::size_t witnesses = 0;
+
+    constexpr std::string_view status() const {
+        if (witnesses)
+            return "duplicate_confirmed";
+        if (!charts_with_sources)
+            return "no_testable_source_transition";
+        if (!tested_pairs)
+            return "no_separated_candidate_tested";
+        return "no_duplicate_confirmed";
+    }
 };
 
 std::vector<std::optional<DuplicateAuditCamera>> read_duplicate_audit_cameras(

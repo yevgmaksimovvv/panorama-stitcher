@@ -4,6 +4,7 @@
 #include "panorama/image.hpp"
 
 namespace panorama {
+inline constexpr int fisheye_rim_black_level_limit=8;
 inline constexpr double relative_rim_exterior_steps = 16.;
 inline constexpr double border_fisheye_margin_steps = 2*relative_rim_exterior_steps;
 struct CircularFisheyeAperture {
@@ -24,6 +25,10 @@ struct FisheyeApertureRegion {
     bool contains(Point2d native,double margin=0) const;
     bool operator==(const FisheyeApertureRegion &) const = default;
 };
+struct FisheyeApertureRow {
+    std::size_t first=1,last=0;  // Inclusive native pixel centres; first > last means empty.
+};
+
 struct FisheyeAcquiredAperture {
     std::size_t width,height;
     std::optional<CircularFisheyeAperture> circle;
@@ -31,6 +36,7 @@ struct FisheyeAcquiredAperture {
     // A nonempty list restricts the rectangular support to the union of these
     // regions. Each interpolation footprint must fit in one measured region.
     std::vector<FisheyeApertureRegion> regions{};
+    std::vector<FisheyeApertureRow> native_rows{}; // Optional additional optical support constraint.
     bool contains_interpolation_taps(Point2d native) const;
     bool covers_cell(Point2d centre,double native_focal_upper,double radial_bend,
                      double off_axis,double angular_radius,double outer_bend = 0) const;

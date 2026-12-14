@@ -28,10 +28,14 @@ std::optional<AlignedFloorBase> align_floor_source_pair(std::span<const std::uin
         std::span<const std::uint8_t> display,const FloorContourSources &sources,Direction3d down,
         std::size_t w,std::size_t h,bool align_to_verified_down=false,FloorContourProjection *projection=nullptr);
 
+struct VerifiedPolarAxis {
+    std::array<std::size_t,2> directions{},before{},after{};
+};
 struct VerifiedHorizon {
     double pitch,roll,tilt;
     std::size_t lines,improved_directions,supported_before,supported_after;
     std::size_t refinement_heldout_before=0,refinement_heldout_after=0;
+    std::optional<VerifiedPolarAxis> retained_polar_axis{};
 };
 std::optional<VerifiedHorizon> verify_horizon(std::span<const std::uint8_t> rgba,
         std::size_t width,std::size_t height,Direction3d down,bool align_sampling_charts=false);
@@ -39,7 +43,11 @@ std::optional<VerifiedHorizon> verify_horizon_in_covered_headings(std::span<cons
         std::size_t width,std::size_t height,Direction3d down);
 std::optional<VerifiedHorizon> verify_nominal_line_horizon(std::span<const std::uint8_t> rgba,
         std::size_t width,std::size_t height);
+std::optional<VerifiedHorizon> verify_partial_ring_line_horizon(std::span<const std::uint8_t> rgba,
+        std::size_t width,std::size_t height,Direction3d ring_down);
 Direction3d horizon_down(const VerifiedHorizon &orientation);
+inline constexpr double nadir_review_radius_degrees=12.;
+RgbImage make_nadir_review_mask(std::size_t width,std::size_t height,Direction3d down);
 
 struct FloorGridCutAudit {
     std::size_t conflicts_before=0,conflicts_after=0,changed_owners=0;
@@ -50,6 +58,11 @@ struct FloorGridCutAudit {
 struct RegisteredFloorBoundaryEdge {
     std::size_t from,to;
     std::optional<std::array<double,3>> donor_gradient;
+};
+
+struct RegisteredFloorGradientRange {
+    std::size_t from,to;
+    std::array<double,3> minimum,maximum;
 };
 
 struct NadirRegistrationEvidence {

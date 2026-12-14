@@ -154,6 +154,7 @@ std::vector<SeriesFitMatch> match_opencv_sift(std::span<const RgbImage> images);
 std::vector<SeriesFitMatch> match_opencv_sift_with_cycles(std::span<const RgbImage> images);
 std::vector<SeriesFitMatch> match_opencv_sift_dual_overlap(std::span<const RgbImage> images);
 std::vector<SeriesFitMatch> match_opencv_sift_dual_neighbourhood(std::span<const RgbImage> images);
+std::vector<SeriesFitMatch> match_opencv_sift_dual_annular(std::span<const RgbImage> images);
 std::vector<SeriesFitMatch> match_opencv_sift_dual_recovery(std::span<const RgbImage> images);
 int review(int argc, char **argv, bool require_distinct_originals = false,
            FisheyeMatchProvider match_provider = nullptr,

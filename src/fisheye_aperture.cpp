@@ -17,7 +17,7 @@ namespace panorama {
 namespace {
 constexpr std::size_t rays = 360;
 constexpr double minimum_independent_ratio = NativeImageGeometryConfig{}.minimum_match_fraction;
-constexpr int dark_code_limit = 8;
+constexpr int dark_code_limit = fisheye_rim_black_level_limit;
 bool heldout_ray(std::size_t angle) { return (angle/5)%3 == 1; }
 Point2d ray_direction(std::size_t angle) {
     const double theta = 2*std::numbers::pi*angle/rays;
@@ -202,11 +202,24 @@ bool CircularFisheyeAperture::observed_rim_contains_taps(const RgbImage &image,P
 bool FisheyeApertureRegion::contains(Point2d p,double margin) const {
     return p.x-margin>=first_x && p.y-margin>=first_y && p.x+margin<=last_x && p.y+margin<=last_y;
 }
+namespace {
+// Called after checking finite coordinates and the sensor rectangle.
+bool rows_cover(std::span<const FisheyeApertureRow> rows,Point2d p,double margin) {
+    if (rows.empty()) return true;
+    const auto left=std::size_t(std::floor(p.x-margin)),right=std::size_t(std::ceil(p.x+margin));
+    const auto top=std::size_t(std::floor(p.y-margin)),bottom=std::size_t(std::ceil(p.y+margin));
+    if (bottom>=rows.size()) return false;
+    for (auto y=top;y<=bottom;++y)
+        if (rows[y].first>left || rows[y].last<right) return false;
+    return true;
+}
+}
+
 bool FisheyeAcquiredAperture::contains_interpolation_taps(Point2d p) const {
     const auto inset=rectangular_inset;
     return inside_pixel_support(width,height,p.x,p.y,PixelSupport::sample_centres) &&
            p.x>=inset && p.y>=inset && p.x<=double(width-1)-inset && p.y<=double(height-1)-inset &&
-           (!circle || circle->contains_interpolation_taps(p)) &&
+           (!circle || circle->contains_interpolation_taps(p)) && rows_cover(native_rows,p,0.) &&
            (regions.empty() || std::ranges::any_of(regions,[&](const auto &region){return region.contains(p);}));
 }
 bool illuminated_fisheye_taps(const RgbImage &image,Point2d p) {
@@ -240,7 +253,7 @@ bool FisheyeAcquiredAperture::covers_cell(Point2d p,double focal,double bend,dou
     // The tangential derivative is bounded by the same factor * theta/sin(theta).
     const double movement = focal*(1+3*std::abs(bend)+5*std::abs(outer))*theta/std::sin(theta)*extent+1e-6;
     const double border = std::min({p.x,p.y,double(width-1)-p.x,double(height-1)-p.y});
-    return movement < border-double(rectangular_inset) &&
+    return movement < border-double(rectangular_inset) && rows_cover(native_rows,p,movement) &&
         (!circle || distance(circle->centre,p)+movement+std::numbers::sqrt2 < circle->usable_radius) &&
         (regions.empty() || std::ranges::any_of(regions,[&](const auto &region){return region.contains(p,movement);}));
 }

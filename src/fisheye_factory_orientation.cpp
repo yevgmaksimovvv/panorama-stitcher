@@ -7,6 +7,7 @@
 #include <stb_image.h>
 
 #include <iomanip>
+#include <limits>
 #include <map>
 #include <memory>
 #include <numbers>
@@ -281,12 +282,12 @@ struct SkyComponent {
     double area=0.,anchor=0.;
     std::array<ColourSector,2> owner{};
 };
-std::vector<SkyComponent> find_bright_caps(const cv::Mat &rgba,const cv::Mat &ownership,cv::Mat &visible) {
+std::vector<SkyComponent> find_bright_caps(const cv::Mat &rgba,const cv::Mat &ownership,cv::Mat &visible,bool allow_dark_blue=false) {
     cv::Mat mask(rgba.size(),CV_8UC1);
     for (int y=0;y<rgba.rows;++y)
         for (int x=0;x<rgba.cols;++x) {
             const auto [r,g,b,a]=rgba.at<cv::Vec4b>(y,x).val;
-            mask.at<std::uint8_t>(y,x)=255*(a==255 && daylight_candidate(r,g,b));
+            mask.at<std::uint8_t>(y,x)=255*(a==255 && (daylight_candidate(r,g,b) || (allow_dark_blue && blue_anchor(r,g,b))));
         }
     cv::Mat padded;
     cv::copyMakeBorder(mask,padded,0,0,2,2,cv::BORDER_WRAP);
@@ -333,6 +334,58 @@ std::vector<SkyComponent> find_bright_caps(const cv::Mat &rgba,const cv::Mat &ow
     std::erase_if(components,[&](const auto &c){return !qualifies(c);});
     return components;
 }
+struct SourceDaylight {
+    std::array<ColourSector,2> votes{};
+    std::array<double,2> exclusive_area{};
+};
+
+SourceDaylight source_daylight_votes(std::span<const RgbImage* const> images,
+                                    const SeamSourceProjection& projection,int w,int h,bool allow_dark_blue=false) {
+    SourceDaylight result;
+    std::array<cv::Mat,2> valid_masks,bright_masks;
+    for (std::size_t f=0;f<2;++f) {
+        cv::Mat map(h,w,CV_32FC2),valid(h,w,CV_8U,cv::Scalar::all(0));
+        for (int y=0;y<h;++y) for (int x=0;x<w;++x) {
+            const auto ray=as_vector(equirectangular_direction({double(x),double(y)},w,h));
+            const auto p=projection(f,ray);
+            map.at<cv::Vec2f>(y,x)=p ? cv::Vec2f{float(p->x),float(p->y)} : cv::Vec2f{-1,-1};
+            if (p) valid.at<std::uint8_t>(y,x)=255;
+        }
+        const auto &image=*images[f];
+        const cv::Mat jpeg(int(image.height),int(image.width),CV_8UC3,const_cast<std::uint8_t*>(image.pixels.data()));
+        cv::Mat rgb,rgba;
+        cv::remap(jpeg,rgb,map,{},cv::INTER_LINEAR,cv::BORDER_CONSTANT);
+        cv::cvtColor(rgb,rgba,cv::COLOR_RGB2RGBA);
+        cv::insertChannel(valid,rgba,3);
+        const cv::Mat owner(h,w,CV_8UC3,cv::Scalar(0,f+1,0));
+        valid_masks[f]=valid;
+        for (const auto &component:find_bright_caps(rgba,owner,bright_masks[f],allow_dark_blue)) {
+            result.votes[f].area+=component.owner[f].area;
+            result.votes[f].total+=component.owner[f].total;
+        }
+    }
+    const auto step=2.*std::numbers::pi/w;
+    for (int y=0;y<h;++y) {
+        const auto weight=std::cos((.5-(y+.5)/h)*std::numbers::pi)*step*step;
+        for (std::size_t f=0;f<2;++f) {
+            const auto daylight=bright_masks[f].ptr<std::uint8_t>(y);
+            const auto other=valid_masks[1-f].ptr<std::uint8_t>(y);
+            for (int x=0;x<w;++x)
+                if (daylight[x] && !other[x]) result.exclusive_area[f]+=weight;
+        }
+    }
+    return result;
+}
+
+SourceDaylight source_daylight_votes(const FactoryCapture &capture,int w,int h,bool allow_dark_blue=false) {
+    const std::array<const RgbImage*,2> images{&capture.image[0],&capture.image[1]};
+    return source_daylight_votes(images,[&](std::size_t frame,Ray ray)->std::optional<cv::Point2d>{
+        const auto p=project(capture.calibration.lenses[frame],capture.camera[frame]*ray);
+        if(!p||!capture.aperture[frame].contains_interpolation_taps({p->x,p->y}))return {};
+        return cv::Point2d{p->x,p->y};
+    },w,h,allow_dark_blue);
+}
+
 struct LineCheck {
     std::size_t candidates=0,supported=0,nominal_on_same_segments=0;
     std::array<std::size_t,2> headings{};
@@ -437,7 +490,11 @@ VerticalScore score_vertical(std::span<const VerticalLine> observed,Ray axis,int
     return score;
 }
 
-Ray fit_vertical_fold(std::span<const VerticalLine> observed,Ray imu,double spread,int fold) {
+enum class GravityConstraint { direction, inclination };
+
+double inclination_degrees(Ray axis) {return std::atan2(std::hypot(axis[0],axis[2]),axis[1])/rad;}
+
+Ray fit_vertical_fold(std::span<const VerticalLine> observed,Ray imu,double spread,int fold,GravityConstraint constraint) {
     auto axis=imu;
     auto best=score_vertical(observed,imu,fold);
     for (std::size_t i=0;i<observed.size();++i) {
@@ -454,8 +511,12 @@ Ray fit_vertical_fold(std::span<const VerticalLine> observed,Ray imu,double spre
             auto candidate=cv::normalize(intersection);
             if (candidate.dot(imu)<0.)
                 candidate=-candidate;
-            if (separation_degrees(imu,candidate)+spread>vertical_tolerance_degrees)
-                continue;
+            const auto separation=separation_degrees(imu,candidate);
+            // In the secondary hypothesis the image lines estimate the bearing
+            // of the tilt. The stationary IMU still certifies its magnitude and sign.
+            const auto error=constraint==GravityConstraint::direction ? separation
+                : std::abs(inclination_degrees(imu)-inclination_degrees(candidate));
+            if (error+spread>vertical_tolerance_degrees || separation>16.) continue;
             const auto score=score_vertical(observed,candidate,fold);
             if (std::tuple(score.headings,score.inliers,-score.loss)>
                 std::tuple(best.headings,best.inliers,-best.loss)) {
@@ -475,10 +536,11 @@ struct VisualRefinement {
 };
 
 std::optional<VisualRefinement> refine_gravity_from_lines(const capture_calibration::FactoryGravity &gravity,
-        std::span<const VerticalLine> observed,std::span<const std::uint8_t> rgba,int w,int h,const fs::path &logs) {
+        std::span<const VerticalLine> observed,std::span<const std::uint8_t> rgba,int w,int h,const fs::path &logs,
+        GravityConstraint constraint=GravityConstraint::direction) {
     const auto imu=*gravity.down;
-    const auto even=fit_vertical_fold(observed,imu,gravity.direction_p95_degrees,0);
-    const auto odd=fit_vertical_fold(observed,imu,gravity.direction_p95_degrees,1);
+    const auto even=fit_vertical_fold(observed,imu,gravity.direction_p95_degrees,0,constraint);
+    const auto odd=fit_vertical_fold(observed,imu,gravity.direction_p95_degrees,1,constraint);
     const auto disagreement=separation_degrees(even,odd);
     if (disagreement>vertical_tolerance_degrees)
         return {};
@@ -489,13 +551,16 @@ std::optional<VisualRefinement> refine_gravity_from_lines(const capture_calibrat
         const auto baseline=score_vertical(observed,nominal,fold);
         const auto heldout=score_vertical(observed,fold==0 ? odd : even,fold);
         const auto original=score_vertical(observed,imu,fold);
+        if (constraint==GravityConstraint::inclination &&
+            (heldout.loss>=original.loss || heldout.loss>baseline.loss || heldout.inliers<=baseline.inliers))
+            return {};
         if (heldout.headings<3 || heldout.inliers<=original.inliers || heldout.inliers<baseline.inliers ||
             forward.inliers<baseline.inliers || forward.loss>baseline.loss)
             return {};
     }
     const auto before=score_vertical(observed,imu,1);
     const auto after=score_vertical(observed,even,1);
-    std::ofstream evidence(logs/"factory-imu-refined-lines.csv");
+    std::ofstream evidence(logs/(constraint==GravityConstraint::direction?"factory-imu-refined-lines.csv":"factory-tilt-visual-lines.csv"));
     const auto rendered=line_check(rgba,w,h,even,evidence);
     finish(evidence);
     if (!supports_visual_vertical(rendered))
@@ -568,12 +633,18 @@ SignedCue choose_signed_cue(const std::array<ColourSector,2> &votes, const std::
 } // namespace
 
 FactoryOrientationAudit verify_factory_gravity(const capture_calibration::FactoryGravity &gravity,
-        const fs::path &selected, const fs::path &logs) {
+        const fs::path &selected, const fs::path &logs,bool allow_visual_inclination) {
     LineCheck check;
+    bool tilt_and_lines=false;
     std::optional<LineCheck> inverted_axis_check;
     std::optional<VisualRefinement> refinement;
     const Ray inverted_axis{0.,-1.,0.};
-    if (gravity.down) {
+    std::optional<Ray> measured=gravity.down;
+    const bool adjacent=allow_visual_inclination && !measured && gravity.reference_index.has_value();
+    if(adjacent)measured=gravity.adjacent.at(*gravity.reference_index).down;
+    bool folds_supported=true;
+    std::array<VerticalScore,2> sensor_folds{},nominal_folds{};
+    if (measured) {
         int w=0,h=0,channels=0;
         const std::unique_ptr<stbi_uc,decltype(&stbi_image_free)> rgba(
             stbi_load(selected.string().c_str(),&w,&h,&channels,4),stbi_image_free);
@@ -582,22 +653,35 @@ FactoryOrientationAudit verify_factory_gravity(const capture_calibration::Factor
         const auto bytes=std::span<const std::uint8_t>(rgba.get(),std::size_t(w)*h*4);
         std::vector<VerticalLine> observed;
         std::ofstream lines(logs/"factory-imu-lines.csv");
-        check=line_check(bytes,w,h,*gravity.down,lines,&observed);
+        check=line_check(bytes,w,h,*measured,lines,&observed);
         finish(lines);
-        if (!supports_visual_vertical(check) &&
+        if(adjacent) {
+            for(int fold:{0,1}) {
+                sensor_folds[fold]=score_vertical(observed,*measured,fold);
+                nominal_folds[fold]=score_vertical(observed,Ray{0,1,0},fold);
+                const auto& score=sensor_folds[fold];
+                folds_supported &= score.headings>=3 && score.inliers>=6 && score.inliers>=nominal_folds[fold].inliers;
+            }
+        }
+        if (!adjacent && !supports_visual_vertical(check) &&
             capture_calibration::supports_inverted_nominal_vertical(gravity,vertical_tolerance_degrees)) {
             std::ofstream inverted_lines(logs/"factory-imu-inverted-axis-lines.csv");
             inverted_axis_check=line_check(bytes,w,h,inverted_axis,inverted_lines);
             finish(inverted_lines);
         }
-        if (!supports_visual_vertical(check) &&
-            (!inverted_axis_check || !supports_visual_vertical(*inverted_axis_check)))
+        if (!adjacent && !supports_visual_vertical(check) &&
+            (!inverted_axis_check || !supports_visual_vertical(*inverted_axis_check))) {
             refinement=refine_gravity_from_lines(gravity,observed,bytes,w,h,logs);
+            if (!refinement && allow_visual_inclination && gravity.status=="capture_imu_stationary") {
+                refinement=refine_gravity_from_lines(gravity,observed,bytes,w,h,logs,GravityConstraint::inclination);
+                tilt_and_lines=refinement.has_value();
+            }
+        }
     }
-    const bool measured_accepted=gravity.down && supports_visual_vertical(check);
+    const bool measured_accepted=measured && folds_supported && supports_visual_vertical(check);
     const bool inverted_axis_accepted=inverted_axis_check && supports_visual_vertical(*inverted_axis_check);
     const bool accepted=measured_accepted || inverted_axis_accepted || refinement.has_value();
-    const auto down=gravity.down.value_or(Ray{0,1,0});
+    const auto down=measured.value_or(Ray{0,1,0});
     const auto pitch=std::atan2(-down[2],down[1])/rad,roll=std::asin(std::clamp(down[0],-1.,1.))/rad;
     std::ofstream evidence(logs/"factory-imu-horizon.json");
     evidence<<std::setprecision(17)<<"{\"status\":\""<<gravity.status<<"\",\"accepted\":"<<std::boolalpha<<accepted
@@ -607,15 +691,35 @@ FactoryOrientationAudit verify_factory_gravity(const capture_calibration::Factor
             <<",\"candidate_line_support\":"<<check.supported
             <<",\"same_segment_nominal_support\":"<<check.nominal_on_same_segments
             <<",\"candidate_heading_folds\":["<<check.headings[0]<<','<<check.headings[1]<<']';
-    if (gravity.down)
+    if (measured)
         evidence<<",\"pitch\":"<<pitch<<",\"roll\":"<<roll
                 <<",\"down\":["<<down[0]<<','<<down[1]<<','<<down[2]<<']';
+    if(!gravity.adjacent.empty()) {
+        evidence<<",\"adjacent_stationary_windows\":[";
+        for(std::size_t i=0;i<gravity.adjacent.size();++i) {
+            const auto& ref=gravity.adjacent[i];
+            evidence<<(i?",":"")<<"{\"centre_ms\":"<<ref.offset_ms<<",\"samples\":"<<ref.samples
+                    <<",\"direction_p95_deg\":"<<ref.spread_degrees<<",\"gyro_travel_deg\":"<<ref.travel_degrees
+                    <<",\"down\":["<<ref.down[0]<<','<<ref.down[1]<<','<<ref.down[2]<<"]}";
+        }
+        evidence<<']';
+    }
+    if(adjacent) {
+        evidence<<",\"reference_window_index\":"<<*gravity.reference_index<<",\"signed_axis_fold_inliers\":["
+                <<sensor_folds[0].inliers<<','<<sensor_folds[1].inliers<<"],\"nominal_fold_inliers\":["
+                <<nominal_folds[0].inliers<<','<<nominal_folds[1].inliers<<']';
+    }
     if (inverted_axis_check)
         evidence<<",\"inverted_nominal_vertical\":{\"accepted\":"<<inverted_axis_accepted
                 <<",\"pitch\":180,\"roll\":0,\"line_support\":"<<inverted_axis_check->supported
                 <<",\"same_segment_nominal_support\":"<<inverted_axis_check->nominal_on_same_segments
                 <<",\"heading_folds\":["<<inverted_axis_check->headings[0]<<','
                 <<inverted_axis_check->headings[1]<<"]}";
+    if (tilt_and_lines) {
+        evidence<<",\"visual_bearing_from_lines\":true,\"imu_to_visual_direction_degrees\":"
+                <<separation_degrees(*gravity.down,refinement->axis)<<",\"inclination_difference_degrees\":"
+                <<std::abs(inclination_degrees(*gravity.down)-inclination_degrees(refinement->axis));
+    }
     std::optional<VerifiedHorizon> refined;
     if (refinement) {
         const auto &axis=refinement->axis;
@@ -636,7 +740,8 @@ FactoryOrientationAudit verify_factory_gravity(const capture_calibration::Factor
     if (!accepted)
         return {{},gravity.status};
     if (refined)
-        return {refined,"stationary_capture_imu_and_split_visual_verticals"};
+        return {refined,tilt_and_lines?"stationary_imu_inclination_and_heldout_visual_bearing":
+                                      "stationary_capture_imu_and_split_visual_verticals"};
     if (inverted_axis_accepted) {
         const auto &axis=*inverted_axis_check;
         return {VerifiedHorizon{180.,0.,180.,axis.candidates,axis.headings[0]+axis.headings[1],
@@ -644,7 +749,7 @@ FactoryOrientationAudit verify_factory_gravity(const capture_calibration::Factor
     }
     return {VerifiedHorizon{pitch,roll,std::acos(std::clamp(down[1],-1.,1.))/rad,
                 check.candidates,check.headings[0]+check.headings[1],check.nominal_on_same_segments,
-                check.supported,0,0},"stationary_capture_imu_and_visual_verticals"};
+                check.supported,0,0},adjacent?"adjacent_stationary_imu_and_export_verticals":"stationary_capture_imu_and_visual_verticals"};
 }
 
 FactoryOrientationAudit verify_factory_orientation(const FactoryCapture &capture,
@@ -681,7 +786,17 @@ FactoryOrientationAudit verify_factory_orientation(const FactoryCapture &capture
         }
     }
     finish(plane_log);
-    const auto cue=choose_signed_cue(votes,planes);
+    auto cue=choose_signed_cue(votes,planes);
+    std::optional<SourceDaylight> native;
+    if (!cue.down && planes.empty()) {
+        // The seam can conceal daylight in a valid input. Recheck both
+        // original apertures on the full spherical analysis grid.
+        const auto analysis_width=std::min(w,2048);
+        native=source_daylight_votes(capture,analysis_width,analysis_width/2);
+        const auto source_cue=choose_signed_cue(native->votes,{});
+        if (source_cue.down && native->exclusive_area[0]>0. && native->exclusive_area[1]>0.)
+            cue={source_cue.down,"source_daylight_on_both_lenses"};
+    }
     auto down=cue.down.value_or(Ray{0,1,0});
     LineCheck check;
     std::size_t refinement_before=0,refinement_after=0;
@@ -715,13 +830,199 @@ FactoryOrientationAudit verify_factory_orientation(const FactoryCapture &capture
              << "],\"refinement_holdout_before\":" << refinement_before
              << ",\"refinement_holdout_after\":" << refinement_after
              << ",\"pitch\":" << pitch << ",\"roll\":" << roll
-             << ",\"down\":[" << down[0] << ',' << down[1] << ',' << down[2] << "]}\n";
+             << ",\"down\":[" << down[0] << ',' << down[1] << ',' << down[2] << ']';
+    if (native)
+        evidence<<",\"source_daylight_areas_sr\":["<<native->votes[0].area<<','<<native->votes[1].area
+                <<"],\"source_exclusive_daylight_areas_sr\":["<<native->exclusive_area[0]<<','<<native->exclusive_area[1]<<']';
+    evidence<<"}\n";
     finish(evidence);
     if (!accepted)
         return {{},cue.source};
     return {VerifiedHorizon{pitch,roll,std::acos(std::clamp(down[1],-1.,1.))/rad,
                 check.candidates,check.headings[0]+check.headings[1],check.nominal_on_same_segments,
                 check.supported,refinement_before,refinement_after},cue.source};
+}
+
+FactoryOrientationAudit verify_factory_photo_posture(const fs::path &original,const FactoryCapture &capture,
+        const fs::path &image,const RgbImage &owners,const fs::path &logs) {
+    const auto &calibration=capture.calibration;
+    const auto &lenses=calibration.lenses;
+    if (calibration.width!=6528 || calibration.height!=3264 ||
+        lenses[0].type!=62 || lenses[1].type!=62 || lenses[0].v6_distortion || lenses[1].v6_distortion)
+        return {{}, "photo_posture_profile_unsupported"};
+
+    // ExtraMetadata.cam_posture. Only the signed mapping verified for this
+    // two-lens photo profile is supported here.
+    std::optional<std::uint64_t> posture;
+    try {
+        const auto metadata=capture_calibration::detail::find_metadata(original);
+        if (capture_calibration::detail::active_calibration(metadata,2)!="Insta360 OneRS")
+            return {{}, "photo_posture_profile_unsupported"};
+        auto fields=std::span<const std::uint8_t>(metadata);
+        while (!fields.empty()) {
+            const auto field=capture_calibration::detail::next_imu_field(fields);
+            if (field.number!=46) continue;
+            if (field.wire!=0 || posture)
+                return {{}, "photo_posture_invalid"};
+            posture=field.integer;
+        }
+    } catch (const std::runtime_error &) {
+        return {{}, "photo_posture_invalid"};
+    }
+    if (posture!=3)
+        return {{}, "photo_posture_value_unsupported"};
+
+    int w=0,h=0,channels=0;
+    const std::unique_ptr<stbi_uc,decltype(&stbi_image_free)> rgba(
+        stbi_load(image.string().c_str(),&w,&h,&channels,4),stbi_image_free);
+    require(rgba && channels==4 && h>0 && w==2*h,
+            "Photo posture verification requires the selected RGBA sphere");
+    const auto bytes=std::span<const std::uint8_t>(rgba.get(),std::size_t(w)*h*4);
+    const Ray nominal{0.,-1.,0.};
+    auto down=nominal;
+    const auto refinement=verify_horizon(bytes,w,h,{0.,-1.,0.},true);
+    if (refinement && refinement->refinement_heldout_after>refinement->refinement_heldout_before) {
+        const auto refined=horizon_down(*refinement);
+        down={refined.x,refined.y,refined.z};
+    }
+
+    std::ofstream lines(logs/"factory-photo-posture-lines.csv");
+    const auto check=line_check(bytes,w,h,down,lines);
+    finish(lines);
+    const auto pitch=std::atan2(-down[2],down[1])/rad;
+    const auto roll=std::asin(std::clamp(down[0],-1.,1.))/rad;
+    const auto confirmed_lines=supports_visual_vertical(check);
+    bool confirmed_daylight=false;
+    if (!confirmed_lines && check.headings[0] && check.headings[1]) {
+        const auto width=std::min(w,2048);
+        const auto native=source_daylight_votes(capture,width,width/2,true);
+        const auto cue=choose_signed_cue(native.votes,{});
+        if (cue.down && cue.down->dot(nominal)>0. &&
+            native.exclusive_area[0]>0. && native.exclusive_area[1]>0.) {
+            require(owners.width==std::size_t(w) && owners.height==std::size_t(h),
+                    "Photo posture daylight mask must match the selected sphere");
+            const cv::Mat image_rgba(h,w,CV_8UC4,rgba.get());
+            const cv::Mat ownership(h,w,CV_8UC3,const_cast<std::uint8_t*>(owners.pixels.data()));
+            cv::Mat mask;
+            std::array<ColourSector,2> visible{};
+            for (const auto &component:find_bright_caps(image_rgba,ownership,mask,true))
+                for (std::size_t lens=0;lens<visible.size();++lens) {
+                    visible[lens].area+=component.owner[lens].area;
+                    visible[lens].total+=component.owner[lens].total;
+                }
+            const auto final_cue=choose_signed_cue(visible,{});
+            confirmed_daylight=final_cue.down && final_cue.down->dot(nominal)>0.;
+        }
+    }
+    const auto accepted=confirmed_lines || confirmed_daylight;
+    std::ofstream report(logs/"factory-photo-posture.json");
+    report<<std::setprecision(17)<<"{\"posture\":3,\"accepted\":"<<std::boolalpha<<accepted
+          <<",\"pitch\":"<<pitch<<",\"roll\":"<<roll
+          <<",\"line_support\":"<<check.supported<<",\"confirmed_daylight\":"<<confirmed_daylight
+          <<",\"heading_folds\":["
+          <<check.headings[0]<<','<<check.headings[1]<<"]}\n";
+    finish(report);
+    if (!accepted)
+        return {{}, "photo_posture_visual_support_insufficient"};
+    return {VerifiedHorizon{pitch,roll,inclination_degrees(down),check.candidates,
+                check.headings[0]+check.headings[1],check.nominal_on_same_segments,check.supported},
+            confirmed_daylight?"factory_photo_posture_and_daylight":"factory_photo_posture_and_visual_verticals"};
+}
+
+PackedOrientationAudit review_packed_orientation(const fs::path& directory,
+        std::span<const std::uint8_t> png,const RgbImage& owners,
+        std::span<const RgbImage* const> sources,const SeamSourceProjection& projection) {
+    require(png.size()<=std::size_t(std::numeric_limits<int>::max()),"Orientation PNG exceeds decoder range");
+    int w=0,h=0,channels=0;
+    const std::unique_ptr<stbi_uc,decltype(&stbi_image_free)> rgba(
+        stbi_load_from_memory(png.data(),int(png.size()),&w,&h,&channels,4),stbi_image_free);
+    require(rgba && channels==4 && w==2*h && owners.width==std::size_t(w) && owners.height==std::size_t(h) &&
+            sources.size()==2 && sources[0] && sources[1],"Orientation must refer to the selected two-source PNG");
+    const auto bytes=std::span<const std::uint8_t>(rgba.get(),std::size_t(w)*h*4);
+    // Compare the three unsigned axes on the same extracted world segments.
+    // Nearby vertical refinements are selected on opposed heading groups.
+    const std::array<Ray,3> nominal{axes[0],axes[2],axes[4]};
+    std::array<std::vector<VerticalLine>,3> observations;
+    std::array<LineCheck,3> principal;
+    for(std::size_t i=0;i<nominal.size();++i){
+        std::ofstream lines(directory/("packed-orientation-headings-"+std::to_string(i)+".csv"));
+        principal[i]=line_check(bytes,w,h,nominal[i],lines,&observations[i]);
+        finish(lines);
+    }
+    std::array<std::array<std::size_t,2>,3> same_lines{};
+    std::array<std::size_t,2> counts{};
+    for(const auto& group:observations)for(int fold:{0,1}){
+        counts[fold]+=std::ranges::count_if(group,[&](const auto& line){return line.heading%2==fold;});
+        for(std::size_t axis=0;axis<nominal.size();++axis)
+            same_lines[axis][fold]+=score_vertical(group,nominal[axis],fold).inliers;
+    }
+    const auto winner=[&](int fold)->std::optional<std::size_t> {
+        std::array<std::size_t,3> indices{0,1,2};
+        std::ranges::stable_sort(indices,[&](auto a,auto b){return same_lines[a][fold]>same_lines[b][fold];});
+        const auto first=same_lines[indices[0]][fold],second=same_lines[indices[1]][fold];
+        // At least three more headings' worth of segments than the runner-up.
+        if(first<second+3 || first<6)return {};
+        return indices[0];
+    };
+    const auto a=winner(0),b=winner(1);
+    std::optional<Ray> unsigned_axis;
+    if(a && a==b && supports_visual_vertical(principal[*a])) {
+        unsigned_axis=nominal[*a];
+        const auto near=(*a==1)?verify_nominal_line_horizon(bytes,w,h):
+            verify_horizon(bytes,w,h,{(*unsigned_axis)[0],(*unsigned_axis)[1],(*unsigned_axis)[2]},true);
+        if(near && near->refinement_heldout_after>near->refinement_heldout_before)
+            unsigned_axis=as_vector(horizon_down(*near));
+    }
+    PackedOrientationAudit result{{},unsigned_axis?"ambiguous_pole_sign":"ambiguous_vertical_axis"};
+    std::optional<SourceDaylight> daylight;
+    std::string_view direction_cue="no_independent_signed_cue";
+    if(unsigned_axis){
+        const auto native_width=std::min(w,2048);
+        daylight=source_daylight_votes(sources,projection,native_width,native_width/2);
+        // Match a signed cue from two separately observed sky regions with a
+        // pole whose line direction was established independently on the PNG.
+        const auto candidate=choose_signed_cue(daylight->votes,{});
+        if(candidate.down && daylight->exclusive_area[0]>0 && daylight->exclusive_area[1]>0 &&
+           std::abs(candidate.down->dot(*unsigned_axis))>=std::cos(16.*rad)){
+            const auto d=unsigned_axis->dot(*candidate.down)>=0?*unsigned_axis:-*unsigned_axis;
+            const cv::Mat image(h,w,CV_8UC4,rgba.get());
+            const cv::Mat owner(h,w,CV_8UC3,const_cast<std::uint8_t*>(owners.pixels.data()));
+            cv::Mat mask;
+            const auto components=find_bright_caps(image,owner,mask);
+            ColourSector visible;
+            for(const auto& component:components)for(const auto& observed:component.owner){
+                visible.total+=observed.total;visible.area+=observed.area;
+            }
+            const double length=cv::norm(visible.total);
+            if(visible.area>=.15 && length>.25*visible.area && -d.dot(visible.total)/length>=.6) {
+                const auto& supports=principal[*a];
+                const auto even=score_vertical(observations[*a],d,0);
+                const auto odd=score_vertical(observations[*a],d,1);
+                result.horizon=VerifiedHorizon{std::atan2(-d[2],d[1])/rad,std::asin(std::clamp(d[0],-1.,1.))/rad,
+                    inclination_degrees(d),supports.candidates,even.headings+odd.headings,
+                    supports.nominal_on_same_segments,even.inliers+odd.inliers};
+                result.status="signed_vertical_verified";
+                direction_cue="daylight_in_both_originals_and_export";
+            } else result.status="signed_cue_not_confirmed_on_export";
+        }
+    }
+    std::ofstream out(directory/"packed-orientation.json");
+    out<<std::setprecision(17)<<"{\"status\":\""<<result.status<<"\",\"method\":\"split_heading_lines_and_source_daylight\","
+        "\"same_lines_fold_counts\":["<<counts[0]<<','<<counts[1]<<"],\"hypotheses\":[";
+    for(std::size_t i=0;i<nominal.size();++i){
+        if(i)out<<',';
+        out<<"{\"axis\":["<<nominal[i][0]<<','<<nominal[i][1]<<','<<nominal[i][2]<<"],\"same_lines\":["
+           <<same_lines[i][0]<<','<<same_lines[i][1]<<"],\"aligned_headings\":["
+           <<principal[i].headings[0]<<','<<principal[i].headings[1]<<"],\"directions\":\"packed-orientation-headings-"<<i<<".csv\"}";
+    }
+    out<<"],\"direction_cue\":\""<<direction_cue<<'"';
+    if(unsigned_axis)out<<",\"unsigned_axis\":["<<(*unsigned_axis)[0]<<','<<(*unsigned_axis)[1]<<','<<(*unsigned_axis)[2]<<']';
+    if(daylight)out<<",\"source_bright_area_sr\":["<<daylight->votes[0].area<<','<<daylight->votes[1].area
+                   <<"],\"source_exclusive_bright_area_sr\":["<<daylight->exclusive_area[0]<<','<<daylight->exclusive_area[1]<<']';
+    if(result.horizon)out<<",\"pitch\":"<<result.horizon->pitch<<",\"roll\":"<<result.horizon->roll;
+    out<<"}\n";
+    finish(out);
+    return result;
 }
 
 } // namespace panorama::fisheye_cli

@@ -1,4 +1,10 @@
 #include "fisheye_mixed_calibration.hpp"
+#include "fisheye_verification_error.hpp"
+#include "fisheye_gap/projection_retry.hpp"
+#include "bounded_lm.hpp"
+#ifdef PANORAMA_HAVE_PAIR_PROFILE
+#include "fisheye_gap/loop_fit.hpp"
+#endif
 #include "panorama/detail/fisheye_pair_fit.hpp"
 #include "panorama/detail/match_groups.hpp"
 #include "panorama/rotation_camera_bundle.hpp"
@@ -126,8 +132,10 @@ double angle(Vec a,Vec b) {
 class AngularFit final : public cv::LMSolver::Callback {
 public:
     AngularFit(std::span<const SeriesFrame> frames,std::span<const SeriesFitMatch> matches,
-               std::array<Optics,2> start,std::vector<AngularObservation> samples)
-       : frames_(frames),matches_(matches),start_(start),samples_(std::move(samples)) {
+               std::array<Optics,2> start,std::vector<AngularObservation> samples,
+               std::size_t* rejected_profiles)
+       : frames_(frames),matches_(matches),start_(start),samples_(std::move(samples)),
+         rejected_profiles_(rejected_profiles) {
         for (const auto &p:samples_) {
             used_.insert(p.first);
             used_.insert(p.second);
@@ -154,8 +162,17 @@ public:
             const auto size=double(std::min(frame.width,frame.height));
             const auto first=lenses.optical[g].focal*size*angular_domain;
             const FisheyeRadialProfile profile{angular_domain,{first,0.,first*lenses.bends[g],0.}};
-            lenses.sensors.emplace_back(frame,profile,
-                                         Point2d{size*lenses.centres[g].x,size*lenses.centres[g].y});
+            // The analytic derivative can be positive but round to zero when
+            // the actual sensor scales the polynomial. Its own validator is
+            // authoritative. Discard only that trial, never clamp its bend.
+            try {
+                lenses.sensors.emplace_back(frame,profile,
+                    Point2d{size*lenses.centres[g].x,size*lenses.centres[g].y});
+            } catch (const std::invalid_argument&) {
+                if (!rejected_profiles_) throw;
+                ++*rejected_profiles_;
+                return {};
+            }
         }
         return lenses;
     }
@@ -208,6 +225,7 @@ private:
     std::span<const SeriesFitMatch> matches_;
     std::array<Optics,2> start_;
     std::vector<AngularObservation> samples_;
+    std::size_t* rejected_profiles_;
     std::set<std::size_t> used_;
 };
 
@@ -319,7 +337,10 @@ PoseSet select_pose_seed(const MixedProfile &fit,std::span<const Pair> pairs,
 }
 
 std::array<Lens,2> estimate_optics(const fs::path &out,std::span<const SeriesFrame> frames,
-        std::span<const SeriesFitMatch> claims,std::span<const Pair> pairs,bool model_check) {
+        std::span<const SeriesFitMatch> claims,std::span<const Pair> pairs,bool model_check,
+        bool bounded_calibration,std::optional<std::array<Lens,2>>* angular_alternative=nullptr) {
+    std::size_t rejected_profiles=0;
+    auto* rejected=bounded_calibration?&rejected_profiles:nullptr;
     fs::create_directories(out);
     std::vector<SeriesFitMatch> fitting_claims;
     if(model_check)
@@ -363,7 +384,7 @@ std::array<Lens,2> estimate_optics(const fs::path &out,std::span<const SeriesFra
         }
     }
     const bool can_polish=!samples.empty();
-    const auto model=cv::makePtr<AngularFit>(frames,claims,std::array{shared,shared},std::move(samples));
+    const auto model=cv::makePtr<AngularFit>(frames,claims,std::array{shared,shared},std::move(samples),rejected);
     struct Proposal {
         double focal,bend;
     };
@@ -436,12 +457,97 @@ std::array<Lens,2> estimate_optics(const fs::path &out,std::span<const SeriesFra
         }
         consider(id,"refined",parameters);
     }
+    const auto as_lenses=[](const LensCalibration& calibration) {
+        std::array<Lens,2> result;
+        for (std::size_t i=0;i<result.size();++i)
+            result[i]={calibration.optical[i].focal,calibration.bends[i]/(angular_domain*angular_domain),
+                       calibration.centres[i],calibration.optical[i].family};
+        return result;
+    };
+    // A planar pixel homography is not a valid general description of
+    // rotational overlap between distorted fisheyes. If it found no usable
+    // training support, bootstrap the same angular fit from the consensus
+    // of each viable spherical seed instead. Held-out matches stay hidden.
+    if (angular_alternative && !can_polish) {
+        std::ofstream ray_log(out/"ray-seed-fit.csv");
+        ray_log<<"seed,views,links,training_inliers,checks,angular_before,angular_after,selected\n";
+        for (std::size_t id=0;id<seed_values.size();++id) {
+            const auto [focal,bend]=seed_values[id];
+            cv::Mat parameters=cv::Mat::zeros(8,1,CV_64F);
+            for (int group=0;group<2;++group) {
+                parameters.at<double>(4*group)=std::log(focal/shared.focal);
+                parameters.at<double>(4*group+1)=std::log1p(3.*bend);
+            }
+            const auto seed=model->decode(parameters);
+            if (!seed) continue;
+            const auto geometry=model_geometry(frames,claims,pairs,seed->sensors);
+            const auto initial_rank=rank(geometry,0.);
+            // A smaller seed component cannot establish a full-ring lens;
+            // it may contain an unrelated planar patch in the scene.
+            if (best && std::get<0>(initial_rank)<std::get<0>(*best)) continue;
+            std::vector<AngularObservation> observations;
+            for (std::size_t index=0;index<pairs.size();++index) {
+                const auto& p=pairs[index];
+                const auto& fit=geometry.fits[index];
+                if (!fit.rotation || !fit.support.accepted()) continue;
+                const auto inverse=transpose(*fit.rotation);
+                std::vector<std::size_t> inliers;
+                for (const auto match:p.training)
+                    if (detail::symmetric_fisheye_pair_error(*fit.rotation,inverse,claims[match].points,
+                            seed->sensors[p.from],seed->sensors[p.to])<=acceptance.inlier_threshold)
+                        inliers.push_back(match);
+                if (inliers.size()<acceptance.minimum_inliers) continue;
+                const auto pixel_scale=focal*.5*(std::min(frames[p.from].width,frames[p.from].height)+
+                                   std::min(frames[p.to].width,frames[p.to].height));
+                std::mt19937_64 random(acceptance.seed);
+                for (std::size_t i=0;i<1024;++i) {
+                    const auto a=random()%inliers.size(),b=random()%(inliers.size()-1);
+                    observations.push_back({inliers[a],inliers[b+(b>=a)],pixel_scale});
+                }
+            }
+            if (observations.empty()) continue;
+            const auto checks=observations.size();
+            const auto solver=cv::makePtr<AngularFit>(frames,claims,std::array{shared,shared},std::move(observations),rejected);
+            const auto initial=solver->residual(parameters);
+            if (!initial) continue;
+            const auto initial_loss=cv::norm(*initial,cv::NORM_L2SQR);
+            for (const double scale:{4.*acceptance.inlier_threshold,2.*acceptance.inlier_threshold,acceptance.inlier_threshold}) {
+                solver->loss_scale=scale;
+                const auto current=solver->residual(parameters);
+                if (!current) break;
+                auto proposal=parameters.clone();
+                cv::LMSolver::create(solver,35,1.e-7)->run(proposal);
+                const auto polished=solver->residual(proposal);
+                if (polished && cv::norm(*polished,cv::NORM_L2SQR)<cv::norm(*current,cv::NORM_L2SQR))
+                    parameters=std::move(proposal);
+            }
+            const auto decoded=solver->decode(parameters);
+            solver->loss_scale=acceptance.inlier_threshold;
+            const auto residual=solver->residual(parameters);
+            if (!decoded || !residual) continue;
+            const auto loss=cv::norm(*residual,cv::NORM_L2SQR);
+            auto candidate=model_geometry(frames,claims,pairs,decoded->sensors);
+            // Scores from different seed consensuses are not comparable by
+            // angular residual. Prefer only a stronger common pair graph.
+            const auto score=rank(candidate,0.);
+            const bool select=loss<initial_loss && (!best || score>*best);
+            ray_log<<id<<','<<std::get<0>(score)<<','<<std::get<1>(score)<<','<<std::get<2>(score)
+                   <<','<<checks<<','<<initial_loss<<','<<loss<<','<<select<<'\n';
+            if (select) {
+                best=score;
+                *angular_alternative=as_lenses(*decoded);
+            }
+        }
+    }
+    if (rejected_profiles) {
+        std::ofstream record(out/"rejected-profiles.csv");
+        record<<"invalid_angular_evaluations\n"<<rejected_profiles<<'\n';
+        record.close();
+        if (!record) throw std::runtime_error("Cannot record rejected angular profiles");
+    }
     if(!lens || !best || !std::get<1>(*best))
-        throw std::runtime_error("No supported source ray pairs for mixed calibration");
-    std::array<Lens,2> result;
-    for(std::size_t i=0;i<result.size();++i)
-        result[i]={lens->optical[i].focal,lens->bends[i]/(angular_domain*angular_domain),lens->centres[i],lens->optical[i].family};
-    return result;
+        throw GeometryNotVerified("No supported source ray pairs for mixed calibration");
+    return as_lenses(*lens);
 }
 
 struct CameraBundle {
@@ -451,18 +557,26 @@ struct CameraBundle {
     std::vector<Point2d> centres;
 };
 constexpr double domain=angular_domain;
-FisheyeSensor radial_sensor(SeriesFrame shape,const Lens &lens) {
-    return MixedOpticsCamera{shape,lens.focal,lens.bend,lens.shift,{}}.sensor();
+FisheyeSensor radial_sensor(SeriesFrame shape,const Lens &lens,FisheyeProjection projection) {
+    return MixedOpticsCamera{shape,lens.focal,lens.bend,lens.shift,{},projection}.sensor();
 }
+// Keep a sensor trial failure distinct from malformed input and unrelated
+// exceptions. Only the opt-in spatial restart handles this subtype.
+struct InvalidBundleOptics final : std::invalid_argument {
+    using std::invalid_argument::invalid_argument;
+};
+
 class LensBundle final : public cv::LMSolver::Callback {
 public:
     LensBundle(std::span<const SeriesFrame> frames,std::span<const SeriesFitMatch> claims,
                std::vector<std::size_t> training,std::array<Lens,2> optics,
                std::vector<std::optional<Homography>> poses,std::size_t reference,bool individual,
-               std::span<const Point2d> prior_centres = {})
+               std::span<const Point2d> prior_centres = {},
+               FisheyeProjection projection=FisheyeProjection::equidistant)
          : frames_(frames),claims_(claims),training_(std::move(training)),optics_(optics),
-           initial_(std::move(poses)),slots_(initial_.size(),-1),individual_(individual) {
-        count_=individual_?4:8;
+           initial_(std::move(poses)),slots_(initial_.size(),-1),individual_(individual),
+           projection_(projection),group_width_((individual?2:4)-(projection==FisheyeProjection::equisolid)) {
+        count_=2*group_width_;
         for (std::size_t i=0;i<frames.size();++i) {
             centres_.push_back(prior_centres.empty()?optics_[frames[i].width>frames[i].height].shift:prior_centres[i]);
             centre_slots_.push_back(individual_ && initial_[i]?count_:-1);
@@ -479,16 +593,23 @@ public:
         const auto x=values.getMat();
         CameraBundle current;
         for (int g=0;g<2;++g) {
-            const auto p=g*(individual_?2:4);
+            const auto p=g*group_width_;
             const auto focal=optics_[g].focal*std::exp(x.at<double>(p));
             if (!(focal>=.24 && focal<=1.2))return {};
-            const auto initial_curve=std::log1p(3.*optics_[g].bend*domain*domain);
-            const auto curve=std::expm1(initial_curve+x.at<double>(p+1))/(3.*domain*domain);
-            if (!std::isfinite(curve) || curve<=-1./(3.*domain*domain))return {};
+            double curve=0.;
+            // The ideal equal-area sensor has no polynomial bend. Omit
+            // this column entirely; a zero derivative makes LM singular.
+            if(projection_==FisheyeProjection::equidistant) {
+                const auto initial_curve=std::log1p(3.*optics_[g].bend*domain*domain);
+                curve=std::expm1(initial_curve+x.at<double>(p+1))/(3.*domain*domain);
+                if (!std::isfinite(curve) || curve<=-1./(3.*domain*domain))return {};
+            }
             current.lenses[g]={focal,curve,optics_[g].shift,optics_[g].family};
-            if (!individual_)
-                current.lenses[g].shift={shifted_coordinate(optics_[g].shift.x,x.at<double>(p+2)),
-                                         shifted_coordinate(optics_[g].shift.y,x.at<double>(p+3))};
+            if (!individual_) {
+                const auto centre=p+group_width_-2;
+                current.lenses[g].shift={shifted_coordinate(optics_[g].shift.x,x.at<double>(centre)),
+                                         shifted_coordinate(optics_[g].shift.y,x.at<double>(centre+1))};
+            }
         }
         for (std::size_t i=0;i<frames_.size();++i) {
             const auto shape=frames_[i];
@@ -498,7 +619,11 @@ public:
                 lens.shift={shifted_coordinate(lens.shift.x,x.at<double>(slot)),
                             shifted_coordinate(lens.shift.y,x.at<double>(slot+1))};
             current.centres.push_back(lens.shift);
-            current.sensors.push_back(radial_sensor(shape,lens));
+            try {
+                current.sensors.push_back(radial_sensor(shape,lens,projection_));
+            } catch (const std::invalid_argument& error) {
+                throw InvalidBundleOptics(error.what());
+            }
             const auto base=initial_[i].value_or(identity_homography);
             if (const auto slot=slots_[i];slot>=0) {
                 cv::Matx33d update;
@@ -572,6 +697,8 @@ private:
     std::vector<Point2d> centres_;
     std::vector<int> centre_slots_;
     bool individual_;
+    FisheyeProjection projection_;
+    int group_width_;
     int count_=0;
 };
 
@@ -607,7 +734,8 @@ bool supported_group(const Pair &pair,std::span<const std::size_t> inliers,
 
 CameraBundle renew_pair_support(CameraBundle best,std::span<const SeriesFrame> frames,
                     std::span<const SeriesFitMatch> claims,std::span<const Pair> pairs,
-                    const PoseSet &located,std::size_t reference,const fs::path &out,bool individual) {
+                    const PoseSet &located,std::size_t reference,const fs::path &out,bool individual,
+                    FisheyeProjection projection) {
     std::ofstream ledger(out/"renewal-pairs.csv");
     ledger<<"pass,from,to,prior_count,prior_supported,local_count,local_supported,fit_count,fit_supported\n";
     for(std::size_t pass=0;pass<3;++pass) {
@@ -638,7 +766,7 @@ CameraBundle renew_pair_support(CameraBundle best,std::span<const SeriesFrame> f
         if(proposed.empty())break;
         auto seed=located;
         for(std::size_t i=0;i<seed.size();++i)if(seed[i])seed[i]=best.poses[i];
-        auto solver=cv::makePtr<LensBundle>(frames,claims,std::move(proposed),best.lenses,seed,reference,individual,best.centres);
+        auto solver=cv::makePtr<LensBundle>(frames,claims,std::move(proposed),best.lenses,seed,reference,individual,best.centres,projection);
         auto parameters=solver->start();
         cv::LMSolver::create(solver,70,1.e-7)->run(parameters);
         const auto updated=solver->decode(parameters);
@@ -665,11 +793,13 @@ struct VerifiedBundle {
     std::vector<MixedOpticsCamera> cameras;
     std::vector<FisheyePairEvidence> support;
     std::size_t reference=0;
+    bool solver_aborted=false;
+    bool solver_converged=false;
 };
 
 VerifiedBundle verify_bundle(const fs::path &out,const CameraBundle &bundle,std::span<const SeriesFrame> frames,
         std::span<const SeriesFitMatch> claims,std::span<const Pair> pairs,const PoseSet &initial,std::size_t reference,
-        FisheyeProjection projection=FisheyeProjection::equidistant) {
+        FisheyeProjection projection=FisheyeProjection::equidistant,bool recover_disconnected_reference=false) {
     detail::DisjointSets checks(frames.size());
     VerifiedBundle verified;
     verified.reference=reference;
@@ -703,17 +833,45 @@ VerifiedBundle verify_bundle(const fs::path &out,const CameraBundle &bundle,std:
         edges<<pair.from<<','<<pair.to<<','<<entry.held_out<<','<<inliers.size()<<','
              <<check.first_hull_fraction<<','<<check.second_hull_fraction<<','<<check.status<<'\n';
     }
+    // The training gauge may lose its edges on independent verification.
+    // Keep its component if it still has a verified pair. Otherwise use
+    // the largest already verified component without refitting any pose.
+    const auto reference_root=checks.root(reference);
+    auto selected_root=reference_root;
+    if (recover_disconnected_reference) {
+        std::vector<std::size_t> members(frames.size());
+        for (std::size_t i=0;i<frames.size();++i)
+            if (initial[i]) ++members[checks.root(i)];
+        if (members[reference_root]<2) {
+            for (std::size_t i=0;i<frames.size();++i) {
+                if (!initial[i]) continue;
+                const auto root=checks.root(i);
+                if (members[root]>members[selected_root]) selected_root=root;
+            }
+        }
+        if (selected_root!=reference_root) {
+            std::ofstream group(out/"verified-component.csv");
+            group<<"sensor,training_reference,selected,verified_component_size\n";
+            for (std::size_t i=0;i<frames.size();++i) {
+                const auto root=checks.root(i);
+                group<<i<<','<<(i==reference)<<','<<(initial[i] && root==selected_root)<<','<<members[root]<<'\n';
+            }
+            group.close();
+            if (!group) throw std::runtime_error("Could not save checked camera component");
+        }
+    }
     cameras<<"sensor,work_width,work_height,projection,focal,cubic_coefficient_per_rad2,shift_x,shift_y,located,r00,r01,r02,r10,r11,r12,r20,r21,r22\n"
            <<std::setprecision(17);
     for(std::size_t i=0;i<frames.size();++i) {
         const auto shape=frames[i];
         const auto &lens=bundle.lenses[shape.width>shape.height];
-        const bool connected=initial[i] && checks.root(i)==checks.root(reference);
+        const bool connected=initial[i] && checks.root(i)==selected_root;
         const auto &shift=bundle.centres[i];
         verified.cameras.push_back({shape,lens.focal,lens.bend,shift,
             connected ? std::optional(bundle.poses[i]):std::nullopt,projection});
         cameras<<i<<','<<shape.width<<','<<shape.height
-               <<(projection==FisheyeProjection::rectilinear?",rectilinear,":",equidistant,")
+               <<(projection==FisheyeProjection::rectilinear?",rectilinear,":
+                 projection==FisheyeProjection::equisolid?",equisolid,":",equidistant,")
                <<lens.focal<<','<<lens.bend<<','
                <<shift.x<<','<<shift.y<<','<<connected;
         for(const auto q:bundle.poses[i])cameras<<','<<q;
@@ -726,11 +884,52 @@ VerifiedBundle verify_bundle(const fs::path &out,const CameraBundle &bundle,std:
     return verified;
 }
 
+void write_unlocated_pairs(const fs::path &out,std::span<const Pair> pairs,
+                           std::span<const detail::FisheyePairFit> seeds,const VerifiedBundle &verified) {
+    if (std::ranges::all_of(verified.cameras,[](const auto &camera){return camera.optical_to_reference.has_value();}))
+        return;
+
+    std::ofstream ledger(out/"unlocated-pairs.csv");
+    ledger<<std::setprecision(17)
+          <<"from,to,from_located,to_located,training_claims,seed_inliers,seed_first_hull,seed_second_hull,"
+            "seed_status,heldout_claims,heldout_inliers,heldout_status\n";
+    const auto key=[](const Pair &p){return std::pair{p.from,p.to};};
+    const auto checked_key=[](const FisheyePairEvidence &p){return std::pair{p.first,p.second};};
+    for (std::size_t a=0;a<verified.cameras.size();++a)
+        for (std::size_t b=a+1;b<verified.cameras.size();++b) {
+            const auto first=verified.cameras[a].optical_to_reference.has_value();
+            const auto second=verified.cameras[b].optical_to_reference.has_value();
+            if (first && second) continue;
+
+            ledger<<a<<','<<b<<','<<first<<','<<second<<',';
+            const auto slots=std::pair{a,b};
+            const auto pair=std::ranges::lower_bound(pairs,slots,{},key);
+            if (pair==pairs.end() || key(*pair)!=slots) {
+                ledger<<"0,0,-1,-1,no_feature_claims,0,-1,not_measured\n";
+                continue;
+            }
+            const auto &seed=seeds[std::size_t(pair-pairs.begin())];
+            const auto heldout=std::ranges::lower_bound(verified.support,slots,{},checked_key);
+            ledger<<pair->training.size()<<','<<seed.count<<','<<seed.support.first_hull_fraction<<','
+                  <<seed.support.second_hull_fraction<<','<<seed.support.status<<','<<pair->validation.size()<<',';
+            if (heldout==verified.support.end() || checked_key(*heldout)!=slots)
+                ledger<<"-1,not_measured\n";
+            else
+                ledger<<heldout->global_holdout_inliers<<','
+                      <<(heldout->global_holdout_supported?"supported":"refused")<<'\n';
+        }
+    ledger.close();
+    if (!ledger) throw std::runtime_error("Could not save unlocated radial camera pairs");
+}
+
 VerifiedBundle fit_bundle(const fs::path &out,std::span<const SeriesFrame> frames,
-        std::span<const SeriesFitMatch> claims,std::span<const Pair> pairs,std::array<Lens,2> optics,bool individual) {
+        std::span<const SeriesFitMatch> claims,std::span<const Pair> pairs,std::array<Lens,2> optics,bool individual,
+        bool record_unlocated_pairs=false,bool recover_disconnected_reference=false,
+        vendor::opencv_lm::SolveResult* retry=nullptr,
+        FisheyeProjection projection=FisheyeProjection::equidistant) {
     fs::create_directories(out);
     MixedProfile fit{};
-    for (const auto &frame:frames)fit.sensors.push_back(radial_sensor(frame,optics[frame.width>frame.height]));
+    for (const auto &frame:frames)fit.sensors.push_back(radial_sensor(frame,optics[frame.width>frame.height],projection));
     fit.fit=model_geometry(frames,claims,pairs,fit.sensors);
     std::vector<std::size_t> training;
     std::vector<std::uint8_t> coherent(claims.size());
@@ -757,23 +956,37 @@ VerifiedBundle fit_bundle(const fs::path &out,std::span<const SeriesFrame> frame
     seeds.close();
     for (std::size_t i=0;i<claims.size();++i)
         if (coherent[i] && poses[claims[i].source] && poses[claims[i].target])training.push_back(i);
-    if (training.empty())throw std::runtime_error("No training pairs");
-    auto objective=cv::makePtr<LensBundle>(frames,claims,std::move(training),optics,poses,fit.fit.reference,individual);
+    if (training.empty())throw GeometryNotVerified("No training pairs");
+    auto objective=cv::makePtr<LensBundle>(frames,claims,std::move(training),optics,poses,fit.fit.reference,individual,
+                                            std::span<const Point2d>{},projection);
     auto parameters=objective->start();
     const auto start=objective->residual(parameters);
     if(!start)throw std::runtime_error("Invalid mixed calibration seed");
     const auto before=cv::norm(*start,cv::NORM_L2SQR);
     auto trial=parameters.clone();
-    const auto steps=cv::LMSolver::create(objective,100,1.e-7)->run(trial);
+    int steps;
+    if (retry) {
+        *retry=vendor::opencv_lm::retryBounded(*objective,trial,100,1.e-7);
+        steps=retry->iterations;
+    } else {
+        steps=cv::LMSolver::create(objective,100,1.e-7)->run(trial);
+    }
     const auto residual=objective->residual(trial);
     const auto after=residual ? cv::norm(*residual,cv::NORM_L2SQR):no_error;
+    if (retry && (!retry->converged || !retry->rejectedDomainSteps || !(after<before)))
+        throw GeometryNotVerified("No converged domain retry with a lower training loss");
     if(after<=before)parameters=std::move(trial);
     std::ofstream history(out/"calibration.csv");
     history<<"iterations,loss_before,loss_after\n"<<steps<<','<<before<<','<<after<<'\n';
     const auto bundle=objective->decode(parameters);
     if(!bundle)throw std::runtime_error("Invalid final mixed optical model");
-    const auto renewed=renew_pair_support(*bundle,frames,claims,pairs,poses,fit.fit.reference,out,individual);
-    return verify_bundle(out,renewed,frames,claims,pairs,poses,fit.fit.reference);
+    const auto renewed=renew_pair_support(*bundle,frames,claims,pairs,poses,fit.fit.reference,out,individual,projection);
+    auto verified=verify_bundle(out,renewed,frames,claims,pairs,poses,fit.fit.reference,
+                                projection,recover_disconnected_reference);
+    verified.solver_aborted=steps==-1;
+    verified.solver_converged=steps>0 && after<=before;
+    if (record_unlocated_pairs) write_unlocated_pairs(out,pairs,fit.fit.fits,verified);
+    return verified;
 }
 
 std::optional<VerifiedBundle> fit_pinhole(const fs::path &out,std::span<const SeriesFrame> frames,
@@ -813,6 +1026,51 @@ bool retains_cameras(const VerifiedBundle &radial,const VerifiedBundle &pinhole)
             return false;
     return true;
 }
+// Neither candidate generation nor the objective reads final holdouts. Test the
+// candidate once on the same held groups and keep the original on any loss.
+bool compare_alternative(const fs::path& evidence,const fs::path& diagnostics,
+                         VerifiedBundle& fitted,VerifiedBundle& candidate,
+                         const vendor::opencv_lm::SolveResult* retry=nullptr) {
+    const auto proof=compare_fisheye_centre_models(fitted.support,candidate.support);
+    bool supported_pairs_preserved=true;
+    std::size_t extra_inliers=0;
+    for (const auto& pair:fitted.support) {
+        if (!pair.global_holdout_supported) continue;
+        const auto checked=std::ranges::find_if(candidate.support,[&](const auto& other) {
+            return pair.first==other.first && pair.second==other.second;
+        });
+        if (checked==candidate.support.end() || checked->held_out!=pair.held_out ||
+            !checked->global_holdout_supported || checked->global_holdout_inliers<pair.global_holdout_inliers) {
+            supported_pairs_preserved=false;
+            break;
+        }
+        extra_inliers+=checked->global_holdout_inliers-pair.global_holdout_inliers;
+    }
+    const bool improved=!proof.lost && supported_pairs_preserved && retains_cameras(fitted,candidate) &&
+                        (proof.added || extra_inliers);
+    std::ofstream record(diagnostics/"decision.json");
+    record<<"{\"selected\":"<<std::boolalpha<<improved<<",\"added_verified_pairs\":"<<proof.added
+          <<",\"lost_verified_pairs\":"<<proof.lost
+          <<",\"extra_inliers_on_retained_pairs\":"<<extra_inliers;
+    if(retry) record<<",\"legacy_return\":-1,\"steps\":"<<retry->iterations
+                    <<",\"rejected_domain_steps\":"<<retry->rejectedDomainSteps;
+    record<<"}\n";
+    record.close();
+    if (!record) throw std::runtime_error("Could not save alternative optics decision");
+    if (improved) {
+        const auto base=diagnostics/"baseline";
+        fs::rename(evidence/"calibration",base);
+        try {
+            fs::rename(diagnostics/"candidate",evidence/"calibration");
+        } catch (...) {
+            fs::rename(base,evidence/"calibration");
+            throw;
+        }
+        fitted=std::move(candidate);
+    }
+    return improved;
+}
+
 std::vector<MixedOpticsCamera> refine_selected_pinhole(const fs::path &out,
         std::span<const SeriesFrame> frames,std::span<const SeriesFitMatch> claims,std::span<const Pair> pairs,
         const VerifiedBundle &baseline) {
@@ -883,8 +1141,13 @@ std::vector<MixedOpticsCamera> refine_selected_pinhole(const fs::path &out,
 
 FisheyeSensor MixedOpticsCamera::sensor() const {
     const auto side=double(std::min(working.width,working.height));
+    if(projection==FisheyeProjection::equisolid) {
+        if(cubic!=0. || quintic!=0.)throw std::invalid_argument("Equal-area retry requires an ideal sensor");
+        return FisheyeSensor(working,side*focal,projection,0.,{centre.x*side,centre.y*side});
+    }
     if(projection==FisheyeProjection::rectilinear)
         return FisheyeSensor(working,side*focal,projection);
+    if(quintic!=0.)return FisheyeSensor::calibrated_equidistant(working,side*focal,{centre.x*side,centre.y*side},cubic,quintic);
     const auto first=side*focal*angular_domain;
     return FisheyeSensor(working,FisheyeRadialProfile{angular_domain,
         {first,0.,first*cubic*angular_domain*angular_domain,0.}},
@@ -892,11 +1155,20 @@ FisheyeSensor MixedOpticsCamera::sensor() const {
 }
 
 MixedCalibration calibrate_mixed_fisheye(const fs::path &evidence,
-        std::span<const SeriesFrame> frames,std::span<const SeriesFitMatch> observations,bool consider_rectilinear) {
+        std::span<const SeriesFrame> frames,std::span<const SeriesFitMatch> observations,bool consider_rectilinear,
+        bool record_unlocated_pairs,bool recover_disconnected_reference) {
+    return calibrate_mixed_fisheye(evidence,frames,observations,consider_rectilinear,
+                                   record_unlocated_pairs,recover_disconnected_reference,false);
+}
+
+MixedCalibration calibrate_mixed_fisheye(const fs::path &evidence,
+        std::span<const SeriesFrame> frames,std::span<const SeriesFitMatch> observations,bool consider_rectilinear,
+        bool record_unlocated_pairs,bool recover_disconnected_reference,bool try_angular_optics,
+        bool bounded_calibration) {
     if(frames.size()<2 || observations.empty())
-        throw std::runtime_error("Mixed calibration requires overlapping JPEGs with matched features");
+        throw GeometryNotVerified("Mixed calibration requires overlapping JPEGs with matched features");
     const auto partition=partition_matches(observations);
-    const auto screen=estimate_optics(evidence/"model-check"/"optics",frames,observations,partition.model_check,true);
+    const auto screen=estimate_optics(evidence/"model-check"/"optics",frames,observations,partition.model_check,true,bounded_calibration);
     const auto shared=fit_bundle(evidence/"model-check"/"shared",frames,observations,partition.model_check,screen,false);
     const auto individual=fit_bundle(evidence/"model-check"/"individual",frames,observations,partition.model_check,screen,true);
     const auto choice=compare_fisheye_centre_models(shared.support,individual.support);
@@ -905,8 +1177,46 @@ MixedCalibration calibrate_mixed_fisheye(const fs::path &evidence,
             <<choice.retained<<",\"added\":"<<choice.added<<",\"lost\":"<<choice.lost<<"}\n";
     decision.close();
     if(!decision)throw std::runtime_error("Could not save mixed optical model decision");
-    const auto optics=estimate_optics(evidence/"optics",frames,observations,partition.final_fit,false);
-    auto fitted=fit_bundle(evidence/"calibration",frames,observations,partition.final_fit,optics,choice.use_individual_centres());
+    std::optional<std::array<Lens,2>> angular_optics;
+    const auto optics=estimate_optics(evidence/"optics",frames,observations,partition.final_fit,false,
+                                      bounded_calibration,try_angular_optics?&angular_optics:nullptr);
+    auto fitted=fit_bundle(evidence/"calibration",frames,observations,partition.final_fit,optics,
+                           choice.use_individual_centres(),record_unlocated_pairs,recover_disconnected_reference);
+    const auto* selected_optics=&optics;
+    if (angular_optics) {
+        const auto diagnostics=evidence/"angular-optics";
+        const auto alternate=diagnostics/"candidate";
+        std::optional<VerifiedBundle> alternative;
+        try {
+            alternative=fit_bundle(alternate,frames,observations,partition.final_fit,*angular_optics,
+                                   choice.use_individual_centres(),record_unlocated_pairs,recover_disconnected_reference);
+        } catch (const GeometryNotVerified& error) {
+            fs::create_directories(diagnostics);
+            std::ofstream rejected(diagnostics/"rejected.txt");
+            rejected<<error.what()<<'\n';
+            if (!rejected) throw std::runtime_error("Could not save angular optics failure");
+        }
+        if (alternative) {
+            if (compare_alternative(evidence,diagnostics,fitted,*alternative))
+                selected_optics=&*angular_optics;
+        }
+    }
+    if (bounded_calibration && fitted.solver_aborted) {
+        const auto diagnostics=evidence/"bounded-calibration";
+        vendor::opencv_lm::SolveResult retry;
+        try {
+            auto candidate=fit_bundle(diagnostics/"candidate",frames,observations,partition.final_fit,
+                                      *selected_optics,choice.use_individual_centres(),record_unlocated_pairs,
+                                      recover_disconnected_reference,&retry);
+            compare_alternative(evidence,diagnostics,fitted,candidate,&retry);
+        } catch (const GeometryNotVerified& error) {
+            fs::create_directories(diagnostics);
+            std::ofstream rejected(diagnostics/"rejected.txt");
+            rejected<<error.what()<<"\n";
+            rejected.close();
+            if (!rejected) throw std::runtime_error("Cannot record bounded calibration failure");
+        }
+    }
     if(consider_rectilinear) {
         const auto &radial=choice.use_individual_centres()?individual:shared;
         const auto pinhole=fit_pinhole(evidence/"model-check"/"pinhole",frames,observations,partition.model_check);
@@ -1139,10 +1449,13 @@ std::vector<MixedOpticsCamera> extend_mixed_calibration(const fs::path &evidence
     return candidate;
 }
 
+#include "fisheye_gap/projection_fit.inc"
+
 std::vector<MixedOpticsCamera> rebase_mixed_calibration(const fs::path &evidence,
         std::span<const SeriesFrame> frames,std::span<const MixedOpticsCamera> baseline,
         std::span<const SeriesFitMatch> primary_matches,std::span<const SeriesFitMatch> spatial_matches,
-        bool consider_rectilinear) {
+        bool consider_rectilinear,bool bounded_calibration,
+        std::span<const MixedOpticsCamera> shared_seed) {
     if(baseline.size()!=frames.size() || primary_matches.empty() || spatial_matches.empty())return {};
     const auto primary=partition_matches(primary_matches);
     std::vector<FisheyeSensor> original;
@@ -1190,7 +1503,64 @@ std::vector<MixedOpticsCamera> rebase_mixed_calibration(const fs::path &evidence
     split.close();
     if(!split)throw std::runtime_error("Could not record separation of camera audit from fitting");
 
-    auto alternative=calibrate_mixed_fisheye(evidence/"proposed",frames,fitting,consider_rectilinear);
+    MixedCalibration alternative{};
+    bool restarted=!shared_seed.empty();
+    if (!restarted) {
+        try {
+            alternative=calibrate_mixed_fisheye(evidence/"proposed",frames,fitting,consider_rectilinear);
+        } catch (const InvalidBundleOptics&) {
+            if (!bounded_calibration || consider_rectilinear) throw;
+            restarted=true;
+        }
+    }
+    if (restarted) {
+        if (!bounded_calibration || consider_rectilinear) return {};
+        const auto restart=evidence/"domain-restart";
+        fs::create_directories(restart);
+        const auto parts=partition_matches(fitting);
+        const auto complete=[](const VerifiedBundle& model){
+            return model.solver_converged && std::ranges::all_of(model.cameras,[](const auto& c){
+                return c.optical_to_reference.has_value();
+            });
+        };
+        std::array<Lens,2> initial{};
+        if (shared_seed.empty()) {
+            // Recover from an invalid trial using a fresh estimate from the
+            // inner split, not clipped parameters or withheld observations.
+            initial=estimate_optics(restart/"optics",frames,fitting,parts.model_check,true,true);
+            const auto screened=fit_bundle(restart/"screen",frames,fitting,parts.model_check,initial,false);
+            if (!complete(screened)) return {};
+            for (const auto& camera:screened.cameras) {
+                const bool landscape=camera.working.width>camera.working.height;
+                initial[landscape]={camera.focal,camera.cubic,camera.centre,camera.projection};
+            }
+        } else {
+            // A fully connected shared fit improved geometry but failed
+            // colour checks. Use its intrinsics only, never its rendering.
+            // Do not collapse distinct centres back into one by averaging.
+            if (shared_seed.size()!=frames.size()) return {};
+            // LensBundle validates both parameter groups, even when only
+            // portrait or only landscape photographs remain.
+            initial=estimate_optics(restart/"optics",frames,fitting,parts.model_check,true,true);
+            std::array<bool,2> assigned{};
+            for (const auto& camera:shared_seed) {
+                if (!camera.optical_to_reference || camera.projection!=FisheyeProjection::equidistant ||
+                    camera.quintic!=0.) return {};
+                const bool landscape=camera.working.width>camera.working.height;
+                auto& lens=initial[landscape];
+                if (assigned[landscape] && (lens.focal!=camera.focal || lens.bend!=camera.cubic ||
+                    lens.shift.x!=camera.centre.x || lens.shift.y!=camera.centre.y)) return {};
+                lens={camera.focal,camera.cubic,camera.centre,camera.projection};
+                assigned[landscape]=true;
+            }
+        }
+        // Keep a common lens per orientation, with independent centres.
+        // The original groups must still pass every holdout check below.
+        auto refit=fit_bundle(restart/"calibration",frames,fitting,parts.final_fit,initial,true,true,true);
+        if (!complete(refit)) return {};
+        alternative.cameras=std::move(refit.cameras);
+        alternative.individual_centres=true;
+    }
     RotationMatrix gauge_sum=RotationMatrix::zeros();
     std::size_t anchors=0;
     std::vector<FisheyeSensor> calibrated;
@@ -1243,7 +1613,15 @@ std::vector<MixedOpticsCamera> rebase_mixed_calibration(const fs::path &evidence
     for(auto &camera:alternative.cameras)
         if(camera.optical_to_reference)
             camera.optical_to_reference=pose_array(gauge*RotationMatrix(camera.optical_to_reference->data()));
+    if (restarted) {
+        // verify_bundle records pre-gauge poses. Record exactly what the
+        // renderer will receive, separately from the rejected initial fit.
+        write_render_poses(evidence/"domain-restart"/"render-cameras.csv",alternative.cameras);
+    }
     return alternative.cameras;
 }
 
+#ifdef PANORAMA_HAVE_PAIR_PROFILE
+#include "fisheye_gap/loop_fit.inc"
+#endif
 } // namespace panorama::fisheye_cli

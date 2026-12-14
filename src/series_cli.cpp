@@ -818,9 +818,15 @@ int panorama::run_align_series(std::span<const std::string_view> args, std::ostr
             attempts.flush();
             if (!attempts)
                 throw std::runtime_error("Cannot write native feature attempts");
-            if (native->audit.processing_completed)
+            if (native->audit.processing_completed) {
                 write_native_image_geometry(target / "native-geometry", images, native->audit.original_poses,
                                             native->audit, native_config.audit);
+                if (!native->audit.image_alignment_supported) {
+                    const auto regions=target/"native-geometry/failure-regions.csv";
+                    write_native_failure_regions(regions,native->audit);
+                    out<<"Native RGB failure regions: "<<regions<<'\n';
+                }
+            }
             if ((native->global_guard || native->mesh_guard) && native->baseline_audit.processing_completed)
                 write_native_image_geometry(target / "native-global-baseline", images,
                                             native->baseline_audit.original_poses, native->baseline_audit,

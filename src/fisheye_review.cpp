@@ -1,4 +1,5 @@
 #include "fisheye_commands.hpp"
+#include "fisheye_mixed_calibration.hpp"
 #include "panorama/quality.hpp"
 #include "panorama/codecs.hpp"
 #include "panorama/detail/match_groups.hpp"
@@ -48,6 +49,60 @@ RgbImage read_bound(const BoundPhoto &source) {
         rgb8_fingerprint(image,maximum_resampling_source_pixels) != source.fingerprint)
         throw std::runtime_error("Original changed after fisheye match preparation");
     return image;
+}
+// Only add proposals; the ordinary rotation fitter still determines the lens, poses and held-out support.
+std::vector<SeriesFitMatch> add_spatial_sift_claims(std::span<const BoundPhoto> input,
+                                                   std::span<const SeriesFitMatch> baseline) {
+    constexpr std::size_t maximum_observations=4096;
+    if (baseline.size()>=maximum_observations)
+        return {};
+    std::vector<RgbImage> detailed;
+    std::vector<Homography> to_original;
+    detailed.reserve(input.size());
+    to_original.reserve(input.size());
+    for (const auto &source:input) {
+        auto prepared=prepare_working_rgb(read_bound(source),4'000'000);
+        to_original.push_back(*invert_homography(prepared.original_to_working));
+        detailed.push_back(std::move(prepared.image));
+    }
+    auto proposed=panorama::fisheye_cli::match_opencv_sift_spatial(detailed);
+    std::vector<SeriesFitMatch> combined(baseline.begin(),baseline.end());
+    const auto near=[](Point2d a,Point2d b) {return std::hypot(a.x-b.x,a.y-b.y)<=3.;};
+    for (auto &candidate:proposed) {
+        const auto map=[&](std::size_t sensor,Point2d point) {
+            const auto native=project(to_original[sensor],point);
+            return native?project(input[sensor].to_work,*native):std::nullopt;
+        };
+        const auto a=map(candidate.source,candidate.points.left),b=map(candidate.target,candidate.points.right);
+        if (!a || !b || std::ranges::any_of(combined,[&](const auto &other) {
+                return candidate.source==other.source && candidate.target==other.target &&
+                    near(*a,other.points.left) && near(*b,other.points.right);
+            })) continue;
+        if (combined.size()==maximum_observations)
+            return {};
+        candidate.points={*a,*b};
+        combined.push_back(candidate);
+    }
+    return combined;
+}
+bool recover_spatial_sift_graph(std::span<const BoundPhoto> input,std::span<const SeriesFrame> frames,
+                               std::span<const SeriesFitMatch> claims,std::vector<SeriesFitMatch> &augmented,
+                               FisheyeRotationReview &fit) {
+    augmented=add_spatial_sift_claims(input,claims);
+    if (augmented.size()<=claims.size())
+        return false;
+    auto candidate=review_fisheye_rotations(frames,augmented);
+    const auto keeps_verified_edges=std::ranges::all_of(fit.pairs,[&](const auto &pair) {
+        return !pair.global_holdout_supported || std::ranges::any_of(candidate.pairs,[&](const auto &after) {
+            return pair.first==after.first && pair.second==after.second && after.global_holdout_supported;
+        });
+    });
+    const bool accepted=candidate.heldout_graph_connected && keeps_verified_edges;
+    std::cout << "Spatial SIFT recovery: " << (accepted?"candidate verified by held-out descriptors":"rejected")
+              << ", " << claims.size() << " -> " << augmented.size() << " proposals" << std::endl;
+    if (accepted)
+        fit=std::move(candidate);
+    return accepted;
 }
 Direction3d rotate(const Homography &m,Direction3d p) {
     return {m[0]*p.x+m[1]*p.y+m[2]*p.z,m[3]*p.x+m[4]*p.y+m[5]*p.z,m[6]*p.x+m[7]*p.y+m[8]*p.z};
@@ -2132,6 +2187,7 @@ struct FisheyeReviewOptions {
     bool bearing_profile=false;
     bool full_bearing_review=false;
     DualCentreReview dual_optical_centres=DualCentreReview::none;
+    bool recover_spatial_sift=false;
 };
 void run_fisheye_review(const fs::path &out,std::span<const BoundPhoto> input,std::span<const RgbImage> work,
                         std::span<const SeriesFitMatch> claims,std::span<const SeriesFitMatch> extra,
@@ -2389,7 +2445,7 @@ int panorama::fisheye_cli::review(int argc,char **argv,bool require_distinct_ori
     DualCentreReview dual_optical_centres=DualCentreReview::none;
     std::size_t sphere_width=default_sphere_width;
     bool report_input_quality=false,relative_aperture=false,rectilinear=false,search_relative_rim=false;
-    bool rotation_bundle=false;
+    bool rotation_bundle=false,recover_spatial_sift=false;
     bool rectangular_insets=false,rectangular_regions=false;
     std::optional<fs::path> extra_file,device_reference;
     int first_image = 2;
@@ -2462,6 +2518,8 @@ int panorama::fisheye_cli::review(int argc,char **argv,bool require_distinct_ori
         }
         else if (option=="--rotation-bundle")
             rotation_bundle=true;
+        else if (option=="--recover-spatial-sift")
+            recover_spatial_sift=true;
         else if (option=="--rectangular-insets")
             rectangular_insets=true;
         else if (option=="--rectangular-regions")
@@ -2570,7 +2628,7 @@ int panorama::fisheye_cli::review(int argc,char **argv,bool require_distinct_ori
                         refine_centre,floor_gap,radial_colour,isolate_view,refine_shape,rim_cells,refine_profile,
                         sphere_width,relative_aperture,rectilinear,search_relative_rim,std::move(device_aperture),
                         rectangular_insets,aperture_pairs,rotation_bundle,rectangular_regions,bearing_profile,full_bearing_review,
-                        dual_optical_centres});
+                        dual_optical_centres,recover_spatial_sift});
     return 0;
 } catch (const std::exception &e) {
     std::cerr << "panorama_fisheye_review: " << e.what() << '\n';
@@ -2602,11 +2660,17 @@ void run_fisheye_review(const fs::path &out,std::span<const BoundPhoto> input,st
     const auto &[remeasure,attach_planes,measure_apertures,compose_seams,
                 refine_centre,floor_gap,radial_colour,isolate_view,refine_shape,rim_cells,refine_profile,
                 sphere_width,relative_aperture,rectilinear,search_relative_rim,device_aperture,rectangular_insets,
-                aperture_pairs,rotation_bundle,rectangular_regions,bearing_profile,full_bearing_review,dual_optical_centres] = options;
+                aperture_pairs,rotation_bundle,rectangular_regions,bearing_profile,full_bearing_review,dual_optical_centres,
+                recover_spatial_sift] = options;
     std::vector<SeriesFrame> frames;
     for (const auto &frame : input)
         frames.push_back(frame.work);
-    const auto fit = frozen_fit ? *frozen_fit : review_fisheye_rotations(frames,claims,rectilinear,rotation_bundle);
+    auto fit = frozen_fit ? *frozen_fit : review_fisheye_rotations(frames,claims,rectilinear,rotation_bundle);
+    std::vector<SeriesFitMatch> recovered_claims;
+    const bool recovered=recover_spatial_sift && !frozen_fit && !rectilinear && !fit.training_graph_connected &&
+        input.size()<=default_fisheye_source_limit && recover_spatial_sift_graph(input,frames,claims,recovered_claims,fit);
+    if (recovered)
+        claims=recovered_claims;
     if (!frozen_fit && (!fit.training_graph_connected || !fit.heldout_graph_connected))
         write_insufficient_overlap(out,fit);
     if (!frozen_fit && input.size()>preferred_spherical_sources) {
@@ -2713,6 +2777,8 @@ void run_fisheye_review(const fs::path &out,std::span<const BoundPhoto> input,st
             << ",\"native_trials\":" << tested << ",\"native_rgb_pass\":" << passed
             << ",\"nominal_spherical_centres\":" << nominal
             << ",\"spherical_grid_centres\":524288,\"panorama_permitted\":false";
+    if (recovered)
+        summary<<",\"spatial_sift_recovery\":true";
     if (const auto &bundle=fit.bundle)
         summary << ",\"rotation_bundle\":{\"status\":\"" << bundle->status
                 << "\",\"adopted\":" << bundle->adopted << ",\"training\":" << bundle->training
@@ -2818,6 +2884,7 @@ void run_fisheye_review(const fs::path &out,std::span<const BoundPhoto> input,st
     };
     options.isolate_view = false;
     options.full_bearing_review = false;
+    options.recover_spatial_sift = false;
     run_fisheye_review(out/"retained",retained_input,retained_work,retain(claims),retain(extra),options);
 }
 } // namespace

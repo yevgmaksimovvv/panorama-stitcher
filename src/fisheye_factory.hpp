@@ -3,7 +3,9 @@
 #include "fisheye_commands.hpp"
 #include "panorama/spherical_composition.hpp"
 
+#include <array>
 #include <filesystem>
+#include <span>
 #include <string_view>
 
 namespace panorama::fisheye_cli {
@@ -31,6 +33,13 @@ enum class FactoryImuMode { off, requested, automatic };
 void stitch_factory_capture(const std::filesystem::path &output, const std::filesystem::path &capture,
                             std::size_t sphere_width, bool measure_orientation, bool constrain_edges,
                             bool search_relative_rim, FactoryImuMode imu, bool review_seam_geometry,
-                            bool automatic_plane=false);
+                            bool automatic_plane=false, bool allow_legacy_v1=false, bool ring_alignment=false,bool seam_repair=false,
+                            bool local_reprojection=false,bool preserve_failed_observations=false);
 
+struct FactoryCapture;
+struct FactoryRingAlignment;
+
+// Applies only to a fully acquired factory sphere with a checked native map.
+void refine_factory_seams(const std::filesystem::path& output,const FactoryCapture& capture,
+    const FactoryRingAlignment* alignment,std::span<const std::array<double,3>> gains,bool preserve_nadir=false);
 } // namespace panorama::fisheye_cli

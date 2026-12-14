@@ -8,6 +8,7 @@
 #include <cmath>
 #include <fstream>
 #include <iomanip>
+#include <map>
 #include <optional>
 #include <stdexcept>
 
@@ -115,6 +116,71 @@ RgbImage crop(const RgbImage &image, Point2d centre,
     return out;
 }
 } // namespace
+
+void write_native_failure_regions(const std::filesystem::path &file,const NativeImageGeometryAudit &audit) {
+    const auto &c=audit.configuration;
+    validate_native_image_geometry_config(c);
+    const auto cells=c.columns*c.rows;
+    if (!audit.processing_completed || audit.columns!=c.columns || audit.rows!=c.rows ||
+        audit.observations.size()!=2*cells*audit.pairs.size())
+        throw std::invalid_argument("Incomplete native geometry evidence for failure regions");
+
+    std::ofstream out(file);
+    out<<std::setprecision(17)
+       <<"pair,reverse,source,target,first_cell,windows,confirmed_displacements,unmeasured,"
+         "source_min_x,source_min_y,source_max_x,source_max_y,max_confirmed_drift,"
+         "most_common_unmeasured_reason,reason_windows\n";
+    for (std::size_t p=0;p<audit.pairs.size();++p) {
+        const auto &pair=audit.pairs[p];
+        if (pair.supported || (!pair.required && !pair.assessable)) continue;
+        for (std::size_t side=0;side<2;++side) {
+            const auto observations=std::span(audit.observations).subspan((2*p+side)*cells,cells);
+            std::vector<std::uint8_t> remaining(cells);
+            for (std::size_t k=0;k<cells;++k) {
+                const auto &o=observations[k];
+                remaining[k]=o.eligible && (!o.match_valid || o.symmetric_drift>c.maximum_p95_drift);
+            }
+            for (std::size_t seed=0;seed<cells;++seed) {
+                if (!remaining[seed]) continue;
+                std::vector<std::size_t> component{seed};
+                remaining[seed]=0;
+                auto minimum=observations[seed].source_point,maximum=minimum;
+                std::size_t displaced=0;
+                double max_drift=-1.;
+                std::map<std::string_view,std::size_t> reasons;
+                for (std::size_t i=0;i<component.size();++i) {
+                    const auto k=component[i];
+                    const auto &o=observations[k];
+                    minimum.x=std::min(minimum.x,o.source_point.x);
+                    minimum.y=std::min(minimum.y,o.source_point.y);
+                    maximum.x=std::max(maximum.x,o.source_point.x);
+                    maximum.y=std::max(maximum.y,o.source_point.y);
+                    if (o.match_valid && o.status=="native_drift_exceeded") {
+                        ++displaced;
+                        max_drift=std::max(max_drift,o.symmetric_drift);
+                    } else {
+                        ++reasons[o.status];
+                    }
+                    for (auto next:{k%c.columns?k-1:cells,k%c.columns+1<c.columns?k+1:cells,
+                                   k>=c.columns?k-c.columns:cells,k+c.columns<cells?k+c.columns:cells}) {
+                        if (next<cells && remaining[next]) {
+                            remaining[next]=0;
+                            component.push_back(next);
+                        }
+                    }
+                }
+                const auto reason=std::ranges::max_element(reasons,{},&decltype(reasons)::value_type::second);
+                const auto &first=observations[seed];
+                out<<p<<','<<side<<','<<first.source<<','<<first.target<<','<<seed<<','<<component.size()
+                   <<','<<displaced<<','<<component.size()-displaced<<','<<minimum.x<<','<<minimum.y
+                   <<','<<maximum.x<<','<<maximum.y<<','<<max_drift<<','
+                   <<(reason==reasons.end()?std::string_view{}:reason->first)<<','
+                   <<(reason==reasons.end()?0:reason->second)<<'\n';
+            }
+        }
+    }
+    finish(out);
+}
 void write_native_image_geometry(const std::filesystem::path &root, std::span<const RgbImage> images,
                                  std::span<const Homography> poses, const NativeImageGeometryAudit &audit,
                                  const NativeImageGeometryConfig &c, bool previews) {

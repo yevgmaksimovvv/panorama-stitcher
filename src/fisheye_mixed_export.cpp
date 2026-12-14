@@ -1,10 +1,25 @@
 #include "fisheye_mixed_export.hpp"
 #include "fisheye_mixed_calibration.hpp"
+#include "fisheye_gap/projection_retry.hpp"
 #include "fisheye_commands.hpp"
+#ifdef PANORAMA_HAVE_PAIR_PROFILE
+#include "fisheye_gap/pair_api.hpp"
+#include "fisheye_gap/pair_common.hpp"
+#include "fisheye_gap/loop_fit.hpp"
+#include "fisheye_gap/loop_guard.hpp"
+#endif
 #include "fisheye_factory_geometry.hpp"
 #include "fisheye_nadir_view.hpp"
+#ifdef PANORAMA_HAVE_SPHERE_GAP
+#include "fisheye_gap/planar_donor.hpp"
+#include "fisheye_gap/rim_review.hpp"
+#include "fisheye_gap/rim_visibility.hpp"
+#endif
 #include "fisheye_source_line_horizon.hpp"
+#include "fisheye_verification_error.hpp"
 #include "panorama/codecs.hpp"
+#include "panorama/detail/projected_sample_grid.hpp"
+#include <opencv2/imgproc.hpp>
 #include "panorama/detail/fisheye_native_matching.hpp"
 #include "panorama/fisheye_aperture.hpp"
 #include "panorama/fisheye_device_aperture.hpp"
@@ -13,6 +28,7 @@
 #include "panorama/spherical_view_manifest.hpp"
 
 #include <opencv2/core.hpp>
+#include <opencv2/calib3d.hpp>
 #include <openssl/evp.h>
 #include <stb_image.h>
 
@@ -28,6 +44,31 @@
 #include <tuple>
 
 namespace panorama::fisheye_cli {
+std::string file_sha256(const std::filesystem::path &file) {
+    std::ifstream input(file,std::ios::binary);
+    std::unique_ptr<EVP_MD_CTX,decltype(&EVP_MD_CTX_free)> digest(EVP_MD_CTX_new(),EVP_MD_CTX_free);
+    if(!input || !digest || EVP_DigestInit_ex(digest.get(),EVP_sha256(),nullptr)!=1)
+        throw std::runtime_error("Could not read SHA-256 input "+file.string());
+    std::array<char,65536> bytes;
+    while(input) {
+        input.read(bytes.data(),bytes.size());
+        if(EVP_DigestUpdate(digest.get(),bytes.data(),std::size_t(input.gcount()))!=1)
+            throw std::runtime_error("Could not update SHA-256 for "+file.string());
+    }
+    std::array<unsigned char,32> value;
+    unsigned length=0;
+    if(!input.eof() || input.bad() || EVP_DigestFinal_ex(digest.get(),value.data(),&length)!=1 ||
+            length!=value.size())throw std::runtime_error("Incomplete SHA-256 for "+file.string());
+    std::string result;
+    result.reserve(64);
+    constexpr std::string_view hex="0123456789abcdef";
+    for(const unsigned char byte:value) {
+        result.push_back(hex[byte>>4]);
+        result.push_back(hex[byte&15]);
+    }
+    return result;
+}
+
 namespace {
 using namespace detail::native_fisheye;
 namespace fs=std::filesystem;
@@ -35,8 +76,24 @@ namespace fs=std::filesystem;
 struct Input {
     fs::path file;
     std::string sha256;
-    RgbImage original;
+    SeriesFrame shape;
+    std::uint64_t fingerprint=0;
+    RgbImage resident{};
 };
+
+bool exceeds_resident_rgb_budget(std::span<const Input> inputs) {
+    std::size_t total=0;
+    for(const auto &input:inputs) {
+        int width=0,height=0,channels=0;
+        if(!stbi_info(input.file.string().c_str(),&width,&height,&channels) || width<=0 || height<=0)
+            return false; // Preserve the usual image-specific error at decode.
+        const auto size=checked_area(width,height);
+        if(size>maximum_original_series_pixels-total)
+            return true;
+        total+=size;
+    }
+    return false;
+}
 
 struct Camera {
     FisheyeSensor rays;
@@ -84,30 +141,6 @@ SpatialSubset spatial_subset(std::span<const SeriesFrame> frames,
 }
 
 
-std::string sha256(const fs::path &file) {
-    std::ifstream input(file,std::ios::binary);
-    std::unique_ptr<EVP_MD_CTX,decltype(&EVP_MD_CTX_free)> digest(EVP_MD_CTX_new(),EVP_MD_CTX_free);
-    if(!input || !digest || EVP_DigestInit_ex(digest.get(),EVP_sha256(),nullptr)!=1)
-        throw std::runtime_error("Could not read SHA-256 input "+file.string());
-    std::array<char,65536> bytes;
-    while(input) {
-        input.read(bytes.data(),bytes.size());
-        if(EVP_DigestUpdate(digest.get(),bytes.data(),std::size_t(input.gcount()))!=1)
-            throw std::runtime_error("Could not hash JPEG "+file.string());
-    }
-    std::array<unsigned char,32> value;
-    unsigned length=0;
-    if(!input.eof() || input.bad() || EVP_DigestFinal_ex(digest.get(),value.data(),&length)!=1 ||
-            length!=value.size())throw std::runtime_error("Incomplete SHA-256 for "+file.string());
-    std::string result;
-    result.reserve(64);
-    constexpr std::string_view hex="0123456789abcdef";
-    for(const unsigned char byte:value) {
-        result.push_back(hex[byte>>4]);
-        result.push_back(hex[byte&15]);
-    }
-    return result;
-}
 
 void csv_path(std::ostream &stream,const fs::path &file) {
     stream<<'"';
@@ -122,10 +155,234 @@ void finish(std::ofstream &stream) {
     stream.close();
     if(!stream)throw std::runtime_error("Could not save mixed fisheye evidence");
 }
+struct SourceProjection {
+    Point2d native;
+    double optical_z;
+};
 
-std::optional<VerifiedHorizon> measured_horizon(std::span<const std::uint8_t> rgba,
-        std::size_t w,std::size_t h,std::span<const MixedOpticsCamera> cameras) {
-    if(const auto nominal=verify_nominal_line_horizon(rgba,w,h))return nominal;
+std::optional<SourceProjection> project_native(const MixedOpticsCamera &model,const FisheyeSensor &sensor,
+        SeriesFrame image,Direction3d world,bool bounded_working_grid) {
+    if(!model.optical_to_reference)return {};
+    const auto &matrix=*model.optical_to_reference;
+    const Direction3d local{matrix[0]*world.x+matrix[3]*world.y+matrix[6]*world.z,
+                            matrix[1]*world.x+matrix[4]*world.y+matrix[7]*world.z,
+                            matrix[2]*world.x+matrix[5]*world.y+matrix[8]*world.z};
+    const auto point=bounded_working_grid?sensor.coordinate(local):sensor.model_coordinate(local);
+    if(!point)return {};
+    const auto grid=model.working;
+    return SourceProjection{{(point->x+.5)*image.width/grid.width-.5,
+                             (point->y+.5)*image.height/grid.height-.5},local.z};
+}
+
+// Excluding a lens margin from the model's context does not remove a single
+// acquired pixel from the composition. A ray with an interior alternative is kept.
+template<class Projection>
+std::size_t write_rim_context_mask(const fs::path& output,const SphericalComposition& composed,
+                                  std::span<const Camera> cameras,const Projection& project) {
+    const auto w=composed.rgb.width,h=composed.rgb.height;
+    RgbImage excluded{w,h,std::vector<std::uint8_t>(3*checked_area(w,h))};
+    const auto on_margin=[&](std::size_t source,Direction3d ray)->std::optional<bool> {
+        const auto projected=project(source,ray);
+        if (!projected) return {};
+        const auto& circle=cameras[source].aperture.circle;
+        if (!circle) return false;
+        const auto p=projected->native;
+        const auto far_tap=[](double at,double centre) {
+            return std::max(std::abs(std::floor(at)-centre),std::abs(std::ceil(at)-centre));
+        };
+        const double radius=std::hypot(far_tap(p.x,circle->centre.x),far_tap(p.y,circle->centre.y));
+        return circle->usable_radius-radius<=2.*(circle->measured_radius-circle->usable_radius);
+    };
+    std::size_t count=0;
+    for (std::size_t p=0;p<composed.owner.size();++p) {
+        const auto source=composed.owner[p];
+        if (source>=cameras.size() || !cameras[source].aperture.circle) continue;
+        const auto ray=equirectangular_direction({double(p%w),double(p/w)},w,h);
+        if (!on_margin(source,ray).value_or(false)) continue;
+        bool interior=false;
+        for (std::size_t i=0;i<cameras.size() && !interior;++i) {
+            if (i==source) continue;
+            const auto margin=on_margin(i,ray);
+            interior=margin.has_value() && !*margin;
+        }
+        if (!interior) {
+            std::fill_n(excluded.pixels.data()+3*p,3,255);
+            ++count;
+        }
+    }
+    write_rgb_png(output,excluded);
+    return count;
+}
+
+enum class GapEvidence { outside_located_sensors, unlocated_source_possible, outside_verified_apertures,
+                         verified_sample_missing, profile_disagreement };
+
+template<class Projection>
+void write_mixed_gap_diagnosis(const fs::path &result,std::span<const std::uint8_t> rgba,
+        const SphericalComposition &composed,std::span<const Input> inputs,
+        std::span<const Camera> cameras,std::span<const MixedOpticsCamera> models,const Projection &project,bool check_profile=false) {
+    const auto w=composed.rgb.width,h=composed.rgb.height,area=checked_area(w,h);
+    if(rgba.size()!=area*4 || inputs.size()!=models.size() || cameras.size()!=models.size() ||
+        composed.coverage.size()!=area)
+        throw std::runtime_error("Coverage diagnosis must refer to the selected mixed sphere");
+
+    std::vector<std::size_t> unlocated,unconfirmed_apertures;
+    std::vector<FisheyeSensor> sensors;
+    sensors.reserve(models.size());
+    for(std::size_t source=0;source<models.size();++source) {
+        sensors.push_back(models[source].sensor());
+        if(!models[source].optical_to_reference)unlocated.push_back(source);
+        else if(!cameras[source].aperture_measured)unconfirmed_apertures.push_back(source);
+    }
+
+    constexpr std::array names{"outside_located_sensor_footprints","possibility_of_coverage_from_unlocated_sources",
+                               "inside_sensor_without_verified_aperture_sample","verified_sample_missing_from_export","unconfirmed_under_competing_profile_projections"};
+    constexpr std::array<std::array<std::uint8_t,3>,5> colours{{{23,88,189},{130,72,168},{235,161,0},{223,50,53},{102,189,118}}};
+    struct Tally {std::size_t pixels=0,equator=0,north=0,south=0; double solid_angle=0.;};
+    std::array<Tally,names.size()> totals{};
+    RgbImage mask{w,h,std::vector<std::uint8_t>(3*area)};
+    std::size_t gaps=0;
+    for(std::size_t y=0;y<h;++y) {
+        const auto top=std::numbers::pi*(.5-double(y)/h);
+        const auto bottom=std::numbers::pi*(.5-double(y+1)/h);
+        const auto pixel_angle=2.*std::numbers::pi/w*(std::sin(top)-std::sin(bottom));
+        for(std::size_t x=0;x<w;++x) {
+            const auto p=y*w+x;
+            const auto alpha=rgba[4*p+3];
+            if(alpha==255)continue;
+            if(alpha!=0)throw std::runtime_error("Unexpected fractional alpha in a mixed native export");
+            ++gaps;
+            auto evidence=unlocated.empty()?GapEvidence::outside_located_sensors:GapEvidence::unlocated_source_possible;
+            if(composed.coverage[p].any())evidence=GapEvidence::verified_sample_missing;
+            else {
+                const auto ray=equirectangular_direction({double(x),double(y)},w,h);
+                for(std::size_t f=0;f<models.size();++f) {
+                    if(project(f,ray)) {evidence=GapEvidence::verified_sample_missing;break;}
+                    if(check_profile){
+                        const auto candidate=project_native(models[f],sensors[f],inputs[f].shape,ray,true);
+                        if(candidate && cameras[f].aperture_measured && cameras[f].aperture.contains_interpolation_taps(candidate->native))
+                            evidence=GapEvidence::profile_disagreement;
+                    }
+                    if(evidence==GapEvidence::profile_disagreement || evidence==GapEvidence::outside_verified_apertures)continue;
+                    const auto &shape=inputs[f].shape;
+                    const auto nominal=project_native(models[f],sensors[f],shape,ray,false);
+                    const FisheyeAcquiredAperture full_sensor{shape.width,shape.height,{}};
+                    if(nominal && full_sensor.contains_interpolation_taps(nominal->native))
+                        evidence=GapEvidence::outside_verified_apertures;
+                }
+            }
+            const auto index=std::size_t(evidence);
+            auto &tally=totals[index];
+            ++tally.pixels;
+            tally.equator+=y==h/2;
+            tally.north+=y==0;
+            tally.south+=y==h-1;
+            tally.solid_angle+=pixel_angle;
+            std::ranges::copy(colours[index],mask.pixels.begin()+3*p);
+        }
+    }
+    if(gaps!=area-composed.covered)
+        throw std::runtime_error("Projected coverage diagnosis does not match the selected PNG alpha");
+
+    write_rgb_png(result/"coverage-diagnosis.png",mask);
+    std::ofstream out(result/"coverage-diagnosis.json");
+    out<<std::setprecision(17)<<"{\"image\":\"panorama.png\",\"image_sha256\":\""<<file_sha256(result/"panorama.png")
+       <<"\",\"mask\":\"coverage-diagnosis.png\",\"source_manifest\":\"../logs/sources.csv\","
+         "\"scope\":\"encoded_pixel_centres_and_fitted_camera_models\",\"width\":"<<w
+       <<",\"height\":"<<h<<",\"transparent_pixels\":"<<gaps
+       <<",\"opaque_mask_rgb\":[0,0,0]";
+    const auto write_ids=[&](std::string_view field,const std::vector<std::size_t> &ids) {
+        out<<",\""<<field<<"\":[";
+        for(std::size_t i=0;i<ids.size();++i)out<<(i?",":"")<<ids[i];
+        out<<']';
+    };
+    write_ids("unlocated_sources",unlocated);
+    write_ids("located_sources_without_confirmed_aperture",unconfirmed_apertures);
+    out<<",\"regions\":[";
+    for(std::size_t i=0;i<(check_profile?names.size():names.size()-1);++i) {
+        const auto &tally=totals[i];
+        const auto &rgb=colours[i];
+        out<<(i?",":"")<<"{\"reason\":\""<<names[i]<<"\",\"mask_rgb\":["<<unsigned(rgb[0])<<','
+           <<unsigned(rgb[1])<<','<<unsigned(rgb[2])<<"],\"pixels\":"<<tally.pixels
+           <<",\"solid_angle_sr\":"<<tally.solid_angle<<",\"equatorial_degrees\":"<<360.*tally.equator/w
+           <<",\"north_outer_row_pixels\":"<<tally.north<<",\"south_outer_row_pixels\":"<<tally.south<<'}';
+    }
+    out<<"]}\n";
+    finish(out);
+}
+
+struct NativeColourDiagnosis {
+    std::size_t no_shared_samples=0,all_shared_sources_clip=0;
+    std::size_t aligned_with_unclipped_samples=0,unconfirmed_with_unclipped_samples=0;
+};
+
+NativeColourDiagnosis write_native_colour_diagnosis(const fs::path& output,std::size_t width,
+        std::span<const std::pair<std::size_t,std::size_t>> conflicts,const RgbImage& owners,
+        std::size_t cameras,const SphericalSourceSampler& sample,std::span<const NativeSeamObservation> geometry) {
+    using Edge=std::pair<std::size_t,std::size_t>;
+    const auto key=[](std::size_t a,std::size_t b)->Edge{return std::minmax(a,b);};
+    std::map<Edge,const NativeSeamObservation*> checked;
+    for(const auto& record:geometry)checked.emplace(key(record.edge.from,record.edge.to),&record);
+    std::ofstream out(output);
+    out<<"from,to,first_source,second_source,reason,geometry_primary,primary_reason,geometry_with_additional,"
+         "shared_sources,unclipped_shared_sources,shared_clip_flags\n";
+    const auto geometry_name=[](FactoryEdgeStatus status)->std::string_view {
+        switch(status){
+            case FactoryEdgeStatus::aligned:return "aligned";
+            case FactoryEdgeStatus::displaced:return "displaced";
+            case FactoryEdgeStatus::unmeasured:return "unmeasured";
+            default:return "unreported";
+        }
+    };
+    const auto clip_flags=[](const SphericalSourceSample& observation) {
+        unsigned mask=0;
+        for(unsigned c=0;c<3;++c) {
+            const auto code=std::lround(255.*linear_to_srgb(std::clamp(observation.linear_rgb[c],0.,1.)));
+            if(code<=0)mask|=1U<<c;
+            if(code>=255)mask|=1U<<(c+3);
+        }
+        return mask;
+    };
+    NativeColourDiagnosis summary;
+    for(const auto& [a,b]:conflicts) {
+        const auto found=checked.find(key(a,b));
+        if(found==checked.end())throw std::runtime_error("Colour conflict is missing its native seam observation");
+        const auto& record=*found->second;
+        const auto [primary,measured]=std::pair{record.edge.primary,record.edge.measured};
+        std::vector<std::size_t> shared,unclipped;
+        std::string masks;
+        for(std::size_t i=0;i<cameras;++i) {
+            const auto first=sample(i,a,width),second=sample(i,b,width);
+            if(!first||!second)continue;
+            shared.push_back(i);
+            const auto x=clip_flags(*first),y=clip_flags(*second);
+            if(!x&&!y)unclipped.push_back(i);
+            if(!masks.empty())masks+='|';
+            masks+=std::to_string(i)+':'+std::to_string(x)+':'+std::to_string(y);
+        }
+        std::string_view reason;
+        if(shared.empty()){
+            ++summary.no_shared_samples;reason="no_shared_ray_samples";
+        }else if(unclipped.empty()){
+            ++summary.all_shared_sources_clip;reason="all_shared_sources_clip";
+        }else if(measured==FactoryEdgeStatus::aligned){
+            ++summary.aligned_with_unclipped_samples;reason="residual_on_aligned_edge";
+        }else{
+            ++summary.unconfirmed_with_unclipped_samples;reason="geometry_unconfirmed_with_unclipped_samples";
+        }
+        out<<a<<','<<b<<','<<unsigned(owners.pixels[3*a+1]-1)<<','<<unsigned(owners.pixels[3*b+1]-1)<<','
+           <<reason<<','<<geometry_name(primary)<<','<<record.primary_reason<<','<<geometry_name(measured)<<',';
+        for(std::size_t j=0;j<shared.size();++j){if(j)out<<'|';out<<shared[j];}
+        out<<',';
+        for(std::size_t j=0;j<unclipped.size();++j){if(j)out<<'|';out<<unclipped[j];}
+        out<<','<<masks<<'\n';
+    }
+    finish(out);
+    return summary;
+}
+
+
+std::optional<Direction3d> camera_down_hint(std::span<const MixedOpticsCamera> cameras) {
     std::vector<cv::Vec3d> vertical;
     for(const auto &camera:cameras)if(camera.optical_to_reference) {
         const auto &rotation=*camera.optical_to_reference;
@@ -153,7 +410,14 @@ std::optional<VerifiedHorizon> measured_horizon(std::span<const std::uint8_t> rg
         score_axis(cv::normalize(vertical[a]+vertical[b]));
     }
     if(support<=vertical.size()/2)return std::nullopt;
-    return verify_horizon(rgba,w,h,{down[0],down[1],down[2]},true);
+    return Direction3d{down[0],down[1],down[2]};
+}
+
+std::optional<VerifiedHorizon> measured_horizon(std::span<const std::uint8_t> rgba,
+        std::size_t w,std::size_t h,std::span<const MixedOpticsCamera> cameras) {
+    if(const auto nominal=verify_nominal_line_horizon(rgba,w,h))return nominal;
+    const auto down=camera_down_hint(cameras);
+    return down ? verify_horizon(rgba,w,h,*down,true) : std::nullopt;
 }
 
 double equatorial_coverage(std::span<const std::uint8_t> owner,std::size_t w,std::size_t h) {
@@ -186,7 +450,7 @@ FloorInputOrder order_floor_registration_inputs(std::span<const fs::path> origin
     std::vector<Source> ordered;
     ordered.reserve(originals.size());
     for(const auto &file:originals)
-        ordered.push_back({file,sha256(file),jpeg_datetime_hint(file)});
+        ordered.push_back({file,file_sha256(file),jpeg_datetime_hint(file)});
     FloorInputOrder result;
     result.uses_exif_datetime=std::ranges::all_of(ordered,[](const Source &source) {
         return source.time.has_value();
@@ -204,75 +468,177 @@ FloorInputOrder order_floor_registration_inputs(std::span<const fs::path> origin
 
 MixedExportEvidence stitch_mixed_fisheye(const fs::path &output,std::span<const fs::path> originals,
         std::size_t sphere_width,bool review_geometry,
-        std::vector<MixedSourceProblem> *source_problems) {
+        std::vector<MixedSourceProblem> *source_problems,bool *bounded_rectangles,bool recover_disconnected_reference,
+        bool stage_visibility,bool rim_context_requested,std::vector<IndependentOriginal> *original_observations,
+        const fs::path& shifted_matcher,const fs::path& lama_model,bool review_colour_strips,const PairProfileRequest* pair_profile,
+        bool bounded_calibration,const fs::path& loop_matcher,bool projection_retry_requested) {
+#ifndef PANORAMA_HAVE_PAIR_PROFILE
+    (void)loop_matcher;
+#endif
+#ifndef PANORAMA_HAVE_SPHERE_GAP
+    (void)review_colour_strips;
+#endif
+#ifndef PANORAMA_HAVE_SPHERE_GAP_MODEL
+    (void)lama_model;
+#endif
     if(originals.size()<2 || originals.size()>maximum_spherical_sources)
         throw std::runtime_error("Mixed fisheye needs at least two JPEGs and a representable source map");
     const auto logs=output/"logs";
     if(!fs::create_directory(logs))throw std::runtime_error("Could not create mixed fisheye logs");
     std::vector<Input> inputs;
-    for(const auto &file:originals)inputs.push_back({file,sha256(file),{}});
+    for(const auto &file:originals)inputs.push_back({file,file_sha256(file),{}});
     std::ranges::stable_sort(inputs,{},&Input::sha256);
+    const bool streamed=exceeds_resident_rgb_budget(inputs);
     std::vector<RgbImage> work;
     std::vector<SeriesFrame> frames;
+    std::vector<Camera> apertures;
+#ifdef PANORAMA_HAVE_SPHERE_GAP
+    std::vector<std::optional<FisheyeApertureReview>> rim_reports;
+    if (stage_visibility)rim_reports.resize(inputs.size());
+#endif
     std::ofstream manifest(logs/"sources.csv");
     manifest<<"source,sha256,original\n";
-    std::size_t original_pixels=0;
+    bool consider_rectilinear=review_geometry;
+    std::size_t total_native_pixels=0,largest_native_source=0;
     for(std::size_t i=0;i<inputs.size();++i) {
         auto &input=inputs[i];
-        input.original=read_rgb8(input.file,maximum_resampling_source_pixels);
-        const auto size=checked_area(input.original.width,input.original.height);
-        if(size>maximum_original_series_pixels-original_pixels)
-            throw std::runtime_error("Mixed fisheye originals exceed the native RGB budget");
-        original_pixels+=size;
+        auto image=read_rgb8(input.file,maximum_resampling_source_pixels);
+        const auto size=checked_area(image.width,image.height);
+        if(!streamed && size>maximum_original_series_pixels-total_native_pixels)
+            throw std::runtime_error("Image dimensions changed during native input preparation");
+        total_native_pixels+=size;
+        largest_native_source=std::max(largest_native_source,size);
+        input.shape={image.width,image.height};
+        if(streamed)
+            input.fingerprint=rgb8_fingerprint(image,maximum_resampling_source_pixels);
         manifest<<i<<','<<input.sha256<<',';
         csv_path(manifest,input.file);
         manifest<<'\n';
-        auto prepared=prepare_working_rgb(input.original);
+        auto prepared=prepare_working_rgb(image);
         frames.push_back({prepared.image.width,prepared.image.height});
         work.push_back(std::move(prepared.image));
-    }
-    finish(manifest);
-    const RestoreOpenCvThreads thread_policy;
-    cv::setNumThreads(3);
-    const auto primary_claims=match_opencv_sift(work);
-    std::vector<FisheyeApertureReview> apertures;
-    apertures.reserve(inputs.size());
-    for(const auto &input:inputs)
-        apertures.push_back(measure_fisheye_aperture(input.original,true,true));
-    const bool consider_rectilinear=review_geometry && std::ranges::all_of(apertures,[](const auto &aperture) {
-        return !aperture.aperture && aperture.rectangular_corners;
-    });
-    const auto fit=calibrate_mixed_fisheye(logs,frames,primary_claims,consider_rectilinear);
-    std::vector<Camera> cameras;
-    std::ofstream support(logs/"apertures.csv");
-    support<<"source,located,available,circle,border,rectangular_regions\n";
-    std::size_t original_located=0,available=0;
-    for(std::size_t i=0;i<inputs.size();++i) {
-        const auto &image=inputs[i].original;
-        const auto &measured=apertures[i];
+
+        auto measured=measure_fisheye_aperture(image,true,true);
+#ifdef PANORAMA_HAVE_SPHERE_GAP
+        if (stage_visibility && measured.used_sensor_border_profile)rim_reports[i]=measured;
+#endif
+        consider_rectilinear&=!measured.aperture && measured.rectangular_corners.has_value();
         const auto inset=measured.aperture || measured.rectangular_corners
             ? std::nullopt:measure_rectangular_aperture_inset(image);
         auto regions=!measured.aperture && !measured.rectangular_corners && !inset
             ? measure_rectangular_aperture_regions(image):std::vector<FisheyeApertureRegion>{};
+        const bool acquired=measured.aperture || measured.rectangular_corners || inset || !regions.empty();
+        apertures.push_back({FisheyeSensor(frames.back(),1.,FisheyeProjection::equidistant),
+            {image.width,image.height,std::move(measured.aperture),inset.value_or(0),std::move(regions)},acquired});
+        if(!streamed)
+            input.resident=std::move(image);
+    }
+    finish(manifest);
+    if (original_observations) {
+        std::vector<IndependentOriginal> acquired;
+        acquired.reserve(inputs.size());
+        for (std::size_t i=0;i<inputs.size();++i)
+            acquired.push_back({inputs[i].file,inputs[i].sha256,apertures[i].aperture,apertures[i].aperture_measured});
+        original_observations->swap(acquired);
+    }
+    std::size_t native_reads=0;
+    const auto read_bound=[&](std::size_t slot) {
+        const auto &input=inputs.at(slot);
+        auto image=read_rgb8(input.file,maximum_resampling_source_pixels);
+        if(image.width!=input.shape.width || image.height!=input.shape.height ||
+           rgb8_fingerprint(image,maximum_resampling_source_pixels)!=input.fingerprint)
+            throw std::runtime_error("Original changed during streamed rendering: "+input.file.string());
+        ++native_reads;
+        return image;
+    };
+    const auto gray=[&](std::size_t slot) {
+        const auto image=read_bound(slot);
+        const cv::Mat rgb(int(image.height),int(image.width),CV_8UC3,
+                          const_cast<std::uint8_t *>(image.pixels.data()));
+        cv::Mat converted;
+        cv::cvtColor(rgb,converted,cv::COLOR_RGB2GRAY);
+        return converted;
+    };
+    const RestoreOpenCvThreads thread_policy;
+    cv::setNumThreads(3);
+    std::vector<SeriesFitMatch> primary_claims;
+    std::optional<MixedCalibration> measured_profile;
+    cv::Mat stable_pair_sources;
+#ifdef PANORAMA_HAVE_PAIR_PROFILE
+    if(pair_profile){
+        if(inputs.size()!=2)throw GeometryNotVerified("Profile pair recovery requires two surviving images");
+        std::array<ProfileExposure,2> pair;
+        for(std::size_t i=0;i<2;++i){
+            if(!apertures[i].aperture_measured || !apertures[i].aperture.circle)
+                throw GeometryNotVerified("Pair profile: no measured circular sensor boundary");
+            pair[i]={inputs[i].file,inputs[i].sha256,inputs[i].shape,frames[i],*apertures[i].aperture.circle};
+        }
+        auto recovered=recover_calibrated_pair(*pair_profile,pair,logs,sphere_width);
+        stable_pair_sources=std::move(recovered.stable_sources);measured_profile=std::move(recovered.geometry);primary_claims=std::move(recovered.matches);
+    }else
+#else
+    (void)pair_profile;
+#endif
+    primary_claims=match_opencv_sift(work);
+    if(bounded_rectangles)
+        *bounded_rectangles=std::ranges::all_of(apertures,[](const Camera &camera) {
+            return camera.aperture_measured && !camera.aperture.circle;
+        });
+    auto fit=measured_profile?std::move(*measured_profile):calibrate_mixed_fisheye(logs,frames,primary_claims,consider_rectilinear,
+                                           source_problems!=nullptr,recover_disconnected_reference,stage_visibility,bounded_calibration);
+    const bool projection_enabled=projection_retry_requested && stage_visibility && review_geometry &&
+        !pair_profile && !consider_rectilinear && !fit.rectilinear && frames.size()>=2 &&
+        std::ranges::all_of(apertures,[](const auto& c){return c.aperture_measured;});
+    std::vector<SeriesFitMatch> spatial_points;
+    bool direct_recovery=false;
+    // Previously this exit preceded the second SIFT pass, including on
+    // fully photographed views where the primary graph had only one node.
+    if(projection_enabled && std::ranges::count_if(fit.cameras,[](const auto& c){
+            return c.optical_to_reference.has_value();})<2) {
+        const auto evidence=logs/"projection-retry";
+        fs::create_directories(evidence);
+        try {
+            spatial_points=match_opencv_sift_spatial(work);
+            auto retry=recover_equal_area(evidence,frames,fit.cameras,primary_claims,spatial_points);
+            if(!retry.empty()) {
+                fit=MixedCalibration{std::move(retry),false};
+                direct_recovery=true;
+            }
+        } catch(const std::exception& e) {
+            std::ofstream refusal(evidence/"failure.txt");
+            refusal<<e.what()<<'\n';
+            finish(refusal);
+        }
+    }
+    const auto verified_component=logs/"calibration"/"verified-component.csv";
+    const bool recovered_component=!direct_recovery && recover_disconnected_reference && fs::is_regular_file(verified_component);
+    auto cameras=std::move(apertures);
+    std::ofstream support(logs/"apertures.csv");
+    support<<"source,located,available,circle,border,rectangular_regions\n";
+    std::size_t original_located=0,available=0;
+    for(std::size_t i=0;i<inputs.size();++i) {
+        auto &camera=cameras[i];
+        camera.rays=fit.cameras[i].sensor();
         const auto has_pose=fit.cameras[i].optical_to_reference.has_value();
-        const bool aperture_measured=measured.aperture || measured.rectangular_corners || inset || !regions.empty();
-        const bool acquired=has_pose && aperture_measured;
+        const bool acquired=has_pose && camera.aperture_measured;
         original_located+=has_pose;
         available+=acquired;
-        if (source_problems && !acquired)
+        if(source_problems && !acquired)
             source_problems->push_back({inputs[i].file,has_pose ? MixedSourceProblem::Reason::unconfirmed_aperture
                                                                : MixedSourceProblem::Reason::unconfirmed_geometry});
-        support<<i<<','<<has_pose<<','<<acquired<<','<<bool(measured.aperture)<<','<<inset.value_or(0)
-               <<','<<regions.size()<<'\n';
-        cameras.push_back({fit.cameras[i].sensor(),
-            {image.width,image.height,measured.aperture,inset.value_or(0),std::move(regions)},aperture_measured});
+        support<<i<<','<<has_pose<<','<<acquired<<','<<bool(camera.aperture.circle)<<','
+               <<camera.aperture.rectangular_inset<<','<<camera.aperture.regions.size()<<'\n';
     }
     finish(support);
     if(available<2)
-        throw std::runtime_error("Fewer than two independently located cameras have verified apertures. See logs/apertures.csv and logs/calibration/heldout-edges.csv");
+        throw GeometryNotVerified(
+            "Mixed calibration located "+std::to_string(original_located)+" of "+std::to_string(inputs.size())+
+            " input views; "+std::to_string(available)+" have both a verified pose and optical aperture (need at least two)."
+            " See logs/apertures.csv and logs/calibration/heldout-edges.csv");
 
+    const auto baseline_available=available;
     const bool spatial_recovery=review_geometry && original_located<inputs.size();
-    if(!spatial_recovery)work.clear();
+    if(!spatial_recovery && shifted_matcher.empty())work.clear();
     const auto has_acquired_projection=[&](std::size_t i,const MixedOpticsCamera &model) {
         return cameras[i].aperture_measured && model.optical_to_reference.has_value();
     };
@@ -282,32 +648,43 @@ MixedExportEvidence stitch_mixed_fisheye(const fs::path &output,std::span<const 
         return count;
     };
     const auto lut=linear_table();
-    struct SourceProjection {
-        Point2d native;
-        double optical_z;
-    };
-    const auto nominal=[&](std::size_t frame,Direction3d world,const MixedOpticsCamera &model,const FisheyeSensor &sensor)->std::optional<SourceProjection> {
-        const auto &camera=cameras[frame];
+    const auto nominal=[&](std::size_t frame,Direction3d world,const MixedOpticsCamera &model,const FisheyeSensor &sensor)
+            ->std::optional<SourceProjection> {
         if(!has_acquired_projection(frame,model))return {};
-        const auto &matrix=*model.optical_to_reference;
-        const Direction3d local{matrix[0]*world.x+matrix[3]*world.y+matrix[6]*world.z,
-                                matrix[1]*world.x+matrix[4]*world.y+matrix[7]*world.z,
-                                matrix[2]*world.x+matrix[5]*world.y+matrix[8]*world.z};
-        const auto point=sensor.coordinate(local);
-        if(!point)return {};
-        const auto &image=inputs[frame].original;
-        const auto grid=model.working;
-        const Point2d native{(point->x+.5)*image.width/grid.width-.5,(point->y+.5)*image.height/grid.height-.5};
-        if(!camera.aperture.contains_interpolation_taps(native))return {};
-        return SourceProjection{native,local.z};
+        if(!stable_pair_sources.empty()){
+            // A coarse or fractional lookup may not import unsupported neighbours (including at +/-180).
+            auto uv=equirectangular_coordinate(world,stable_pair_sources.cols,stable_pair_sources.rows);
+            const auto snap=[](double t){const auto r=std::round(t);return std::abs(t-r)<1e-8?r:t;};
+            const double x=snap(uv.x),y=snap(uv.y);
+            const unsigned bit=1U<<frame;
+            for(int yy=int(std::floor(y));yy<=int(std::ceil(y));++yy)for(int xx=int(std::floor(x));xx<=int(std::ceil(x));++xx){
+                int row=std::clamp(yy,0,stable_pair_sources.rows-1);
+                int col=(xx+stable_pair_sources.cols)%stable_pair_sources.cols;
+                if((stable_pair_sources.at<std::uint8_t>(row,col)&bit)==0)return {};
+            }
+        }
+        const auto projected=project_native(model,sensor,inputs[frame].shape,world,true);
+        return projected && cameras[frame].aperture.contains_interpolation_taps(projected->native)
+            ? projected : std::nullopt;
     };
     const auto baseline=[&](std::size_t frame,Direction3d world) {
         return nominal(frame,world,fit.cameras[frame],cameras[frame].rays);
     };
+
     std::vector<const RgbImage*> source_images;
-    source_images.reserve(inputs.size());
-    for(const auto &input:inputs)
-        source_images.push_back(&input.original);
+    if(!streamed) {
+        source_images.reserve(inputs.size());
+        for(const auto &input:inputs)
+            source_images.push_back(&input.resident);
+    }
+    const auto measure_seams=[&](const fs::path &image,const RgbImage &owners,
+            const SeamSourceProjection &project,std::vector<NativeSeamObservation> *records,ObliqueSeamEvidence *oblique) {
+        if(streamed)
+            return review_mixed_streamed_seam_geometry(image,owners,inputs.size(),gray,project,records,oblique);
+        if(records)
+            return review_mixed_seam_geometry_with_records(image,owners,source_images,project,*records,oblique);
+        return review_mixed_seam_geometry(image,owners,source_images,project);
+    };
 
     struct Rendered {
         fs::path output,reports,direct;
@@ -317,23 +694,57 @@ MixedExportEvidence stitch_mixed_fisheye(const fs::path &output,std::span<const 
         bool transport_verified=false;
         bool verified_horizon=false;
         std::vector<std::pair<std::size_t,std::size_t>> colour_edges;
+        MeasuredProjectionSources coverage_sources;
+        std::vector<MixedOpticsCamera> planar_models;
+        std::size_t extra_displaced=0,extra_measured=0;
     };
     const Scratch work_directory{output/".mixed-staging"};
-    enum class CameraRecovery { none, anchored, isolated, rebased };
+    enum class CameraRecovery { none, anchored, isolated, rebased, centred, equal_area, levelled };
     const auto render=[&](const fs::path &root,const auto &project,std::span<const MixedOpticsCamera> models,
-                          bool refined=false,const Rendered *prior=nullptr,CameraRecovery recovery=CameraRecovery::none)->Rendered {
-        const bool extended=recovery!=CameraRecovery::none;
-        const auto sample=[&](std::size_t frame,std::size_t pixel,std::size_t width)->std::optional<SphericalSourceSample> {
-            const auto world=equirectangular_direction({double(pixel%width),double(pixel/width)},width,width/2);
-            const auto point=project(frame,world);
-            if(!point)return {};
-            return SphericalSourceSample{native_rgb(inputs[frame].original,point->native,lut),1.-point->optical_z};
-        };
+                          bool refined=false,const Rendered *prior=nullptr,CameraRecovery recovery=CameraRecovery::none,
+                          bool loop_update=false,bool protect_cycle=false)->Rendered {
+        const bool levelled=recovery==CameraRecovery::levelled;
+        const bool projected=levelled || recovery==CameraRecovery::equal_area;
+        const bool extended=recovery!=CameraRecovery::none && !projected;
         SphericalCompositionConfig config;
         config.width=sphere_width;
+        config.protect_nearest_seams=protect_cycle;
+        const auto widths=spherical_sample_widths(config);
+        std::vector<panorama::detail::ProjectedSampleGrid<SphericalSourceSample>> grids;
+        if(streamed) {
+            for(const auto width:widths)
+                grids.emplace_back(cameras.size()*width*(width/2),SphericalSourceSample{{0.,0.,0.},-1.});
+            for(std::size_t f=0;f<cameras.size();++f) {
+                if(!has_acquired_projection(f,models[f]))
+                    continue;
+                const auto original=read_bound(f);
+                for(std::size_t k=0;k<widths.size();++k) {
+                    const auto width=widths[k],area=width*(width/2);
+                    for(std::size_t p=0;p<area;++p) {
+                        const auto world=equirectangular_direction({double(p%width),double(p/width)},width,width/2);
+                        if(const auto point=project(f,world))
+                            grids[k].set(f*area+p,{native_rgb(original,point->native,lut),1.-point->optical_z});
+                    }
+                }
+            }
+        }
+        const auto sample=[&](std::size_t f,std::size_t p,std::size_t width)
+                ->std::optional<SphericalSourceSample> {
+            if(!streamed) {
+                const auto world=equirectangular_direction({double(p%width),double(p/width)},width,width/2);
+                if(const auto point=project(f,world))
+                    return SphericalSourceSample{native_rgb(inputs[f].resident,point->native,lut),1.-point->optical_z};
+                return {};
+            }
+            const auto found=std::ranges::find(widths,width);
+            if(found==widths.end())
+                throw std::logic_error("The renderer requested an unavailable optical grid");
+            const auto &value=grids[std::size_t(found-widths.begin())][f*width*(width/2)+p];
+            return value.priority>=0.?std::optional(value):std::nullopt;
+        };
         const auto composed=compose_spherical_samples(cameras.size(),sample,config);
         if(!composed.covered || !composed.seam_edges)
-            throw std::runtime_error("Mixed geometry has no measured shared transition. See logs/calibration/heldout-edges.csv");
+            throw GeometryNotVerified("Mixed geometry has no measured shared transition. See logs/calibration/heldout-edges.csv");
         auto rgb=composed.rgb;
 
         const auto w=rgb.width,h=rgb.height,area=w*h;
@@ -356,7 +767,7 @@ MixedExportEvidence stitch_mixed_fisheye(const fs::path &output,std::span<const 
                 if(f>=cameras.size())continue;
                 const auto q=project(f,equirectangular_direction({double(p%w),double(p/w)},w,h));
                 if(!q)continue;
-                const auto &original=inputs[f].original;
+                const auto &original=inputs[f].shape;
                 const auto &old=fit.cameras[f];
                 const Point2d p0{(q->native.x+.5)*old.working.width/original.width-.5,
                                  (q->native.y+.5)*old.working.height/original.height-.5};
@@ -418,18 +829,66 @@ MixedExportEvidence stitch_mixed_fisheye(const fs::path &output,std::span<const 
         if(prior)write_coverage_png(physical,composed.rgb,coverage);
         write_coverage_png(direct,rgb,coverage);
         std::optional<FactorySeamGeometry> geometry;
+        std::optional<ObliqueSeamEvidence> oblique;
+        std::vector<NativeSeamObservation> seam_records;
         if(review_geometry) {
-            geometry=review_mixed_seam_geometry(direct,owner,source_images,
+            const SeamSourceProjection seam_projection=
                 [&](std::size_t frame,capture_calibration::Ray ray)->std::optional<cv::Point2d> {
                     const auto point=project(frame,{ray[0],ray[1],ray[2]});
                     if(!point)return {};
                     return cv::Point2d{point->native.x,point->native.y};
-                });
+                };
+            if(!spatial_recovery || projected)oblique.emplace();
+            geometry=measure_seams(direct,owner,seam_projection,&seam_records,oblique?&*oblique:nullptr);
+        }
+        const auto evaluate_horizon=[&](std::span<const std::uint8_t> bytes,const fs::path &line_path) {
+            auto horizon=measured_horizon(bytes,w,h,models);
+            std::optional<SourceLineHorizon> source_horizon;
+            if (!horizon && review_geometry && fit.rectilinear && !extended) try {
+                std::vector<std::optional<DuplicateAuditCamera>> source_cameras(models.size());
+                std::vector<fs::path> paths;
+                paths.reserve(inputs.size());
+                for (std::size_t i=0;i<models.size();++i) {
+                    const auto &input=inputs[i];
+                    const auto &model=models[i];
+                    paths.push_back(input.file);
+                    if (!has_acquired_projection(i,model))
+                        continue;
+                    const auto &m=*model.optical_to_reference;
+                    const Homography inverse{m[0],m[3],m[6],m[1],m[4],m[7],m[2],m[5],m[8]};
+                    source_cameras[i]=DuplicateAuditCamera{model.sensor(),inverse,model.working,input.shape.width,
+                                                           input.shape.height,streamed?input.fingerprint:rgb8_fingerprint(input.resident,maximum_resampling_source_pixels),{}};
+                }
+                source_horizon=review_mixed_source_line_horizon(bytes,w,h,source_cameras,paths,line_path);
+                horizon=source_horizon->horizon;
+            } catch (const std::exception &error) {
+                std::ofstream unavailable(line_path.parent_path()/"mixed-source-horizon-error.txt");
+                unavailable<<error.what()<<'\n';
+            }
+            return std::pair{horizon,source_horizon};
+        };
+        std::optional<std::optional<VerifiedHorizon>> unmodified_horizon;
+        MixedRasterCheck check_orientation;
+        if(prior && fit.rectilinear) {
+            const auto probe_orientation=[&](const fs::path &file) {
+                int columns=0,rows=0,count=0;
+                const std::unique_ptr<stbi_uc,decltype(&stbi_image_free)> pixels(
+                    stbi_load(file.string().c_str(),&columns,&rows,&count,4),stbi_image_free);
+                if(!pixels || columns!=int(w) || rows!=int(h) || count!=4)
+                    throw std::runtime_error("Horizon guard needs the encoded transport candidate");
+                return evaluate_horizon({pixels.get(),4*area},root/"blend"/"transport-horizon-lines.csv").first;
+            };
+            check_orientation=[&,probe_orientation](const fs::path &before,const fs::path &candidate) {
+                if(!unmodified_horizon)unmodified_horizon.emplace(probe_orientation(before));
+                if(!*unmodified_horizon)return true;
+                const auto actual=probe_orientation(candidate);
+                return actual && actual->pitch==(*unmodified_horizon)->pitch && actual->roll==(*unmodified_horizon)->roll;
+            };
         }
         const auto blend_dir=root/"blend";
-        const auto blend=select_mixed_colour(direct,blend_dir,owner,composed,sample,fit.rectilinear,
-                                            geometry ? &*geometry : nullptr,physical,spatial_recovery);
-        for(const auto *name:{"full-multiband.json","mixed-blend.json","mixed-tone-review.json","aligned-tone-review.json","transport-audit.json"})
+        const auto blend=select_mixed_colour(direct,blend_dir,owner,composed,sample,fit.rectilinear || levelled || protect_cycle,
+                                            geometry ? &*geometry : nullptr,physical,review_geometry,check_orientation,levelled || protect_cycle,protect_cycle);
+        for(const auto *name:{"full-multiband.json","mixed-blend.json","mixed-tone-review.json","aligned-tone-review.json","transport-audit.json","transport-followup.json"})
             if(fs::is_regular_file(blend_dir/name))fs::copy_file(blend_dir/name,reports/name);
         if(blend.tone_reviewed)
             fs::rename(blend_dir/"mixed-colour-residuals.csv",staged/"mixed-colour-residuals.csv");
@@ -442,40 +901,42 @@ MixedExportEvidence stitch_mixed_fisheye(const fs::path &output,std::span<const 
             stbi_load(preview.string().c_str(),&rw,&rh,&channels,4),stbi_image_free);
         if(!rgba || rw!=int(w) || rh!=int(h) || channels!=4)
             throw std::runtime_error("Invalid selected mixed fisheye PNG");
+        std::optional<NativeColourDiagnosis> colour_sources;
         if(review_geometry) {
+            if(blend.colour_conflict_edges.size()!=blend.after)
+                throw std::runtime_error("Selected mixed PNG has inconsistent colour conflict evidence");
+            if(blend.after) {
+                std::ofstream conflicts(staged/"colour-conflicts.csv");
+                conflicts<<"from,to,first_source,second_source,wrap\n";
+                for(const auto &[from,to]:blend.colour_conflict_edges) {
+                    if(from>=area || to>=area)
+                        throw std::runtime_error("Colour conflict is outside the selected mixed PNG");
+                    const auto first=owner.pixels[3*from+1],second=owner.pixels[3*to+1];
+                    if(!first || !second || first==second)
+                        throw std::runtime_error("Colour conflict does not cross two acquired sources");
+                    const bool wrap=from%w==0 && to==from+w-1;
+                    conflicts<<from<<','<<to<<','<<unsigned(first-1)<<','<<unsigned(second-1)<<','<<wrap<<'\n';
+                }
+                finish(conflicts);
+                colour_sources=write_native_colour_diagnosis(staged/"colour-source-diagnosis.csv",
+                    w,blend.colour_conflict_edges,owner,cameras.size(),sample,seam_records);
+            }
             for(std::size_t p=0;p<area;++p)
                 if(rgba.get()[4*p+3]!=(owner.pixels[3*p+1] ? 255 : 0))
                     throw std::runtime_error("Selected mixed PNG changed the coverage of the geometric review");
             for(const auto *name:{"seam-geometry.csv","seam-geometry.png"})
                 fs::rename(direct.parent_path()/name,staged/name);
+            if (oblique)
+                for (const auto *name:{"seam-geometry-additional.csv","seam-geometry-additional.png"})
+                    fs::rename(direct.parent_path()/name,staged/name);
         }
-        auto horizon=measured_horizon({rgba.get(),4*area},w,h,models);
-        std::optional<SourceLineHorizon> source_horizon;
-        if (!horizon && review_geometry && fit.rectilinear && !extended) try {
-            std::vector<std::optional<DuplicateAuditCamera>> source_cameras(models.size());
-            std::vector<fs::path> paths;
-            paths.reserve(inputs.size());
-            for (std::size_t i=0;i<models.size();++i) {
-                const auto &input=inputs[i];
-                const auto &model=models[i];
-                paths.push_back(input.file);
-                if (!has_acquired_projection(i,model))
-                    continue;
-                const auto &m=*model.optical_to_reference;
-                const Homography inverse{m[0],m[3],m[6],m[1],m[4],m[7],m[2],m[5],m[8]};
-                const auto fingerprint=rgb8_fingerprint(input.original,maximum_resampling_source_pixels);
-                source_cameras[i]=DuplicateAuditCamera{model.sensor(),inverse,model.working,input.original.width,
-                                                       input.original.height,fingerprint,{}};
-            }
-            source_horizon=review_mixed_source_line_horizon({rgba.get(),4*area},w,h,source_cameras,paths,
-                                                          reports/"mixed-source-lines.csv");
-            horizon=source_horizon->horizon;
-        } catch (const std::exception &error) {
-            std::ofstream unavailable(reports/"mixed-source-horizon-error.txt");
-            unavailable<<error.what()<<'\n';
-        }
+        const auto [horizon,source_horizon]=evaluate_horizon({rgba.get(),4*area},reports/"mixed-source-lines.csv");
         write_rgb_png(staged/"export-coverage.png",coverage);
         write_rgb_png(staged/"source-map.png",owner);
+        // A complete raster also needs a bound, empty visibility ledger for the gap stage.
+        const bool write_visibility=stage_visibility || (review_geometry && composed.covered<area);
+        if(write_visibility)
+            write_mixed_gap_diagnosis(staged,{rgba.get(),4*area},composed,inputs,cameras,models,project,!stable_pair_sources.empty());
         if(horizon) {
             auto nadir=coverage;
             std::ranges::fill(nadir.pixels,0);
@@ -491,10 +952,12 @@ MixedExportEvidence stitch_mixed_fisheye(const fs::path &output,std::span<const 
             write_rgb_png(staged/"nadir-review.png",nadir);
         }
         write_spherical_view_manifest(staged,"panorama");
+        if(recovered_component)
+            fs::copy_file(verified_component,staged/"verified-camera-component.csv");
         std::ofstream report(staged/"export-report.json");
         report<<std::setprecision(17)<<"{\"image\":\"panorama.png\",\"status\":\"review_required\","
               "\"model\":\""<<(fit.rectilinear&&!extended?"rectilinear_rotation_calibration":"mixed_fisheye_calibration")<<"\",\"centre_model\":\""
-              <<(extended?"per_source":fit.individual_centres?"individual":"shared")<<"\",\"width\":"<<w<<",\"height\":"<<h
+              <<(projected?"shared":extended?"per_source":(fit.individual_centres || loop_update)?"individual":"shared")<<"\",\"width\":"<<w<<",\"height\":"<<h
               <<",\"opaque_pixels\":"<<composed.covered<<",\"transparent_pixels\":"<<area-composed.covered
               <<",\"source_count\":"<<inputs.size()<<",\"located_cameras\":"
               <<std::ranges::count_if(models,[](const auto &model){return model.optical_to_reference.has_value();})
@@ -502,17 +965,67 @@ MixedExportEvidence stitch_mixed_fisheye(const fs::path &output,std::span<const 
               <<",\"direct_colour_conflicts\":"<<blend.before<<",\"measured_detail_edges\":"<<blend.measured_details
               <<",\"coverage_mask\":\"export-coverage.png\",\"source_map\":\"source-map.png\","
               "\"source_manifest\":\"../logs/sources.csv\",\"pair_evidence\":\"../logs/"
-              <<(recovery==CameraRecovery::rebased?"spatial-recovery/rebase":recovery==CameraRecovery::isolated?"spatial-recovery/isolated":
+              <<(projected?"projection-retry/fit":recovery==CameraRecovery::centred?"spatial-recovery/centre-retry":
+                 recovery==CameraRecovery::rebased?"spatial-recovery/rebase":recovery==CameraRecovery::isolated?"spatial-recovery/isolated":
                  extended?"spatial-recovery":refined?"rectilinear-refinement":fit.rectilinear?"pinhole":"calibration")<<"/heldout-edges.csv\","
               "\"floor_mode\":\"source_projection_only\",\"clean_floor_verified\":false,"
               "\"measured_coverage\":{\"equatorial_run_degrees\":"<<equatorial_coverage(composed.owner,w,h)
               <<",\"north_row_opaque\":"<<north<<",\"south_row_opaque\":"<<south<<'}';
+        if (rim_context_requested && composed.covered<area) {
+            constexpr auto name="component-rim-context.png";
+            const auto count=write_rim_context_mask(staged/name,composed,cameras,project);
+            report<<",\"component_inference_context\":{\"excluded_mask\":\""<<name<<"\",\"excluded_pixels\":"<<count
+                  <<",\"mask_sha256\":\""<<file_sha256(staged/name)<<"\",\"source_sha256\":\""
+                  <<file_sha256(preview)<<"\",\"scope\":\"predictor_input_only\"}";
+        }
+        if(pair_profile){
+            report<<",\"pair_profile_evidence\":\"../logs/profile-pair/report.json\","
+                     "\"pair_profile_scope\":\"relative_rotation_under_external_lens_calibration\","
+                     "\"pair_profile_receipt_sha256\":\""<<file_sha256(logs/"profile-pair/report.json")<<"\"";
+        }
+        if(write_visibility)
+            report<<",\"coverage_diagnosis\":\"coverage-diagnosis.json\"";
+        if(recovered_component)
+            report<<",\"initial_verified_camera_component\":\"verified-camera-component.csv\"";
+        const auto append_view_hint=[&] {
+            if(horizon)return;
+            if(const auto down=camera_down_hint(models)) {
+                constexpr auto degrees=180./std::numbers::pi;
+                report<<",\"view_hint\":{\"status\":\"camera_consensus_only\",\"pitch\":"
+                      <<std::atan2(-down->z,down->y)*degrees<<",\"roll\":"
+                      <<std::asin(std::clamp(down->x,-1.,1.))*degrees<<'}';
+            }
+        };
+        if(projected) {
+            const auto retry=logs/"projection-retry";
+            const auto poses=levelled?"levelled-cameras.csv":"render-cameras.csv";
+            const auto selection=levelled?"levelled-selection.csv":"selection.csv";
+            report<<",\"spatial_camera_recovery\":{\"decision\":\"../logs/projection-retry/"<<selection
+                  <<"\",\"method\":\"equal_area_sift\",\"status\":\"selected\","
+                    "\"cameras\":\"../logs/projection-retry/"<<poses<<"\",\"sha256\":\""
+                  <<file_sha256(retry/poses)<<"\",\"checks\":\"../logs/projection-retry/old-controls.csv\","
+                    "\"split\":\"../logs/projection-retry/training-split.csv\","
+                    "\"sampling_basis\":\""<<(levelled?"camera_consensus":"fit")<<"\"";
+            append_view_hint();
+            report<<'}';
+        }
         if(extended) {
-            report<<",\"spatial_camera_recovery\":{\"decision\":\"../logs/spatial-recovery/export-decision.csv\",\"status\":\"selected\"";
+            const bool centred=recovery==CameraRecovery::centred;
+            const auto stage=centred?"centre-retry":"rebase";
+            report<<",\"spatial_camera_recovery\":{\"decision\":\"../logs/spatial-recovery/"
+                  <<(centred?"centre-retry/":"")<<"export-decision.csv\",\"status\":\"selected\"";
             if(recovery==CameraRecovery::isolated)
                 report<<",\"retained_inputs\":\"../logs/spatial-recovery/isolated/sources.csv\"";
-            if(recovery==CameraRecovery::rebased)
-                report<<",\"source_coverage_check\":\"../logs/spatial-recovery/rebase/coverage.csv\"";
+            if(recovery==CameraRecovery::rebased || centred) {
+                report<<",\"source_coverage_check\":\"../logs/spatial-recovery/"<<stage<<"/coverage.csv\"";
+                const auto refit=logs/"spatial-recovery"/stage/"domain-restart/render-cameras.csv";
+                if (bounded_calibration && fs::is_regular_file(refit)) {
+                    report<<",\"method\":\""<<(centred?"shared_centre_refit":"inner_split_optical_restart")
+                          <<"\",\"cameras\":\"../logs/spatial-recovery/"<<stage<<"/domain-restart/render-cameras.csv\","
+                            "\"sha256\":\""<<file_sha256(refit)<<"\"";
+                    append_view_hint();
+                }
+            }
             report<<'}';
         }
         if(refined)
@@ -525,13 +1038,27 @@ MixedExportEvidence stitch_mixed_fisheye(const fs::path &output,std::span<const 
                       "\"evidence\":\"../logs/transport-audit.json\","
                       "\"original_colour_projection\":\"../logs/transport-physical.png\"}";
         }
+        if (bounded_calibration && fs::is_regular_file(logs/"bounded-calibration/decision.json")) {
+            report<<",\"radial_retry\":{\"decision\":\"../logs/bounded-calibration/decision.json\",\"sha256\":\""
+                  <<file_sha256(logs/"bounded-calibration/decision.json")<<"\"}";
+        }
         if(consider_rectilinear)
             report<<",\"projection_evidence\":\"../logs/projection-selection.json\"";
+        if(colour_sources)
+            report<<",\"colour_review\":{\"image\":\"panorama.png\",\"edges\":\"colour-conflicts.csv\","
+                    "\"original_samples\":\"colour-source-diagnosis.csv\",\"counts\":{"
+                    "\"no_shared_ray_samples\":"<<colour_sources->no_shared_samples
+                  <<",\"all_shared_sources_clip\":"<<colour_sources->all_shared_sources_clip
+                  <<",\"residual_on_aligned_edge\":"<<colour_sources->aligned_with_unclipped_samples
+                  <<",\"geometry_unconfirmed_with_unclipped_samples\":"<<colour_sources->unconfirmed_with_unclipped_samples
+                  <<"},\"clip_flags\":\"source:first:second, RGB dark bits 0-2 and RGB white bits 3-5\"}";
         if(blend.tone_reviewed) {
             report<<",\"tone_review\":{\"audit\":\"../logs/mixed-tone-review.json\","
                       "\"colour_residuals\":\"mixed-colour-residuals.csv\",\"edited_pixels\":"<<blend.tone_pixels;
             if(blend.tone_pixels)report<<",\"mask\":\"mixed-tone-mask.png\"";
             if(blend.aligned_tone_reviewed)report<<",\"aligned_audit\":\"../logs/aligned-tone-review.json\"";
+            if(fs::is_regular_file(blend_dir/"transport-followup.json"))
+                report<<",\"transport_followup_audit\":\"../logs/transport-followup.json\"";
             report<<'}';
         }
         if(horizon)
@@ -552,16 +1079,61 @@ MixedExportEvidence stitch_mixed_fisheye(const fs::path &output,std::span<const 
                     ",\"edges\":\"seam-geometry.csv\",\"mask\":\"seam-geometry.png\""
                   <<",\"aligned\":"<<geometry->aligned<<",\"displaced\":"<<geometry->displaced
                   <<",\"unmeasured\":"<<geometry->unmeasured<<",\"wrap_edges\":"<<geometry->wrap_edges
-                  <<",\"comparison_sphere_width\":2048,\"maximum_aligned_displacement_px\":2}";
+                  <<",\"comparison_sphere_width\":2048,\"maximum_aligned_displacement_px\":2";
+            if (oblique) {
+                const auto measured=oblique->aligned+oblique->displaced;
+                if (measured>geometry->unmeasured)
+                    throw std::runtime_error("Unexpected oblique evidence outside unmeasured boundaries");
+                report<<",\"oblique\":{\"aligned\":"<<oblique->aligned<<",\"displaced\":"<<oblique->displaced
+                      <<",\"still_unmeasured\":"<<geometry->unmeasured-measured
+                      <<",\"edges\":\"seam-geometry-additional.csv\",\"mask\":\"seam-geometry-additional.png\"}";
+            }
+            report<<'}';
         }
         report<<"}\n";
         finish(report);
         std::vector<std::uint8_t> mask(area);
         for(std::size_t p=0;p<area;++p)
             mask[p]=rgba.get()[4*p+3];
-        return {staged,reports,direct,composed.covered,blend.after,std::move(geometry),std::move(mask),blend.transport_verified,horizon.has_value(),blend.colour_conflict_edges};
+        MeasuredProjectionSources coverage_sources;
+        // The spatially blended rectilinear correction is not described by a single camera model.
+        if (stage_visibility && !refined) {
+            coverage_sources.resize(inputs.size());
+            for (std::size_t i=0;i<inputs.size();++i) {
+                const auto& model=models[i];
+                if (!has_acquired_projection(i,model)) continue;
+                const auto& m=*model.optical_to_reference;
+                const Homography inverse{m[0],m[3],m[6],m[1],m[4],m[7],m[2],m[5],m[8]};
+                const auto& photo=inputs[i];
+                coverage_sources[i]=MeasuredProjectionSource{photo.file,
+                    {model.sensor(),inverse,model.working,photo.shape.width,photo.shape.height,
+                     photo.fingerprint,cameras[i].aperture.circle}};
+            }
+        }
+        // Retain the actual selected camera model, not an earlier rejected
+        // alternative. A local blend which has no one camera model is excluded.
+        std::vector<MixedOpticsCamera> planar_models;
+        if (stage_visibility && !refined && composed.covered<area)
+            planar_models.assign(models.begin(),models.end());
+        return {staged,reports,direct,composed.covered,blend.after,std::move(geometry),std::move(mask),
+                blend.transport_verified,horizon.has_value(),blend.colour_conflict_edges,std::move(coverage_sources),
+                std::move(planar_models),oblique?oblique->displaced:0,
+                oblique?oblique->aligned+oblique->displaced:0};
     };
-    auto selected=render(work_directory.directory/"baseline",baseline,fit.cameras);
+    auto selected=render(work_directory.directory/"baseline",baseline,fit.cameras,false,nullptr,
+                         direct_recovery?CameraRecovery::equal_area:CameraRecovery::none);
+    if(direct_recovery) {
+        std::ofstream record(logs/"projection-retry/selection.csv");
+        record<<"status,previous_render,new_sources,pixels,displaced,conflicts\n"
+              <<"selected,unavailable,"<<available<<','<<selected.covered<<','
+              <<selected.geometry->displaced+selected.extra_displaced<<','<<selected.colour<<'\n';
+        finish(record);
+    }
+#ifdef PANORAMA_HAVE_PAIR_PROFILE
+    if(!direct_recovery) {
+#include "fisheye_gap/loop_render.inc"
+    }
+#endif
     bool adopted=false;
     if (review_geometry && selected.geometry && selected.covered<selected.mask.size() &&
         !fit.rectilinear_candidate.empty()) try {
@@ -578,7 +1150,7 @@ MixedExportEvidence stitch_mixed_fisheye(const fs::path &output,std::span<const 
             const auto original=baseline(frame,world);
             const auto proposal=nominal(frame,world,fit.rectilinear_candidate[frame],updated[frame]);
             if (!proposal || !original)return proposal ? proposal : original;
-            const auto &raw=inputs[frame].original;
+            const auto &raw=inputs[frame].shape;
             const auto margin=[&](Point2d p){return std::min({p.x,p.y,raw.width-1.-p.x,raw.height-1.-p.y});};
             const auto next=margin(proposal->native);
             const auto dx=proposal->native.x-original->native.x,dy=proposal->native.y-original->native.y;
@@ -600,11 +1172,11 @@ MixedExportEvidence stitch_mixed_fisheye(const fs::path &output,std::span<const 
             const auto same=dir/"prior.png";
             fs::create_hard_link(selected.output/"panorama.png",same);
             const auto owners=read_rgb8(selected.output/"source-map.png");
-            return review_mixed_seam_geometry(same,owners,source_images,[&](std::size_t f,capture_calibration::Ray ray)
+            return measure_seams(same,owners,[&](std::size_t f,capture_calibration::Ray ray)
                     ->std::optional<cv::Point2d> {
                 const auto point=candidate(f,{ray[0],ray[1],ray[2]});
                 return point ? std::optional(cv::Point2d{point->native.x,point->native.y}) : std::nullopt;
-            });
+            },nullptr,nullptr);
         };
         const auto &prior=*selected.geometry;
         const auto available=[&](std::size_t from,std::size_t to,const FactorySeamGeometry &evidence) {
@@ -669,8 +1241,9 @@ MixedExportEvidence stitch_mixed_fisheye(const fs::path &output,std::span<const 
         const auto evidence=logs/"spatial-recovery";
         fs::create_directory(evidence);
         try {
-            const auto claims=match_opencv_sift_spatial(work);
-            work.clear();
+            spatial_points=match_opencv_sift_spatial(work);
+            const auto& claims=spatial_points;
+            if(shifted_matcher.empty())work.clear();
             std::vector<MixedOpticsCamera> extended;
             try {
                 const auto alternative=calibrate_mixed_fisheye(evidence/"proposed",frames,claims,consider_rectilinear);
@@ -706,24 +1279,30 @@ MixedExportEvidence stitch_mixed_fisheye(const fs::path &output,std::span<const 
             }
 
             if(extended.empty() && !selected.verified_horizon && selected.geometry->aligned==0) {
-                extended=rebase_mixed_calibration(evidence/"rebase",frames,fit.cameras,primary_claims,claims,consider_rectilinear);
+                extended=rebase_mixed_calibration(evidence/"rebase",frames,fit.cameras,primary_claims,claims,consider_rectilinear,bounded_calibration);
                 if(!extended.empty())recovery=CameraRecovery::rebased;
             }
             const bool rebased=recovery==CameraRecovery::rebased;
-            std::ofstream decision(evidence/"export-decision.csv");
-            decision<<"status,prior_coverage,candidate_coverage,missing_prior_coverage,prior_proven_edges,"
-                       "retained_proven_edges,prior_displaced,candidate_displaced,prior_colour,candidate_colour,"
-                       "new_colour_on_prior_area,candidate_cameras\n";
-            if(extended.empty()) {
-                decision<<"unconfirmed_new_camera_links,"<<selected.covered<<",,,,,,,,,,\n";
-                finish(decision);
-            } else {
+            // Preserve a previously accepted render. Only retry a connected
+            // shared model rejected by the raster colour test alone.
+            const auto assess=[&](CameraRecovery attempt) {
+                const bool centred=attempt==CameraRecovery::centred;
+                const auto audit=centred?evidence/"centre-retry":evidence/"rebase";
+                std::ofstream decision((centred?audit:evidence)/"export-decision.csv");
+                decision<<"status,prior_coverage,candidate_coverage,missing_prior_coverage,prior_proven_edges,"
+                           "retained_proven_edges,prior_displaced,candidate_displaced,prior_colour,candidate_colour,"
+                           "new_colour_on_prior_area,candidate_cameras\n";
+                if(extended.empty()) {
+                    decision<<"unconfirmed_new_camera_links,"<<selected.covered<<",,,,,,,,,,\n";
+                    finish(decision);
+                    return false;
+                }
                 std::vector<FisheyeSensor> sensors;
                 for(const auto &model:extended)sensors.push_back(model.sensor());
                 const auto project=[&](std::size_t i,Direction3d ray) {
                     return nominal(i,ray,extended[i],sensors[i]);
                 };
-                auto proposal=render(work_directory.directory/"spatial",project,extended,false,nullptr,recovery);
+                auto proposal=render(work_directory.directory/(centred?"centred":"spatial"),project,extended,false,nullptr,attempt);
                 const auto &old_geometry=*selected.geometry;
                 const auto &new_geometry=*proposal.geometry;
                 const auto old_owners=read_rgb8(selected.output/"source-map.png");
@@ -746,7 +1325,7 @@ MixedExportEvidence stitch_mixed_fisheye(const fs::path &output,std::span<const 
                         const auto point=baseline(f,old_world);
                         const auto &camera=extended[f];
                         if(!point||!camera.optical_to_reference){++lost;continue;}
-                        const auto &image=inputs[f].original;
+                        const auto &image=inputs[f].shape;
                         const Point2d working{(point->native.x+.5)*camera.working.width/image.width-.5,
                                               (point->native.y+.5)*camera.working.height/image.height-.5};
                         const auto ray=sensors[f].direction(working);
@@ -775,7 +1354,7 @@ MixedExportEvidence stitch_mixed_fisheye(const fs::path &output,std::span<const 
                         for(std::size_t probe=0;probe<extended.size();++probe)
                             if(project(probe,centre)){++known_empty;++lost;break;}
                     }
-                    std::ofstream ledger(evidence/"rebase"/"coverage.csv");
+                    std::ofstream ledger(audit/"coverage.csv");
                     ledger<<"prior_opaque,reprojected_through_same_source,has_covered_cells,fractional_cells,"
                             "nearest_centre_uncovered,acquired_centres_left_empty,unverified_or_lost\n"
                           <<selected.covered<<','<<mapped<<','<<covered_cells<<','<<fractional
@@ -803,9 +1382,10 @@ MixedExportEvidence stitch_mixed_fisheye(const fs::path &output,std::span<const 
                 const bool audited=(!proposal.colour || !proposal.colour_edges.empty()) &&
                                    (!selected.colour || !selected.colour_edges.empty());
                 const bool colours_preserved=rebased ? proposal.colour<=selected.colour : !new_conflicts;
-                const auto accepted=audited && count>available && !lost && proposal.covered>selected.covered &&
+                const bool geometry_ok=audited && count>available && !lost && proposal.covered>selected.covered &&
                     retained==old_geometry.edges.size() && new_geometry.displaced<=old_geometry.displaced &&
-                    (!rebased || new_geometry.aligned>0) && colours_preserved;
+                    (!rebased || new_geometry.aligned>0);
+                const bool accepted=geometry_ok && colours_preserved;
                 decision<<(accepted?"selected":"retained_baseline")<<','<<selected.covered<<','<<proposal.covered
                         <<','<<lost<<','<<old_geometry.edges.size()<<','<<retained<<','<<old_geometry.displaced
                         <<','<<new_geometry.displaced<<','<<selected.colour<<','<<proposal.colour<<',';
@@ -825,6 +1405,16 @@ MixedExportEvidence stitch_mixed_fisheye(const fs::path &output,std::span<const 
                                     : MixedSourceProblem::Reason::unconfirmed_geometry});
                     }
                 }
+                return bounded_calibration && !consider_rectilinear && attempt==CameraRecovery::rebased &&
+                       geometry_ok && !colours_preserved && count==inputs.size();
+            };
+            if(assess(recovery)) {
+                auto retry=rebase_mixed_calibration(evidence/"centre-retry",frames,fit.cameras,
+                                                    primary_claims,claims,false,true,extended);
+                if(!retry.empty()) {
+                    extended=std::move(retry);
+                    assess(CameraRecovery::centred);
+                }
             }
         } catch(const std::exception &error) {
             std::ofstream refused(evidence/"failure.txt");
@@ -833,9 +1423,107 @@ MixedExportEvidence stitch_mixed_fisheye(const fs::path &output,std::span<const 
         }
     }
 
+#include "fisheye_gap/projection_render.inc"
+
     for(const auto &record:fs::directory_iterator(selected.reports))
         fs::copy_file(record.path(),logs/record.path().filename());
+
+    if(streamed) {
+        std::ofstream telemetry(logs/"streamed-sources.csv");
+        telemetry<<"sources,total_native_pixels,largest_native_source,native_reads_after_preparation\n"
+                 <<inputs.size()<<','<<total_native_pixels<<','<<largest_native_source<<','<<native_reads<<'\n';
+        finish(telemetry);
+    }
+#ifdef PANORAMA_HAVE_SPHERE_GAP
+    // Keep the conservative render authoritative. A second composition may
+    // use real sensor paths rejected by the inscribed-disk approximation.
+    // It must not influence fitting, source selection in the primary image,
+    // the synthetic mask, or the decision to release a sphere.
+    if (stage_visibility && review_geometry && !streamed && !fit.rectilinear &&
+        !selected.planar_models.empty() && acquired_count(selected.planar_models)==inputs.size() &&
+        std::ranges::any_of(rim_reports,[](const auto& r){return r.has_value();})) try {
+        const auto& models=selected.planar_models;
+        std::vector<RimVisibility> fields(inputs.size());
+        std::vector<FisheyeSensor> sensors;
+        sensors.reserve(inputs.size());
+        for (std::size_t i=0;i<inputs.size();++i) {
+            sensors.push_back(models[i].sensor());
+            if (rim_reports[i])fields[i]=optical_path_field(inputs[i].resident,*rim_reports[i]);
+        }
+        const auto supplemented=[&](std::size_t f,Direction3d world)->std::optional<SourceProjection> {
+            const auto p=project_native(models[f],sensors[f],inputs[f].shape,world,true);
+            if (!p || cameras[f].aperture.contains_interpolation_taps(p->native)) return p;
+            if (!fields[f].contains(p->native)) return {};
+            for (std::size_t peer=0;peer<models.size();++peer) {
+                if (f==peer || inputs[peer].sha256==inputs[f].sha256) continue;
+                const auto q=project_native(models[peer],sensors[peer],inputs[peer].shape,world,true);
+                if (q && (cameras[peer].aperture.contains_interpolation_taps(q->native) ||
+                          fields[peer].contains(q->native,RimVisibility::Use::witness))) return p;
+            }
+            return {};
+        };
+        bool gain=false;
+        for (std::size_t p=0;!gain && p<selected.mask.size();++p) {
+            if (selected.mask[p]) continue;
+            const auto world=equirectangular_direction({double(p%sphere_width),double(p/sphere_width)},
+                                                       sphere_width,sphere_width/2);
+            for (std::size_t f=0;f<models.size();++f) {
+                if (!fields[f].support.empty() && supplemented(f,world)) {gain=true;break;}
+            }
+        }
+        if (gain) {
+            const auto alternate=render(work_directory.directory/"rim-candidate",supplemented,models);
+            const SeamSourceProjection projection=[&](std::size_t f,capture_calibration::Ray ray)
+                    ->std::optional<cv::Point2d> {
+                const auto q=supplemented(f,{ray[0],ray[1],ray[2]});
+                if (!q) return {};
+                return cv::Point2d{q->native.x,q->native.y};
+            };
+            const auto receipt=work_directory.directory/"rim-metrics";
+            write_rim_review(selected.output,alternate.output,receipt,source_images,projection);
+            fs::rename(receipt,logs/"rim-review");
+        }
+    } catch (const std::exception& e) {
+        std::ofstream(logs/"rim-review-error.txt")<<e.what()<<'\n';
+    }
+    if (!selected.planar_models.empty()) {
+        std::vector<PlanarDonorView> views;
+        for (std::size_t i=0;i<inputs.size();++i)
+            views.push_back({inputs[i].file,inputs[i].sha256,selected.planar_models[i],cameras[i].aperture,
+                cameras[i].aperture_measured});
+        if(review_colour_strips&&!pair_profile)write_outer_signal_evidence(selected.output,views);
+        try {
+            write_aperture_donor_preview(selected.output,views);
+        } catch (const std::exception &error) {
+            for (const auto *name:{"aperture-donor-preview.png","aperture-donor-labels.png","aperture-donor-review.json"}) {
+                std::error_code ignored;
+                fs::remove(selected.output/name,ignored);
+            }
+            std::ofstream failure(logs/"aperture-donor-error.txt");
+            failure<<error.what()<<'\n';
+        }
+#ifdef PANORAMA_HAVE_SPHERE_GAP_MODEL
+        if (!shifted_matcher.empty()) {
+            try {
+                write_shifted_donor_review(selected.output,work,views,shifted_matcher,lama_model);
+            } catch (const std::exception& error) {
+                std::ofstream(logs/"shifted-donor-error.txt")<<error.what()<<'\n';
+            }
+        }
+#endif
+        try {
+            write_planar_donor_preview(selected.output,views,primary_claims);
+        } catch (const std::exception &error) {
+            for (const auto *name:{"planar-donor-preview.png","planar-donor-labels.png","planar-donor-review.json"}) {
+                std::error_code ignored;
+                fs::remove(selected.output/name,ignored);
+            }
+            std::ofstream failure(logs/"planar-donor-error.txt");
+            failure<<error.what()<<'\n';
+        }
+    }
+#endif
     fs::rename(selected.output,output/"result");
-    return {selected.covered,selected.mask.size(),available};
+    return {selected.covered,selected.mask.size(),available,std::move(selected.coverage_sources)};
 }
 } // namespace panorama::fisheye_cli

@@ -1,3 +1,6 @@
+#ifdef PANORAMA_HAVE_OPENCV_BLENDING
+#include "fisheye_gap/overlap_feather.hpp"
+#endif
 #include "panorama/screened_gradient.hpp"
 #include "fisheye_mixed_export.hpp"
 #include "fisheye_commands.hpp"
@@ -4450,11 +4453,16 @@ PlaneReplay verify_plane(const fs::path &p,std::size_t attached,const Table &sou
 
 #include "verify_fisheye_floor_recovery_api.inc"
 
+#include "verify_fisheye_transport_aligned.inc"
+
 panorama::fisheye_cli::MixedBlendEvidence panorama::fisheye_cli::select_mixed_colour(
         const fs::path &direct,const fs::path &scratch,const RgbImage &owners,
         const SphericalComposition &composition,const SphericalSourceSampler &sample,bool refine_transition,
-        const FactorySeamGeometry *geometry,const fs::path &physical_reference,bool collect_colour_conflicts) {
+        const FactorySeamGeometry *geometry,const fs::path &physical_reference,bool collect_colour_conflicts,
+        const MixedRasterCheck &orientation_check,bool compare_seam_energy,bool feather_overlap) {
 #ifndef PANORAMA_HAVE_OPENCV_BLENDING
+    (void)compare_seam_energy;
+    (void)feather_overlap;
     (void)scratch;
     (void)owners;
     (void)composition;
@@ -4463,6 +4471,7 @@ panorama::fisheye_cli::MixedBlendEvidence panorama::fisheye_cli::select_mixed_co
     (void)geometry;
     (void)physical_reference;
     (void)collect_colour_conflicts;
+    (void)orientation_check;
     return {direct};
 #else
     const auto w=owners.width,h=owners.height,area=w*h;
@@ -4528,8 +4537,19 @@ panorama::fisheye_cli::MixedBlendEvidence panorama::fisheye_cli::select_mixed_co
         fs::copy_file(result.selected,guarded);
         const auto constrained=constrain_factory_blend_edges(guarded,reference,samples,w,h,true);
         const auto restored=restore_selected_details(guarded,reference,samples,w,h,{},{},{});
-        const auto final=audit_colour_png(guarded,reference,samples,w,h,{},{},{},true);
-        const auto [checked,weak]=check_details(guarded,reference);
+        auto final=audit_colour_png(guarded,reference,samples,w,h,{},{},{},true);
+        auto [checked,weak]=check_details(guarded,reference);
+        auto final_raster=guarded;
+        if(orientation_check && geometry && refine_transition && final.safe && !weak && final.conflicts_after) try {
+            if(auto polished=improve_transported_tone(scratch,guarded,reference,samples,w,h,*geometry,final,
+                                                    orientation_check,check_details)) {
+                final_raster=std::move(polished->raster);
+                final=std::move(polished->audit);
+                checked=polished->details;
+            }
+        } catch(const std::exception &error) {
+            std::cerr<<"Transport follow-up retained the verified raster: "<<error.what()<<'\n';
+        }
         result.transport_verified=final.safe && !weak && final.conflicts_after<=raw.conflicts_after &&
                                   raw.unmeasured_cross_edges==final.unmeasured_cross_edges;
         std::ofstream audit(scratch/"transport-audit.json");
@@ -4544,13 +4564,13 @@ panorama::fisheye_cli::MixedBlendEvidence panorama::fisheye_cli::select_mixed_co
             result.before=raw.conflicts_after;
             result.after=final.conflicts_after;
             result.measured_details=checked;
-            result.selected=guarded;
+            result.selected=final_raster;
             result.tone_pixels=final.changed_pixels;
             result.tone_reviewed=true;
             result.aligned_tone_reviewed=false;
             result.tone_mask=scratch/"transport-colour-mask.png";
             const std::unique_ptr<stbi_uc,decltype(&stbi_image_free)> pixels(
-                stbi_load(guarded.string().c_str(),&rw,&rh,&channels,4),stbi_image_free);
+                stbi_load(final_raster.string().c_str(),&rw,&rh,&channels,4),stbi_image_free);
             require(pixels && rw==int(w) && rh==int(h) && channels==4,
                     "Could not bind the transported colour mask to the selected PNG");
             RgbImage mask{w,h,std::vector<std::uint8_t>(3*area)};
@@ -4578,13 +4598,21 @@ panorama::fisheye_cli::MixedBlendEvidence panorama::fisheye_cli::select_mixed_co
     constrain_factory_blend_edges(path,seam,samples,w,h,true);
     const auto result=audit_colour_png(path,seam,samples,w,h,{},{},{},true);
     const auto [checked,weakened]=check_details(path,seam);
-    const bool adopt=result.safe && result.conflicts_after<base.conflicts_after &&
+    // Equal conflict counts do not imply equal stitching. Only in a
+    // projection retry can a checked blend win on net gradient energy.
+    // Charge all new internal excess to the candidate, not just seam rows.
+    const bool smoother=compare_seam_energy && result.conflicts_after==base.conflicts_after &&
+        result.seam_energy_after+result.internal_energy_increase<base.seam_energy_after;
+    const bool adopt=result.safe && (result.conflicts_after<base.conflicts_after || smoother) &&
         result.unmeasured_cross_edges==base.unmeasured_cross_edges && !weakened;
     if(adopt)evidence={path,base.conflicts_after,result.conflicts_after,checked};
     std::ofstream report(scratch/"mixed-blend.json");
     report<<"{\"accepted\":"<<std::boolalpha<<adopt<<",\"before\":"<<base.conflicts_after
           <<",\"candidate\":"<<result.conflicts_after<<",\"detail_edges\":"<<checked
-          <<",\"weakened_details\":"<<weakened<<"}\n";
+          <<",\"weakened_details\":"<<weakened;
+    if(compare_seam_energy)report<<std::setprecision(17)<<",\"net_energy_gain\":"
+        <<base.seam_energy_after-result.seam_energy_after-result.internal_energy_increase;
+    report<<"}\n";
     finish(report);
     if(!refine_transition || !evidence.after)
         return verify_transfer(evidence,adopt?result:base);
@@ -4603,6 +4631,7 @@ panorama::fisheye_cli::MixedBlendEvidence panorama::fisheye_cli::select_mixed_co
                 "Mixed tone prior must be the exact selected raster");
         return reference;
     };
+#include "fisheye_gap/overlap_trial.inc"
     std::string_view decision="retained_verified_blend";
     try {
         const auto frozen=read_tone_reference(tone_base);

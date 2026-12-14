@@ -13,5 +13,6 @@ struct QooCamCalibration {
 
 std::optional<QooCamCalibration> read_qoocam_calibration(const std::filesystem::path &file);
 void verify_qoocam_alignment(FactoryCapture &capture,const std::filesystem::path &logs);
+void verify_v6_alignment(FactoryCapture &capture,const std::filesystem::path &logs);
 
 }

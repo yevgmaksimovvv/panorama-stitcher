@@ -1940,6 +1940,18 @@ std::optional<AlignedFloorBase> align_floor_source_pair(std::span<const std::uin
 } catch (const cv::Exception &) {
     return {};
 }
+RgbImage make_nadir_review_mask(std::size_t width,std::size_t height,Direction3d down) {
+    const auto area=checked_area(width,height);
+    RgbImage review{width,height,std::vector<std::uint8_t>(3*area)};
+    const auto threshold=std::cos(nadir_review_radius_degrees*std::numbers::pi/180.);
+    for (std::size_t i=0;i<area;++i) {
+        const auto ray=equirectangular_direction({double(i%width),double(i/width)},width,height);
+        if (ray.x*down.x+ray.y*down.y+ray.z*down.z>=threshold)
+            std::fill_n(review.pixels.begin()+3*i,3,255);
+    }
+    return review;
+}
+
 Direction3d horizon_down(const VerifiedHorizon &orientation) {
     constexpr auto rad=std::numbers::pi/180.;
     const auto pitch=orientation.pitch*rad,roll=orientation.roll*rad;
@@ -1947,16 +1959,18 @@ Direction3d horizon_down(const VerifiedHorizon &orientation) {
 }
 
 namespace {
+enum class HorizonSeed { estimated, nominal, signed_polar_depth };
 std::optional<VerifiedHorizon> verify_horizon_from_axis(std::span<const std::uint8_t> rgba,
         std::size_t width,std::size_t height,Direction3d down,bool align_sampling_charts,
-        bool nominal_seed,bool use_covered_headings=false) try {
+        HorizonSeed seed_kind,bool use_covered_headings=false) try {
+    const bool require_bidirectional_refinement=seed_kind!=HorizonSeed::estimated;
     constexpr double rad=std::numbers::pi/180.;
     const auto norm=std::hypot(down.x,down.y,down.z);
     if (!std::isfinite(norm) || norm<=0.)
         return {};
     cv::Vec3d axis{down.x/norm,down.y/norm,down.z/norm};
     const auto tilt=std::acos(std::clamp(axis[1],-1.,1.));
-    if ((!nominal_seed && tilt<.5*rad) || (!align_sampling_charts && tilt>45*rad))
+    if ((!require_bidirectional_refinement && tilt<.5*rad) || (!align_sampling_charts && tilt>45*rad))
         return {};
 
     // Camera positions propose the axis. Architectural lines, which were
@@ -2059,6 +2073,7 @@ std::optional<VerifiedHorizon> verify_horizon_from_axis(std::span<const std::uin
         after_loss+=after_direction;
     }
     std::size_t heldout_before=0,heldout_after=0;
+    std::optional<VerifiedPolarAxis> retained_polar_axis;
     if (align_sampling_charts) {
         struct Score {
             std::size_t directions=0,support=0;
@@ -2078,6 +2093,21 @@ std::optional<VerifiedHorizon> verify_horizon_from_axis(std::span<const std::uin
             }
             return out;
         };
+        if (seed_kind==HorizonSeed::signed_polar_depth) {
+            // Sign comes from original-camera parallax, not from these lines.
+            // Each disjoint fold must independently support the unchanged axis.
+            VerifiedPolarAxis evidence;
+            const cv::Vec3d nominal{0.,1.,0.};
+            constexpr std::array<std::size_t,2> folds{0,1};
+            if (std::ranges::all_of(folds,[&](std::size_t fold) {
+                    const auto before=score(nominal,fold),after=score(axis,fold);
+                    evidence.directions[fold]=after.directions;
+                    evidence.before[fold]=before.support;
+                    evidence.after[fold]=after.support;
+                    return after.directions>=3 && after.support>before.support && after.loss<before.loss;
+                }))
+                retained_polar_axis=evidence;
+        }
         const auto propose=[&](std::size_t fold) {
             std::vector<std::pair<std::size_t,cv::Vec3d>> training;
             for (std::size_t slot=fold;slot<line_planes.size();slot+=2)
@@ -2114,37 +2144,41 @@ std::optional<VerifiedHorizon> verify_horizon_from_axis(std::span<const std::uin
             const auto prior_check=score(axis,1),proposal_check=score(proposed,1);
             if (proposal_check.directions>=3 && proposal_check.support>prior_check.support &&
                 proposal_check.loss<prior_check.loss) {
-                if (nominal_seed) {
-                    // Without a floor or ring axis, require the opposite split to
-                    // independently find and confirm the same small correction.
+                bool agrees=true;
+                if (require_bidirectional_refinement) {
+                    // Both groups must find and independently confirm the correction.
                     const auto [reverse,reverse_fit]=propose(1);
                     const auto reverse_check=score(reverse,0),nominal_check=score(axis,0);
-                    if (proposed.dot(axis)>std::cos(.5*rad) || reverse_fit.directions<3 ||
-                        reverse.dot(proposed)<std::cos(1.5*rad) || reverse_check.directions<3 ||
-                        reverse_check.support<=nominal_check.support || reverse_check.loss>=nominal_check.loss)
-                        return {};
+                    agrees=proposed.dot(axis)<=std::cos(.5*rad) && reverse_fit.directions>=3 &&
+                        reverse.dot(proposed)>=std::cos(1.5*rad) && reverse_check.directions>=3 &&
+                        reverse_check.support>nominal_check.support && reverse_check.loss<nominal_check.loss;
                 }
-                axis=proposed;
-                heldout_before=prior_check.support;
-                heldout_after=proposal_check.support;
-                after_inliers=0;
-                after_loss=0.;
-                improved_directions=0;
-                for (const auto &heading:line_planes) {
-                    double initial=0.,updated=0.;
-                    for (auto plane:heading) {
-                        const auto residual=incidence(plane,axis);
-                        after_inliers+=residual<=1.5*rad;
-                        initial+=std::min(incidence(plane,{0,1,0}),4*rad);
-                        updated+=std::min(residual,4*rad);
+                if (!agrees && !retained_polar_axis)
+                    return {};
+                if (agrees) {
+                    retained_polar_axis.reset();
+                    axis=proposed;
+                    heldout_before=prior_check.support;
+                    heldout_after=proposal_check.support;
+                    after_inliers=0;
+                    after_loss=0.;
+                    improved_directions=0;
+                    for (const auto &heading:line_planes) {
+                        double initial=0.,updated=0.;
+                        for (auto plane:heading) {
+                            const auto residual=incidence(plane,axis);
+                            after_inliers+=residual<=1.5*rad;
+                            initial+=std::min(incidence(plane,{0,1,0}),4*rad);
+                            updated+=std::min(residual,4*rad);
+                        }
+                        after_loss+=updated;
+                        improved_directions+=updated<initial;
                     }
-                    after_loss+=updated;
-                    improved_directions+=updated<initial;
                 }
             }
         }
     }
-    if (nominal_seed && !heldout_after)
+    if (require_bidirectional_refinement && !heldout_after && !retained_polar_axis)
         return {};
     if (improved_directions<3 || after_inliers<=before_inliers || after_loss>=before_loss)
         return {};
@@ -2152,7 +2186,7 @@ std::optional<VerifiedHorizon> verify_horizon_from_axis(std::span<const std::uin
     // C++ projection the Y axis points down and the Z axis points forward.
     return VerifiedHorizon{std::atan2(-axis[2],axis[1])/rad,std::asin(axis[0])/rad,
         std::acos(std::clamp(axis[1],-1.,1.))/rad,measured,improved_directions,before_inliers,after_inliers,
-        heldout_before,heldout_after};
+        heldout_before,heldout_after,retained_polar_axis};
 } catch (const cv::Exception &) {
     return {};
 }
@@ -2160,16 +2194,22 @@ std::optional<VerifiedHorizon> verify_horizon_from_axis(std::span<const std::uin
 
 std::optional<VerifiedHorizon> verify_horizon(std::span<const std::uint8_t> rgba,
         std::size_t width,std::size_t height,Direction3d down,bool align_sampling_charts) {
-    return verify_horizon_from_axis(rgba,width,height,down,align_sampling_charts,false);
+    return verify_horizon_from_axis(rgba,width,height,down,align_sampling_charts,HorizonSeed::estimated);
 }
 
 std::optional<VerifiedHorizon> verify_horizon_in_covered_headings(std::span<const std::uint8_t> rgba,
         std::size_t width,std::size_t height,Direction3d down) {
-    return verify_horizon_from_axis(rgba,width,height,down,true,false,true);
+    return verify_horizon_from_axis(rgba,width,height,down,true,HorizonSeed::estimated,true);
 }
 
 std::optional<VerifiedHorizon> verify_nominal_line_horizon(std::span<const std::uint8_t> rgba,
         std::size_t width,std::size_t height) {
-    return verify_horizon_from_axis(rgba,width,height,{0,1,0},true,true);
+    return verify_horizon_from_axis(rgba,width,height,{0,1,0},true,HorizonSeed::nominal);
 }
+
+std::optional<VerifiedHorizon> verify_partial_ring_line_horizon(std::span<const std::uint8_t> rgba,
+        std::size_t width,std::size_t height,Direction3d ring_down) {
+    return verify_horizon_from_axis(rgba,width,height,ring_down,true,HorizonSeed::signed_polar_depth);
+}
+
 } // namespace panorama::fisheye_cli

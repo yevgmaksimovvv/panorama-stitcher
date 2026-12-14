@@ -1,3 +1,4 @@
+import {setupReview} from './review-ui.js';
 import {leveledView} from "./leveled-view.js";
 
 import '@material/web/button/filled-button.js';
@@ -9,6 +10,56 @@ const configuration = embedded ? JSON.parse(embedded.textContent) : await fetch(
   return response.json();
 });
 const scenarios = new Map(Object.entries(configuration));
+// The repaired area can be inside nominal coverage, so there may be no
+// geometric hole to centre the preview on. Average directions, not longitudes.
+async function focusRetouch(items) {
+  const cue = items.get('shape-delta');
+  if (!cue || items.get('measured')?.startView) return;
+  const response = await fetch(cue.image);
+  if (!response.ok) throw Error('Cannot read the contour difference map');
+  const bitmap = await createImageBitmap(await response.blob());
+  const canvas = document.createElement('canvas');
+  canvas.width = Math.min(1024, bitmap.width);
+  canvas.height = canvas.width / 2;
+  const ctx = canvas.getContext('2d');
+  try {
+    ctx.drawImage(bitmap, 0, 0, canvas.width, canvas.height);
+  } finally { bitmap.close(); }
+  const pixels = ctx.getImageData(0, 0, canvas.width, canvas.height).data;
+  let x = 0, y = 0, z = 0;
+  for (let j = 0; j < canvas.height; ++j) {
+    const pitch = (.5 - (j + .5) / canvas.height) * Math.PI;
+    const c = Math.cos(pitch);
+    for (let i = 0; i < canvas.width; ++i) {
+      const weight = pixels[(j * canvas.width + i) * 4] * c;
+      if (!weight) continue;
+      const yaw = ((i + .5) / canvas.width - .5) * 2 * Math.PI;
+      x += weight * c * Math.sin(yaw);
+      y += weight * Math.sin(pitch);
+      z += weight * c * Math.cos(yaw);
+    }
+  }
+  if (Math.hypot(x, y, z) < 1e-8) return;
+  const rad = Math.PI / 180;
+  const tilt = (cue.horizon?.pitch ?? 0) * rad, roll = (cue.horizon?.roll ?? 0) * rad;
+  const up = Math.cos(tilt) * y + Math.sin(tilt) * z;
+  const forward = -Math.sin(tilt) * y + Math.cos(tilt) * z;
+  const right = Math.cos(roll) * x + Math.sin(roll) * up;
+  const vertical = -Math.sin(roll) * x + Math.cos(roll) * up;
+  const startView = {yaw: Math.atan2(right, forward) / rad,
+    pitch: Math.atan2(vertical, Math.hypot(right, forward)) / rad, hfov: 95};
+  for (const [id, item] of items) {
+    if (items.get('measured')?.quality || ['measured', 'unknown', 'gap', 'component', 'rim', 'protected', 'shape', 'shape-protected', 'shape-delta'].includes(id))
+      item.startView ??= startView;
+  }
+}
+try {
+  await focusRetouch(scenarios);
+} catch (error) {
+  // A missing browser decoder is not a reason to block the actual image.
+  console.warn('Contour focus unavailable:', error);
+}
+
 const query = new URLSearchParams(location.search);
 const requestedScene = query.get('scene');
 let sceneId = scenarios.has(requestedScene) ? requestedScene : scenarios.keys().next().value;
@@ -34,10 +85,31 @@ function dispose() {
   viewport.replaceChildren();
 }
 
-function openPannellum(id) {
+const quality = scenarios.get('measured')?.quality;
+setupReview(quality, () => {
+  dispose();
+  open(sceneId);
+});
+
+// A comparative layer switch is not a change of scene. Keep the same
+// camera, including field of view, in both projection engines.
+function readingDirection() {
+  if (!quality) return;
+  if (viewer?.isLoaded()) {
+    return {yaw: viewer.getYaw(), pitch: viewer.getPitch(), hfov: viewer.getHfov()};
+  }
+  const current = marzipanoScenes.get(sceneId)?.view();
+  if (!current) return;
+  const degrees = 180 / Math.PI;
+  const aspect = viewport.clientWidth / viewport.clientHeight;
+  return {yaw: current.yaw() * degrees, pitch: -current.pitch() * degrees,
+    hfov: 2 * Math.atan(Math.tan(current.fov() / 2) * aspect) * degrees};
+}
+
+function openPannellum(id, direction) {
   dispose();
   const item = scenarios.get(id);
-  const start = item.startView ?? {};
+  const start = direction ?? item.startView ?? {};
   const config = {autoLoad: true, compass: false, mouseZoom: true,
     yaw: start.yaw ?? 0, pitch: start.pitch ?? 0, hfov: start.hfov ?? 90};
   if (item.horizon) {
@@ -58,7 +130,7 @@ function openPannellum(id) {
   viewer.on('error', message => { status.textContent = String(message); });
 }
 
-function openMarzipano(id) {
+function openMarzipano(id, direction) {
   const M = window.Marzipano;
   if (!marzipano) {
     dispose();
@@ -77,32 +149,58 @@ function openMarzipano(id) {
           tileSize: tile.tileSize, size: tile.tileSize * 2 ** level,
         })))
       : new M.EquirectGeometry([{width: item.width}]);
-    const limiter = M.RectilinearView.limit.traditional(item.width / 2, 115 * Math.PI / 180);
+    // The usual resolution limiter can reset a 73° view to 115° on a
+    // small inspection PNG. Match Pannellum's angular limits on layers.
+    const limiter = quality ? M.util.compose(
+      M.RectilinearView.limit.hfov(50 * Math.PI / 180, 120 * Math.PI / 180),
+      M.RectilinearView.limit.pitch(-Math.PI / 2, Math.PI / 2),
+    ) : M.RectilinearView.limit.traditional(item.width / 2, 115 * Math.PI / 180);
     const radians = Math.PI / 180;
-    const start = item.startView ?? {};
+    const start = direction ?? item.startView ?? {};
     const aspect = viewport.clientWidth / viewport.clientHeight;
     const fov = start.hfov != null && aspect > 0
       ? 2 * Math.atan(Math.tan(start.hfov * radians / 2) / aspect)
       : 75 * radians;
     const view = leveledView(M.RectilinearView, {
-      yaw: (start.yaw ?? 0) * radians, pitch: (start.pitch ?? 0) * radians, fov,
+      yaw: (start.yaw ?? 0) * radians, pitch: (start.pitch ?? 0) * radians * (quality ? -1 : 1), fov,
     }, limiter, item.horizon);
     scene = marzipano.createScene({ source, geometry, view, pinFirstLevel: true });
     marzipanoScenes.set(id, scene);
+  }
+  if (direction) {
+    const aspect = viewport.clientWidth / viewport.clientHeight;
+    const rad = Math.PI / 180;
+    scene.view().setParameters({yaw: direction.yaw * rad, pitch: -direction.pitch * rad,
+      fov: 2 * Math.atan(Math.tan(direction.hfov * rad / 2) / aspect)});
   }
   scene.switchTo({transitionDuration: 0});
   status.textContent = '';
 }
 
-function open(id) {
+function open(id, direction = readingDirection()) {
   sceneId = id;
   status.textContent = 'Загрузка панорамы…';
-  if (engine === 'pannellum') openPannellum(id);
-  else openMarzipano(id);
-  for (const button of sceneButtons.children) {
-    button.setAttribute('aria-pressed', String(button.dataset.scene === id));
+  if (engine === 'pannellum') openPannellum(id, direction);
+  else openMarzipano(id, direction);
+  for (const button of Array.from(sceneButtons.children)) {
+    const active = button.dataset.scene === id;
+    if (!quality) {
+      button.setAttribute('aria-pressed', String(active));
+      continue;
+    }
+    let control = button;
+    if ((button.localName === 'md-filled-tonal-button') !== active) {
+      const focused = document.activeElement === button;
+      control = sceneButton(button.dataset.scene, active);
+      button.replaceWith(control);
+      if (focused) control.focus({preventScroll: true});
+    }
+    control.setAttribute('aria-pressed', String(active));
+    if (active) control.scrollIntoView({block: 'nearest', inline: 'nearest'});
   }
-  mode.textContent = engine === 'pannellum' ? 'Открыть в Marzipano' : 'Открыть в Pannellum';
+  const other = engine === 'pannellum' ? 'Marzipano' : 'Pannellum';
+  mode.textContent = quality ? other : 'Открыть в ' + other;
+  mode.setAttribute('aria-label', 'Открыть в ' + other);
   tiles.disabled = !scenarios.get(id).tiles;
   tiles.textContent = tiled && !tiles.disabled ? 'Один PNG' : 'Тайлы';
   const params = new URLSearchParams({scene: id, engine});
@@ -111,17 +209,20 @@ function open(id) {
   if (sceneCredit) sceneCredit.textContent = scenarios.get(id).credit ?? '';
 }
 
-for (const [id, item] of scenarios) {
-  const button = document.createElement('md-outlined-button');
-  button.dataset.scene = id;
-  button.textContent = item.label;
-  button.addEventListener('click', () => open(id));
-  sceneButtons.append(button);
+function sceneButton(id, active) {
+  const control = document.createElement(active ? 'md-filled-tonal-button' : 'md-outlined-button');
+  control.dataset.scene = id;
+  control.textContent = scenarios.get(id).label;
+  control.addEventListener('click', () => open(id));
+  return control;
 }
+
+for (const id of scenarios.keys()) sceneButtons.append(sceneButton(id, quality && id === sceneId));
 mode.addEventListener('click', () => {
+  const direction = readingDirection();
   dispose();
   engine = engine === 'pannellum' ? 'marzipano' : 'pannellum';
-  open(sceneId);
+  open(sceneId, direction);
 });
 tiles.addEventListener('click', () => {
   dispose();

@@ -31,15 +31,36 @@ std::vector<std::uint8_t> metadata(std::string_view camera,std::uint64_t timesta
     return data;
 }
 
-std::vector<std::uint8_t> readings(int force_counts,int gyro_counts) {
+std::vector<std::uint8_t> readings(std::array<int,3> force,int gyro_counts) {
     std::vector<std::uint8_t> data;
     for (std::uint64_t timestamp=900'000;timestamp<=1'100'000;timestamp+=2'000) {
         for (unsigned i=0;i<8;++i)
             data.push_back(static_cast<std::uint8_t>(timestamp>>(8*i)));
-        for (const int value:{force_counts,0,0,gyro_counts,0,0}) {
+        for (const int value:{force[0],force[1],force[2],gyro_counts,0,0}) {
             const unsigned wire=value+32768;
             data.push_back(static_cast<std::uint8_t>(wire));
             data.push_back(static_cast<std::uint8_t>(wire>>8));
+        }
+    }
+    return data;
+}
+std::vector<std::uint8_t> readings(int force_counts,int gyro_counts) {
+    return readings({force_counts,0,0},gyro_counts);
+}
+
+// The shutter is at one second. Motion of the acceleration direction makes
+// the central window fail its ordinary stationary test.
+template<class Adjust>
+std::vector<std::uint8_t> nearby_readings(Adjust adjust) {
+    std::vector<std::uint8_t> data;
+    for (int delta=-510'000;delta<=510'000;delta+=2'000) {
+        std::array<int,6> channels{-1024,delta<100'000?(delta/2000%2==0?64:-64):0,0,0,0,0};
+        if(!adjust(delta,channels))continue;
+        const auto timestamp=std::uint64_t(1'000'000+delta);
+        for(unsigned i=0;i<8;++i)data.push_back(std::uint8_t(timestamp>>(8*i)));
+        for(int channel:channels){
+            const auto code=unsigned(channel+32768);
+            data.push_back(std::uint8_t(code));data.push_back(std::uint8_t(code>>8));
         }
     }
     return data;
@@ -84,7 +105,62 @@ int main() try {
     tilted.down.reset();
     require(!supports_inverted_nominal_vertical(tilted,visual_tolerance),
             "A rejected gravity measurement cannot invert the visual axis");
-    std::cout<<"Eleven gravity checks passed\n";
+
+    const auto near_reference=[&](auto adjust){
+        return measure_capture_gravity(info,nearby_readings(adjust),profile,nullptr,true);
+    };
+    const auto nominal=near_reference([](int,auto&){return true;});
+    require(nominal.status=="capture_imu_motion_during_exposure" && !nominal.down &&
+            nominal.reference_index && nominal.adjacent.size()==2 &&
+            cv::norm(nominal.adjacent[*nominal.reference_index].down-Ray{0,-1,0})<1.e-10,
+            "Nearby evidence must be separate from a rejected shutter measurement");
+    require(!measure_capture_gravity(info,nearby_readings([](int,auto&){return true;}),profile).reference_index,
+            "Default route started transporting neighbouring measurements");
+    require(!near_reference([](int t,auto&){return t<302'000;}).reference_index,
+            "One stationary interval supplied a transported axis");
+    require(!near_reference([](int t,auto&){return t<22'000||t>42'000;}).reference_index,
+            "Missing angular rates authorised transport");
+    require(!near_reference([](int t,auto& c){if(t>=0&&t<80'000)c[3]=3200;return true;}).reference_index,
+            "Large angular travel between shutter and reference was ignored");
+    require(!near_reference([](int t,auto& c){if(t==42'000)c[3]=32767;return true;}).reference_index,
+            "Clipped gyro samples authorised transport");
+    require(!near_reference([](int t,auto& c){if(t< -100'000){c[0]=1024;c[1]=0;}return true;}).reference_index,
+            "Opposite signed references were accepted");
+    const auto preceding=near_reference([](int t,auto& c){
+        if(t< -100'000)c[1]=0;
+        if(t>=100'000)c[1]=(t/2000%2==0?64:-64);
+        c[0]=1024;
+        return true;
+    });
+    require(preceding.reference_index && preceding.adjacent.size()==2 &&
+            preceding.adjacent[*preceding.reference_index].offset_ms<0 &&
+            cv::norm(preceding.adjacent[*preceding.reference_index].down-Ray{0,1,0})<1.e-10,
+            "The same transport must work before the shutter and with opposite gravity");
+
+    Calibration x6{};
+    x6.lenses[0].v6_distortion.emplace();
+    x6.lenses[0].angles={0.,0.,90.};
+    auto x6_info=metadata("Insta360 X6",1'000'000);
+    require(measure_capture_gravity(x6_info,still,x6).status=="capture_imu_axes_unsupported",
+            "V6 requires a known photo layout");
+    append_varint(x6_info,129*8);
+    append_varint(x6_info,2);
+    append_varint(x6_info,130*8);
+    append_varint(x6_info,1);
+    const auto x6_readings=readings({-960,320,160},0);
+    const auto oblique=measure_capture_gravity(x6_info,x6_readings,x6);
+    require(oblique.down && cv::norm(*oblique.down-cv::normalize(Ray(160.,960.,320.)))<1e-12,
+            "V6 gravity axes and signs must match the unrotated first photo lens");
+    require(!measure_capture_gravity(x6_info,readings({-960,320,160},500),x6).down,
+            "V6 cannot bypass the motion gate");
+    require(!measure_capture_gravity(x6_info,still,profile).down,
+            "An X6 model name alone cannot authorize V6 axes");
+    require(!measure_capture_gravity(info,still,x6).down,
+            "The One RS V3 signing rule cannot be applied to V6 optics");
+    x6_info.back()=2;
+    require(measure_capture_gravity(x6_info,x6_readings,x6).status=="capture_imu_axes_unsupported",
+            "An unverified encoded rotation cannot use the unrotated signing rule");
+    std::cout<<"Factory gravity checks passed\n";
     return 0;
 } catch (const std::exception &error) {
     std::cerr<<error.what()<<'\n';

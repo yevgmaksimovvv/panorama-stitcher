@@ -1,7 +1,8 @@
 std::optional<panorama::fisheye_cli::ColourAudit> try_aligned_tone(const fs::path &out,const fs::path &selected,const SeamProjectionEvidence &seam,
         const SeamSamples &samples,std::size_t w,std::size_t h,const std::optional<fs::path> &local,
         const panorama::fisheye_cli::ColourAudit &base_audit,std::span<const RepairEdge> observations,
-        std::span<const panorama::fisheye_cli::SubpixelSeamWitness> measured) {
+        std::span<const panorama::fisheye_cli::SubpixelSeamWitness> measured,
+        std::span<const std::size_t> protected_centres={}) {
     const auto area=w*h;
     const auto source_map=selected.parent_path()/"source-repair-map.png";
     SeamProjectionEvidence frozen{fs::is_regular_file(source_map) ? read_rgb8(source_map) : seam.sources,
@@ -12,6 +13,7 @@ std::optional<panorama::fisheye_cli::ColourAudit> try_aligned_tone(const fs::pat
     require(fs::create_directory(out),"Aligned tone output exists");
     const ColourRasterSamples sample{frozen,samples,area};
     auto locked=colour_locks(w,h,local,{},measured);
+    for(const auto pixel:protected_centres)locked.at(pixel)=true;
     for(const auto &mask_path:{selected.parent_path()/"saturated-tone-changes.png",
                                selected.parent_path()/"source-repair-changes.png"}) {
         if(!fs::is_regular_file(mask_path))continue;

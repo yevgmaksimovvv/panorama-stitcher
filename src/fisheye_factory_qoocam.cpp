@@ -1,5 +1,6 @@
 #include "fisheye_factory_qoocam.hpp"
 #include "fisheye_factory_orientation.hpp"
+#include "fisheye_verification_error.hpp"
 
 #include <opencv2/imgproc.hpp>
 
@@ -217,19 +218,23 @@ std::optional<cv::Point> locate(const Layer &first,const Layer &second,cv::Point
     return base+best;
 }
 
-std::vector<Match> find_matches(const Layer &first,const Layer &second) {
+enum class MatchPartition { independent_tiles,whole_overlap };
+
+std::vector<Match> find_matches(const Layer &first,const Layer &second,
+                               MatchPartition partition=MatchPartition::independent_tiles) {
     std::vector<cv::Point2f> corners;
     cv::goodFeaturesToTrack(first.grey,corners,1200,.005,10,first.valid&second.valid);
     std::vector<Match> matches;
+    const bool tiled=partition==MatchPartition::independent_tiles;
     for(const cv::Point a:corners) {
         // Search and reverse windows stay in the same spatial fold. Fits
         // use the checkerboard's even tiles and verify the other tiles.
         constexpr int margin=radius+half;
-        if(a.x%fold_size<margin || a.x%fold_size>=fold_size-margin ||
-           a.y%fold_size<margin || a.y%fold_size>=fold_size-margin)
+        if(tiled && (a.x%fold_size<margin || a.x%fold_size>=fold_size-margin ||
+                     a.y%fold_size<margin || a.y%fold_size>=fold_size-margin))
             continue;
         const auto b=locate(first,second,a,a);
-        if(!b || a.x/fold_size!=b->x/fold_size || a.y/fold_size!=b->y/fold_size)
+        if(!b || (tiled && (a.x/fold_size!=b->x/fold_size || a.y/fold_size!=b->y/fold_size)))
             continue;
         const auto back=locate(second,first,*b,a);
         if(!back || cv::norm(*back-a)>2.)
@@ -313,6 +318,74 @@ Candidate examine(const FactoryCapture &capture,std::array<Rotation,2> cameras) 
 void write_support(std::ostream &out,std::string_view name,const Support &score) {
     out<<'"'<<name<<"\":{\"windows\":"<<score.windows<<",\"within_two_pixels\":"<<score.aligned
        <<",\"supported_tiles\":"<<score.tiles<<",\"p95_degrees\":"<<score.p95<<'}';
+}
+
+bool diagnose_v6_parallax(const FactoryCapture &capture,const std::filesystem::path &logs) {
+    const Ray baseline=Ray(capture.calibration.lenses[1].translation.data())-
+                       Ray(capture.calibration.lenses[0].translation.data());
+    const auto separation=cv::norm(baseline);
+    if(!(separation>0.) || !std::isfinite(separation))
+        return false;
+    const auto matches=find_matches(project_layer(capture,0,capture.camera[0]),
+                                    project_layer(capture,1,capture.camera[1]),MatchPartition::whole_overlap);
+    struct OverlapSupport {
+        std::size_t observations=0,rotation_aligned=0,stereo_aligned=0;
+        std::set<int> tiles;
+    };
+    std::array<OverlapSupport,2> sides;
+    std::ofstream windows(logs/"factory-v6-parallax-windows.csv");
+    windows<<"chart_x0,chart_y0,chart_x1,chart_y1,native_x0,native_y0,native_x1,native_y1,"
+             "rotation_error_degrees,epipolar_error_degrees,"
+             "positive_depth_both,stereo_within_two_pixels\n"<<std::setprecision(17);
+    for(const auto &m:matches) {
+        auto &side=sides[m.a.x>=chart_width/2];
+        ++side.observations;
+        const auto rotation_error=angular_error(m,Rotation::eye());
+        side.rotation_aligned+=rotation_error<=tolerance;
+        const auto normal=baseline.cross(m.first);
+        const auto normal_length=cv::norm(normal);
+        if(!(normal_length>1.e-9))
+            continue;
+        const auto transverse=std::asin(std::clamp(std::abs(m.second.dot(normal))/normal_length,0.,1.));
+        const auto dot=m.first.dot(m.second);
+        const auto first=m.first.dot(baseline),second=m.second.dot(baseline);
+        // Solve first_ray * depth0 - second_ray * depth1 = baseline.
+        // Both depths must be positive in the same physical interpretation.
+        const bool positive=1.-dot*dot>1.e-9 && first-dot*second>0. && dot*first-second>0.;
+        const bool consistent=positive && transverse<=tolerance;
+        if(consistent) {
+            ++side.stereo_aligned;
+            side.tiles.insert(m.tile);
+        }
+        const auto a=capture_calibration::project(capture.calibration.lenses[0],capture.camera[0]*m.first);
+        const auto b=capture_calibration::project(capture.calibration.lenses[1],capture.camera[1]*m.second);
+        expect(a && b,"V6 source diagnostic lost a native ray");
+        windows<<m.a.x<<','<<m.a.y<<','<<m.b.x<<','<<m.b.y<<','
+               <<a->x<<','<<a->y<<','<<b->x<<','<<b->y<<','
+               <<rotation_error*180./std::numbers::pi<<','<<transverse*180./std::numbers::pi<<','
+               <<positive<<','<<consistent<<'\n';
+    }
+    const bool supported=std::ranges::all_of(sides,[](const OverlapSupport &s) {
+        return Support{s.observations,s.stereo_aligned,s.tiles.size()}.verified() &&
+               s.rotation_aligned*5<s.observations*4;
+    });
+    std::ofstream proof(logs/"factory-v6-parallax.json");
+    proof<<"{\"status\":\""<<(supported?"depth_dependent_displacement":"inconclusive")<<"\",\"chart_width\":"
+         <<chart_width<<",\"chart_height\":"<<chart_height<<",\"tolerance_degrees\":"<<std::setprecision(17)
+         <<tolerance*180./std::numbers::pi<<",\"factory_translation\":["<<baseline[0]<<','<<baseline[1]
+         <<','<<baseline[2]<<"],\"sides\":[";
+    for(std::size_t i=0;i<sides.size();++i) {
+        const auto &s=sides[i];
+        if(i)proof<<',';
+        proof<<"{\"windows\":"<<s.observations<<",\"rotation_within_two_pixels\":"<<s.rotation_aligned
+             <<",\"positive_depth_and_epipolar_within_two_pixels\":"<<s.stereo_aligned
+             <<",\"supported_tiles\":"<<s.tiles.size()<<'}';
+    }
+    proof<<"],\"coordinates\":\"factory-v6-parallax-windows.csv\"}\n";
+    proof.close();
+    windows.close();
+    expect(proof && windows,"Could not save V6 parallax evidence");
+    return supported;
 }
 }
 
@@ -405,8 +478,40 @@ void verify_qoocam_alignment(FactoryCapture &capture,const std::filesystem::path
     proof.close();
     windows.close();
     expect(proof && windows,"Could not save QooCam source proof");
-    expect(unique,"QooCam sensor alignment or parity not confirmed. See logs/qoocam-alignment.json");
+    if(!unique)
+        throw GeometryNotVerified("QooCam sensor alignment or parity not confirmed. See logs/qoocam-alignment.json");
     capture.camera=reflected.accepted?reflected.cameras:ordinary.cameras;
+}
+
+void verify_v6_alignment(FactoryCapture &capture,const std::filesystem::path &logs) {
+    const auto candidate=examine(capture,capture.camera);
+    std::ofstream proof(logs/"factory-v6-alignment.json"),windows(logs/"factory-v6-alignment-windows.csv");
+    proof<<std::boolalpha<<std::setprecision(17)
+         <<"{\"status\":\""<<(candidate.accepted?"selected":"insufficient_source_alignment")
+         <<"\",\"chart_width\":"<<chart_width<<',';
+    write_support(proof,"initial_heldout",candidate.initial);
+    proof<<',';
+    write_support(proof,"training",candidate.training);
+    proof<<',';
+    write_support(proof,"heldout",candidate.validation);
+    proof<<',';
+    write_support(proof,"remeasured_heldout",candidate.rechecked);
+    proof<<"}\n";
+    windows<<"stage,split,x0,y0,x1,y1,error_degrees\n"<<std::setprecision(17);
+    const auto list=[&](std::span<const Match> rows,std::string_view stage,const Rotation &fit) {
+        for(const auto &m:rows)
+            windows<<stage<<','<<(m.held_out?"heldout":"training")<<','<<m.a.x<<','<<m.a.y<<','
+                   <<m.b.x<<','<<m.b.y<<','<<angular_error(m,fit)*180./std::numbers::pi<<'\n';
+    };
+    list(candidate.windows,"fitted",candidate.adjustment);
+    list(candidate.replay,"remeasured",Rotation::eye());
+    proof.close();
+    windows.close();
+    expect(proof && windows,"Could not save V6 source proof");
+    if(!candidate.accepted && diagnose_v6_parallax(capture,logs))
+        throw std::runtime_error("V6 overlap shows depth-dependent displacement. See logs/factory-v6-parallax.json");
+    expect(candidate.accepted,"V6 sensor alignment not confirmed. See logs/factory-v6-alignment.json");
+    capture.camera=candidate.cameras;
 }
 
 }

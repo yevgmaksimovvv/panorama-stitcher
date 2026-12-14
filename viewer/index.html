@@ -13,8 +13,11 @@
 <body>
   <header>
     <h1>Панорамы 360°</h1>
+    <span class="inspection-only" id="coverage"></span>
     <nav id="scenes" aria-label="Панорамы"></nav>
     <div class="options">
+      <md-filled-tonal-button class="inspection-only" id="open-review">Качество</md-filled-tonal-button>
+      <md-text-button class="inspection-only" id="recenter">К пропуску</md-text-button>
       <md-outlined-button id="tiles">Тайлы</md-outlined-button>
       <md-filled-button id="mode">Открыть в Marzipano</md-filled-button>
     </div>
@@ -22,6 +25,15 @@
   <main>
     <div id="viewport" aria-label="Сферическая панорама" tabindex="0"></div>
     <p id="status" role="status"></p>
+    <md-dialog id="review" aria-label="Проверка панорамы">
+      <div slot="headline">Проверка панорамы</div>
+      <section slot="content">
+        <p id="review-intro"></p>
+        <dl id="review-facts"></dl>
+        <p id="reason"></p>
+      </section>
+      <div slot="actions"><md-text-button id="close-review">Закрыть</md-text-button></div>
+    </md-dialog>
   </main>
 </body>
 </html>

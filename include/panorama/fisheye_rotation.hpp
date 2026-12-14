@@ -28,6 +28,10 @@ class FisheyeSensor {
     FisheyeSensor(SeriesFrame frame,double focal_pixels,FisheyeProjection projection,
                   double radial_bend = 0,Point2d centre_shift_pixels = {},double outer_bend = 0);
     FisheyeSensor(SeriesFrame frame,FisheyeRadialProfile profile,Point2d centre_shift_pixels = {});
+    // Measured odd angular polynomial r=f*t*(1+k1*t^2+k2*t^4). Unlike a search prior,
+    // monotonicity on [0,pi] is verified analytically for these supplied coefficients.
+    static FisheyeSensor calibrated_equidistant(SeriesFrame frame,double focal_pixels,
+        Point2d centre_shift_pixels,double k1,double k2);
     std::optional<Direction3d> direction(Point2d pixel) const;
     std::optional<Point2d> coordinate(Direction3d ray) const;
     // Continuous lens prediction for residuals. It may lie outside the
