@@ -1,0 +1,35 @@
+{
+  "ring_slots": 6,
+  "output_width": 600,
+  "output_height": 900,
+  "survivors": [
+    {
+      "slot": 1,
+      "jpeg": "surviving/StoweLib01.jpg"
+    },
+    {
+      "slot": 2,
+      "jpeg": "surviving/StoweLib02.jpg"
+    },
+    {
+      "slot": 4,
+      "jpeg": "surviving/StoweLib04.jpg"
+    },
+    {
+      "slot": 5,
+      "jpeg": "surviving/StoweLib05.jpg"
+    },
+    {
+      "slot": 7,
+      "jpeg": "surviving/StoweLib07.jpg"
+    },
+    {
+      "slot": 8,
+      "jpeg": "surviving/StoweLib08.jpg"
+    },
+    {
+      "slot": 9,
+      "jpeg": "surviving/StoweLib09.jpg"
+    }
+  ]
+}

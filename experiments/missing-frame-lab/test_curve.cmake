@@ -1,0 +1,21 @@
+# A deterministic, photograph-free regression: the generator alone has access
+# to the true arc. The estimator reads only the masked image and its mask.
+string(RANDOM LENGTH 12 ALPHABET abcdef0123456789 token)
+set(root "${CMAKE_CURRENT_BINARY_DIR}/curve-test-${token}")
+set(input "${root}/masked")
+set(output "${root}/output")
+file(MAKE_DIRECTORY "${root}")
+execute_process(COMMAND "${GENERATOR}" "${input}" COMMAND_ERROR_IS_FATAL ANY)
+file(RENAME "${input}/heldout.png" "${root}/truth.png")
+execute_process(COMMAND "${PREVIEW}" --boundary-derivatives "${input}" "${output}" COMMAND_ERROR_IS_FATAL ANY)
+execute_process(COMMAND "${PREVIEW}" --evaluate-boundary-derivatives "${root}/truth.png"
+                "${input}" "${output}" COMMAND_ERROR_IS_FATAL ANY)
+file(READ "${output}/evaluation.json" metrics)
+string(JSON pixels GET "${metrics}" masked_pixels)
+string(JSON base GET "${metrics}" methods unguided mae_rgb)
+string(JSON fit GET "${metrics}" methods shared-quadratic mae_rgb)
+string(JSON edge GET "${metrics}" methods shared-quadratic edge_f1_2px)
+if(NOT pixels EQUAL 1559 OR NOT fit LESS base OR edge LESS 0.90)
+    message(FATAL_ERROR "Masked arc regression; see ${output}/evaluation.json")
+endif()
+file(REMOVE_RECURSE "${root}")
