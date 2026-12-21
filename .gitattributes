@@ -9,3 +9,7 @@
 *.jpeg binary
 *.docx binary
 results/panoramas/panoramas-360.html -text -diff
+results/report-2026-12/*.html -text -diff
+results/report-2026-12/*.csv -text whitespace=cr-at-eol
+results/report-2026-12/*.pdf binary
+results/report-2026-12/PDF/*.pdf binary
