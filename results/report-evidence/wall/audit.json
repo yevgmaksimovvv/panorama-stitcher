@@ -1,0 +1,47 @@
+{
+  "status": "refused_full_sphere",
+  "w": 1024,
+  "h": 512,
+  "primary": "6a6d0abf58a697c9b728199ed7030ce1ceec65ab2966d2bb1f75ff2a78977d1a",
+  "report": "1c24202ebfa1feeec8cd3eabc61c215e36ea7bff13b300d9f200933287d22abf",
+  "visible_pixels": 506185,
+  "measured_pct": 94.8383084748153,
+  "gap_pixels": 18103,
+  "uncertain": 0,
+  "unpublished": 0,
+  "refusal": false,
+  "decision": "refused",
+  "notes": "При рассчитанной калибровке ни один уцелевший кадр не покрывает этот участок. Не удалось подтвердить, снят ли он: граница проекции зависит от модели объектива. Перед досъёмкой проверьте указанный сектор на исходниках.\nВ рассчитанном поле этот участок надёжно не восстановить. Карта: result/model-gap.png.\nОтдельный предпросмотр без дыр: дорисовано 18103 пикс. Это предположение, а не наблюдение. Маска: intermediate/sphere-gap/loss-preview/synthetic-mask.png.",
+  "owner_checked": true,
+  "graph": {
+    "connected": true,
+    "supported_pairs": 14,
+    "cycle_rank": 7,
+    "distinct_inliers": 359,
+    "duplicates": 48
+  },
+  "synthetic_pixels": 18103,
+  "preview_status": "synthetic_review_only",
+  "methods": [
+    "supported_structural_analogy"
+  ],
+  "preview": {
+    "sha256": "c1ff0926e6ed05997eac435e83e9fb00e6bd19b9c22e390b728dd14fd7598b43",
+    "remaining_nonopaque": 0,
+    "outside_mask_changed": 0,
+    "area_pct": 5.16169152518469,
+    "codes": {
+      "0": 506185,
+      "1": 18103
+    },
+    "top": 0,
+    "bottom": 0,
+    "cross_meridian": 0
+  },
+  "affine": {
+    "replayed_pixels": 18103,
+    "measured_taps": 72412,
+    "collar_supported": false,
+    "locked": 471
+  }
+}

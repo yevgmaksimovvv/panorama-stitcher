@@ -1,0 +1,339 @@
+{
+  "status": "refused_full_sphere",
+  "holes": [
+    {
+      "angular_radius_deg": 39.7266909341049,
+      "centre_yaw_deg": -68.27794424767038,
+      "crosses_antimeridian": false,
+      "pitch_from_deg": -39.55078125,
+      "pitch_to_deg": 38.14453125,
+      "pixels": 18103,
+      "solid_angle_pct": 5.161691525184693,
+      "status": "blind_sector_not_a_local_patch",
+      "touches_nadir_row": false,
+      "touches_zenith_row": false,
+      "yaw_from_deg": -87.1875,
+      "yaw_interval_crosses_antimeridian": false,
+      "yaw_span_deg": 41.8359375,
+      "yaw_to_deg": -45.3515625
+    }
+  ],
+  "local_admission": {
+    "chart_max_angular_radius_deg": 30.0,
+    "max_depth_from_observation_deg": 3.0,
+    "max_near_context_chroma_shift_lab8": 12.0,
+    "min_surrounding_context_fraction": 0.9,
+    "minimum_independent_local_same_shape_directions": 3
+  },
+  "full_sphere_decision": "refused",
+  "selected_pose_graph": {
+    "basis": "selected_mixed_calibration_distinct_inliers",
+    "components": [
+      [
+        "StoweLib01.jpg",
+        "StoweLib09.jpg",
+        "StoweLib08.jpg",
+        "StoweLib04.jpg",
+        "StoweLib05.jpg",
+        "StoweLib02.jpg",
+        "StoweLib07.jpg",
+        "StoweLib03.jpg"
+      ]
+    ],
+    "connected": true,
+    "cycle_rank": 7,
+    "distinct_inliers": 359,
+    "duplicates": 48,
+    "files_under_logs": {
+      "calibration/cameras.csv": "43706e6cf9f4ed6781fffba8e314f0cb5508916e194f95fa566f805405a9b954",
+      "calibration/heldout-edges.csv": "29c3a46e2c965311b6f13d4996b05fd9c5082a9d52c4038ee99a886c3415f724",
+      "calibration/heldout.csv": "a5883e45885e67fcc39a7c1c713511656ba9b96339fa05913d6bc589c7be3c1e",
+      "sources.csv": "749885cfe7488ecc071a41683bc0f7fc1f4072037c4c52c9af63a8deed3e5f61"
+    },
+    "pairs": [
+      {
+        "distinct_inliers": 11,
+        "first_source": 0,
+        "held_out": 25,
+        "inliers": 14,
+        "originally_supported": true,
+        "recheck": "supported",
+        "retained": true,
+        "second_source": 1
+      },
+      {
+        "distinct_inliers": 11,
+        "first_source": 0,
+        "held_out": 20,
+        "inliers": 13,
+        "originally_supported": true,
+        "recheck": "supported",
+        "retained": true,
+        "second_source": 2
+      },
+      {
+        "distinct_inliers": 0,
+        "first_source": 0,
+        "held_out": 4,
+        "inliers": 0,
+        "originally_supported": false,
+        "recheck": "insufficient_inliers",
+        "retained": false,
+        "second_source": 3
+      },
+      {
+        "distinct_inliers": 0,
+        "first_source": 0,
+        "held_out": 3,
+        "inliers": 0,
+        "originally_supported": false,
+        "recheck": "insufficient_inliers",
+        "retained": false,
+        "second_source": 4
+      },
+      {
+        "distinct_inliers": 42,
+        "first_source": 0,
+        "held_out": 49,
+        "inliers": 45,
+        "originally_supported": true,
+        "recheck": "supported",
+        "retained": true,
+        "second_source": 5
+      },
+      {
+        "distinct_inliers": 23,
+        "first_source": 0,
+        "held_out": 39,
+        "inliers": 29,
+        "originally_supported": true,
+        "recheck": "supported",
+        "retained": true,
+        "second_source": 6
+      },
+      {
+        "distinct_inliers": 0,
+        "first_source": 0,
+        "held_out": 4,
+        "inliers": 0,
+        "originally_supported": false,
+        "recheck": "insufficient_inliers",
+        "retained": false,
+        "second_source": 7
+      },
+      {
+        "distinct_inliers": 34,
+        "first_source": 1,
+        "held_out": 44,
+        "inliers": 39,
+        "originally_supported": true,
+        "recheck": "supported",
+        "retained": true,
+        "second_source": 2
+      },
+      {
+        "distinct_inliers": 13,
+        "first_source": 1,
+        "held_out": 22,
+        "inliers": 13,
+        "originally_supported": true,
+        "recheck": "supported",
+        "retained": true,
+        "second_source": 3
+      },
+      {
+        "distinct_inliers": 5,
+        "first_source": 1,
+        "held_out": 6,
+        "inliers": 5,
+        "originally_supported": false,
+        "recheck": "insufficient_inliers",
+        "retained": false,
+        "second_source": 4
+      },
+      {
+        "distinct_inliers": 7,
+        "first_source": 1,
+        "held_out": 13,
+        "inliers": 10,
+        "originally_supported": true,
+        "recheck": "insufficient_inliers",
+        "retained": false,
+        "second_source": 5
+      },
+      {
+        "distinct_inliers": 0,
+        "first_source": 1,
+        "held_out": 0,
+        "inliers": 0,
+        "originally_supported": false,
+        "recheck": "insufficient_inliers",
+        "retained": false,
+        "second_source": 6
+      },
+      {
+        "distinct_inliers": 4,
+        "first_source": 1,
+        "held_out": 10,
+        "inliers": 4,
+        "originally_supported": false,
+        "recheck": "insufficient_inliers",
+        "retained": false,
+        "second_source": 7
+      },
+      {
+        "distinct_inliers": 14,
+        "first_source": 2,
+        "held_out": 30,
+        "inliers": 14,
+        "originally_supported": true,
+        "recheck": "supported",
+        "retained": true,
+        "second_source": 3
+      },
+      {
+        "distinct_inliers": 12,
+        "first_source": 2,
+        "held_out": 19,
+        "inliers": 13,
+        "originally_supported": true,
+        "recheck": "supported",
+        "retained": true,
+        "second_source": 4
+      },
+      {
+        "distinct_inliers": 5,
+        "first_source": 2,
+        "held_out": 9,
+        "inliers": 6,
+        "originally_supported": false,
+        "recheck": "insufficient_inliers",
+        "retained": false,
+        "second_source": 5
+      },
+      {
+        "distinct_inliers": 0,
+        "first_source": 2,
+        "held_out": 2,
+        "inliers": 0,
+        "originally_supported": false,
+        "recheck": "insufficient_inliers",
+        "retained": false,
+        "second_source": 6
+      },
+      {
+        "distinct_inliers": 2,
+        "first_source": 2,
+        "held_out": 6,
+        "inliers": 2,
+        "originally_supported": false,
+        "recheck": "insufficient_inliers",
+        "retained": false,
+        "second_source": 7
+      },
+      {
+        "distinct_inliers": 40,
+        "first_source": 3,
+        "held_out": 45,
+        "inliers": 44,
+        "originally_supported": true,
+        "recheck": "supported",
+        "retained": true,
+        "second_source": 4
+      },
+      {
+        "distinct_inliers": 0,
+        "first_source": 3,
+        "held_out": 2,
+        "inliers": 0,
+        "originally_supported": false,
+        "recheck": "insufficient_inliers",
+        "retained": false,
+        "second_source": 5
+      },
+      {
+        "distinct_inliers": 31,
+        "first_source": 3,
+        "held_out": 37,
+        "inliers": 34,
+        "originally_supported": true,
+        "recheck": "supported",
+        "retained": true,
+        "second_source": 6
+      },
+      {
+        "distinct_inliers": 40,
+        "first_source": 3,
+        "held_out": 51,
+        "inliers": 48,
+        "originally_supported": true,
+        "recheck": "supported",
+        "retained": true,
+        "second_source": 7
+      },
+      {
+        "distinct_inliers": 0,
+        "first_source": 4,
+        "held_out": 4,
+        "inliers": 0,
+        "originally_supported": false,
+        "recheck": "insufficient_inliers",
+        "retained": false,
+        "second_source": 5
+      },
+      {
+        "distinct_inliers": 15,
+        "first_source": 4,
+        "held_out": 24,
+        "inliers": 18,
+        "originally_supported": true,
+        "recheck": "supported",
+        "retained": true,
+        "second_source": 6
+      },
+      {
+        "distinct_inliers": 0,
+        "first_source": 4,
+        "held_out": 5,
+        "inliers": 0,
+        "originally_supported": false,
+        "recheck": "insufficient_inliers",
+        "retained": false,
+        "second_source": 7
+      },
+      {
+        "distinct_inliers": 7,
+        "first_source": 5,
+        "held_out": 12,
+        "inliers": 7,
+        "originally_supported": false,
+        "recheck": "insufficient_inliers",
+        "retained": false,
+        "second_source": 6
+      },
+      {
+        "distinct_inliers": 33,
+        "first_source": 5,
+        "held_out": 39,
+        "inliers": 39,
+        "originally_supported": true,
+        "recheck": "supported",
+        "retained": true,
+        "second_source": 7
+      },
+      {
+        "distinct_inliers": 10,
+        "first_source": 6,
+        "held_out": 10,
+        "inliers": 10,
+        "originally_supported": true,
+        "recheck": "supported",
+        "retained": true,
+        "second_source": 7
+      }
+    ],
+    "scope": "selected base holdouts; extra closure pairs excluded",
+    "supported_pairs": 14
+  },
+  "excerpt": true
+}
