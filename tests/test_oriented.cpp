@@ -143,27 +143,82 @@ void grouping_test() {
     require(match_oriented_features(a, singleton).matches.empty(),
             "Many variants of one physical target faked a second neighbour");
 }
-void oracle_test() {
-    auto a = pair_features(), b = pair_features(0.03);
-    a.descriptors.push_back(patch(0, 0.1));
-    b.descriptors.push_back(patch(0, 0.14));
-    std::vector<reference::GroupVector> av, bv;
-    for (const auto &d : a.descriptors)
-        av.push_back({d.group, d.patch.values});
-    for (const auto &d : b.descriptors)
-        bv.push_back({d.group, d.patch.values});
-    const auto actual = match_oriented_features(a, b);
-    const auto expected = reference::group_matching_oracle(a.groups.size(), av, b.groups.size(), bv);
-    require(actual.proposals.size() == expected.size(), "Grouped proposal count mismatch");
-    for (std::size_t i = 0; i < expected.size(); ++i) {
-        const auto &p = actual.proposals[i];
-        const auto &r = expected[i];
+void check_matrix(OrientedFeatures a, OrientedFeatures b, MatchConfig config = {}) {
+    const auto prepare = [](OrientedFeatures &features, OrientedDescriptor kind) {
+        features.descriptor = kind;
+        std::vector<reference::GroupVector> result;
+        for (auto &d : features.descriptors) {
+            result.push_back({d.group, d.patch.values});
+            if (kind == OrientedDescriptor::gradient_histogram) {
+                // Embed the oracle's 81 coordinates in the last bins of a 128-D descriptor.
+                auto &v = result.back().values;
+                for (auto &x : v)
+                    x = std::abs(x);
+                std::copy(v.begin(), v.end(), d.gradient.values.rbegin());
+                d.patch = {};
+            }
+        }
+        return result;
+    };
+    const auto compare = [](const OrientedProposal &p, const reference::GroupProposal &r) {
         require(p.query_group == r.query && p.train_group == r.train && p.left_descriptor == r.left &&
                     p.right_descriptor == r.right && match_decision_name(p.decision) == r.decision,
                 "Grouped matcher differs from full-matrix oracle");
         near(p.distance, r.distance, 1e-12);
+        near(p.second_distance, r.second, 1e-12);
         near(p.ratio, r.ratio, 1e-12);
+    };
+    for (auto kind : {OrientedDescriptor::intensity_patch, OrientedDescriptor::gradient_histogram}) {
+        const auto av = prepare(a, kind), bv = prepare(b, kind);
+        const auto expected = reference::group_matching_oracle(a.groups.size(), av, b.groups.size(), bv,
+                                                              config.ratio, config.maximum_distance);
+        const auto actual = match_oriented_features(a, b, config);
+        require(actual.proposals.size() == expected.size(), "Grouped proposal count mismatch");
+        std::size_t accepted = 0;
+        for (std::size_t i = 0; i < expected.size(); ++i) {
+            compare(actual.proposals[i], expected[i]);
+            if (expected[i].decision == "accepted")
+                compare(actual.matches.at(accepted++), expected[i]);
+        }
+        require(actual.matches.size() == accepted, "Grouped match count mismatch");
     }
+}
+void oracle_test() {
+    auto a = pair_features(), b = pair_features(0.03);
+    a.descriptors.push_back(patch(0, 0.1));
+    b.descriptors.push_back(patch(0, 0.14));
+    check_matrix(a, b);
+
+    a = {};
+    b = {};
+    check_matrix(a, b);
+    a.groups.resize(5);
+    a.descriptors = {patch(2, 0), patch(1, 0.6), patch(0, 0), patch(3, 1.5), patch(1, 0.8), patch(1, 0.8)};
+    check_matrix(a, b);
+    b.groups.resize(4);
+    b.descriptors = {patch(2, 0.8), patch(2, 0.8)};
+    check_matrix(a, b);
+    check_matrix(b, a);
+    b.descriptors.push_back(patch(0, 0));
+    b.descriptors.push_back(patch(1, 0.2));
+    check_matrix(a, b);
+    check_matrix(a, b, {0.7, 0.1});
+    b.descriptors.push_back(patch(3, 0));
+    check_matrix(a, b);
+
+    // All four million variant pairs, with the second orientation in a separate pass.
+    a.groups.resize(1000);
+    a.descriptors.clear();
+    for (double offset : {0.0, 0.0002})
+        for (std::size_t i = 0; i < a.groups.size(); ++i)
+            a.descriptors.push_back(patch(i, 0.001 * i + offset));
+    b = a;
+    std::reverse(b.descriptors.begin(), b.descriptors.end());
+    check_matrix(a, b);
+    a.groups.emplace_back();
+    rejects([&] { (void)match_oriented_features(a, b); });
+    b.descriptors.push_back(patch(0, 0));
+    rejects([&] { (void)match_oriented_features(b, b); });
 }
 void check_separate_passes(const FloatImage &input, const OrientedConfig &config) {
     const auto features = extract_oriented_features(input, config);

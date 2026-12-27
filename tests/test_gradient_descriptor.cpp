@@ -51,6 +51,30 @@ void oracle_control(){
     require(maximum<3e-7,"Gradient bins differ from independent dense long-double spatial/circular tent oracle");
     std::cout<<"Dense 4x4x8 gradient oracle maximum "<<maximum<<'\n';
 }
+void dense_matching() {
+    OrientedFeatures a;
+    a.descriptor = OrientedDescriptor::gradient_histogram;
+    a.groups.resize(128);
+    for (std::size_t i = 0; i < a.groups.size(); ++i) {
+        auto &d = a.descriptors.emplace_back();
+        d.group = i;
+        d.gradient.values.fill(1 / std::sqrt(131.0F));
+        d.gradient.values[i] *= 2;
+    }
+    auto b = a;
+    std::reverse(b.descriptors.begin(), b.descriptors.end());
+    for (std::size_t i = 0; i < b.descriptors.size(); ++i)
+        b.descriptors[i].group = i;
+    const auto result = match_oriented_features(a, b);
+    require(result.matches.size() == a.groups.size(), "Dense gradient correspondence lost");
+    for (std::size_t i = 0; i < result.matches.size(); ++i) {
+        const auto &p = result.matches[i];
+        const auto j = b.groups.size() - 1 - i;
+        require(p.query_group == i && p.left_descriptor == i && p.train_group == j && p.right_descriptor == j &&
+                    p.distance == 0 && std::abs(p.second_distance - std::sqrt(2.0 / 131)) < 1e-7,
+                "Dense gradient matching ignored a bin or chose a wrong neighbour");
+    }
+}
 void invariance(){
     auto a=plane(),rotated=plane(),brighter=plane();
     for(auto &v:a.x.pixels())v=1;for(auto &v:rotated.y.pixels())v=1;for(auto &v:brighter.x.pixels())v=7;
@@ -102,6 +126,6 @@ void real(const std::filesystem::path &path,const std::filesystem::path &base){
 }
 }
 int main(int argc,char **argv){try{require(argc>=2,"Supply gradient test group");const std::string_view name(argv[1]);
-    if(name=="oracle")oracle_control();else if(name=="invariance")invariance();else if(name=="invalid")invalid();
+    if(name=="oracle"){oracle_control();dense_matching();}else if(name=="invariance")invariance();else if(name=="invalid")invalid();
     else if(name=="real"){require(argc==4,"Expected photo and new output");real(argv[2],argv[3]);}else throw std::invalid_argument("Unknown gradient test");
 }catch(const std::exception &e){std::cerr<<e.what()<<'\n';return 1;}}
