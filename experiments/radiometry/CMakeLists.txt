@@ -8,9 +8,9 @@ target_include_directories(radiometric_relation PUBLIC "${RADIOMETRY_ROOT}/inclu
 add_executable(radiometric_relation_tests test_affine.cpp)
 target_link_libraries(radiometric_relation_tests PRIVATE radiometric_relation)
 add_library(radiometry_fixture_io "${RADIOMETRY_ROOT}/src/image.cpp" "${RADIOMETRY_ROOT}/src/filters.cpp"
-    "${RADIOMETRY_ROOT}/src/codecs.cpp" "${RADIOMETRY_ROOT}/tests/sha256.cpp")
+    "${RADIOMETRY_ROOT}/src/codecs.cpp" "${RADIOMETRY_ROOT}/src/support/sha256.cpp")
 target_compile_features(radiometry_fixture_io PUBLIC cxx_std_20)
-target_include_directories(radiometry_fixture_io PUBLIC "${RADIOMETRY_ROOT}/include" "${RADIOMETRY_ROOT}/tests")
+target_include_directories(radiometry_fixture_io PUBLIC "${RADIOMETRY_ROOT}/include" "${RADIOMETRY_ROOT}/src/support")
 target_include_directories(radiometry_fixture_io SYSTEM PRIVATE "${RADIOMETRY_ROOT}/third_party/stb")
 file(READ "${RADIOMETRY_ROOT}/data/real/manifest.json" manifest)
 string(JSON image_count LENGTH "${manifest}" images)
