@@ -280,22 +280,6 @@ OrientedMatches match_oriented_features(const OrientedFeatures &a, const Oriente
         double square = std::numeric_limits<double>::infinity();
         std::size_t a = none, b = none;
     };
-    std::vector<Cell> cells(n * m);
-    for (std::size_t i = 0; i < a.descriptors.size(); ++i)
-        for (std::size_t j = 0; j < b.descriptors.size(); ++j) {
-            const auto &x = a.descriptors[i];
-            const auto &y = b.descriptors[j];
-            double square = 0;
-            const auto av = gradient ? std::span<const float>(x.gradient.values) : std::span<const float>(x.patch.values),
-                       bv = gradient ? std::span<const float>(y.gradient.values) : std::span<const float>(y.patch.values);
-            for (std::size_t k = 0; k < av.size(); ++k) {
-                const double d = static_cast<double>(av[k]) - bv[k];
-                square += d * d;
-            }
-            auto &best = cells[x.group * m + y.group];
-            if (square < best.square || (square == best.square && std::pair{i, j} < std::pair{best.a, best.b}))
-                best = {square, i, j};
-        }
     struct Near {
         std::size_t first = none, second = none;
         double d1 = std::numeric_limits<double>::infinity(), d2 = std::numeric_limits<double>::infinity();
@@ -314,19 +298,50 @@ OrientedMatches match_oriented_features(const OrientedFeatures &a, const Oriente
         }
         bool good(double r) const { return second != none && d2 > 1e-24 && d1 < r * r * d2; }
     };
+    // Variants of one physical point can be interleaved across pyramid levels.
+    std::vector<std::size_t> head(n, none), next(a.descriptors.size());
+    for (std::size_t i = 0; i < a.descriptors.size(); ++i) {
+        auto &first = head[a.descriptors[i].group];
+        next[i] = first;
+        first = i;
+    }
+    std::vector<Cell> row(m), winners(n);
     std::vector<Near> forward(n), reverse(m);
-    for (std::size_t i = 0; i < n; ++i)
-        for (std::size_t j = 0; j < m; ++j) {
-            forward[i].add(j, cells[i * m + j].square);
-            reverse[j].add(i, cells[i * m + j].square);
+    for (std::size_t group = 0; group < n; ++group) {
+        if (head[group] == none)
+            continue;
+        std::fill(row.begin(), row.end(), Cell{});
+        for (auto i = head[group]; i != none; i = next[i]) {
+            const auto &x = a.descriptors[i];
+            const auto av = gradient ? std::span<const float>(x.gradient.values) : std::span<const float>(x.patch.values);
+            for (std::size_t j = 0; j < b.descriptors.size(); ++j) {
+                const auto &y = b.descriptors[j];
+                const auto bv = gradient ? std::span<const float>(y.gradient.values) : std::span<const float>(y.patch.values);
+                double square = 0;
+                for (std::size_t k = 0; k < av.size(); ++k) {
+                    const double d = static_cast<double>(av[k]) - bv[k];
+                    square += d * d;
+                }
+                auto &best = row[y.group];
+                if (square < best.square || (square == best.square && std::pair{i, j} < std::pair{best.a, best.b}))
+                    best = {square, i, j};
+            }
         }
+        // Offer each physical pair once, after all its variants have competed.
+        for (std::size_t j = 0; j < m; ++j) {
+            forward[group].add(j, row[j].square);
+            reverse[j].add(group, row[j].square);
+        }
+        if (forward[group].first != none)
+            winners[group] = row[forward[group].first];
+    }
     OrientedMatches result;
     for (std::size_t i = 0; i < n; ++i) {
         const auto &near = forward[i];
         OrientedProposal p;
         p.query_group = i;
         if (near.first != none) {
-            const auto &cell = cells[i * m + near.first];
+            const auto &cell = winners[i];
             p.train_group = near.first;
             p.left_descriptor = cell.a;
             p.right_descriptor = cell.b;
