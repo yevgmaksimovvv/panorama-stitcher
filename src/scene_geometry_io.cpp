@@ -1,6 +1,7 @@
 #include "panorama/scene_geometry_io.hpp"
 #include "projective_local_decision.hpp"
 #include "planar_exposure_review.hpp"
+#include "panorama/detail/match_groups.hpp"
 #include "panorama/detail/raster_canvas.hpp"
 #include "panorama/native_cell_index.hpp"
 #include "panorama/mesh_io.hpp"
@@ -85,6 +86,22 @@ void write_scene_geometry_selection(const std::filesystem::path &output, const S
     finish(config);
 }
 namespace {
+void validate_required_graph(const NativeImageGeometryAudit &audit, std::size_t frames) {
+    if (frames < 2 || frames > 15 || audit.pairs.empty())
+        throw std::invalid_argument("Incomplete planar image graph");
+    detail::DisjointSets sets(frames);
+    std::array<std::array<bool, 15>, 15> seen{};
+    auto components = frames;
+    for (const auto &pair : audit.pairs) {
+        if (pair.first >= pair.second || pair.second >= frames || seen[pair.first][pair.second])
+            throw std::invalid_argument("Invalid or duplicate planar image pair");
+        seen[pair.first][pair.second] = true;
+        if (pair.required && sets.join(pair.first, pair.second))
+            --components;
+    }
+    if (audit.required_graph_connected != (components == 1))
+        throw std::invalid_argument("Planar image connectivity differs from required pairs");
+}
 bool same_guard(const NativeRefinementGuard &a, const NativeRefinementGuard &b) {
     return a.nonregressing == b.nonregressing && a.material_gain == b.material_gain &&
            a.frozen_targets_nonregressing == b.frozen_targets_nonregressing &&
@@ -324,6 +341,7 @@ void write_scene_geometry_review(const std::filesystem::path &output, std::span<
         throw std::invalid_argument("Supplemental image evidence lacks its projective model");
     if (r.projective) {
         const auto &global_native=r.global_native?*r.global_native:r.native;
+        validate_required_graph(global_native, images.size());
         if (!s.selected || unsigned(*s.selected) < 2 || r.rotation ||
             r.projective->proposed.size() != images.size() || r.projective->initial.size() != images.size() ||
             !same_pool(r.projective->matches, base.matches) || r.projective->reference != base.reference ||
@@ -427,7 +445,9 @@ void write_scene_geometry_review(const std::filesystem::path &output, std::span<
             if(!same_source_mesh(expected.meshes[f],local.meshes[f]))throw std::invalid_argument("Local source mesh changed");
         const auto *proposal=r.local_adopted?&r.native:r.local_native?&*r.local_native:nullptr;
         if(local.mesh_proposal_available) {
-            if(!proposal||proposal->source_meshes.size()!=local.meshes.size())
+            // The replayed guard also checks the identity and required flag of every pair.
+            if (!proposal || proposal->source_meshes.size() != local.meshes.size() ||
+                proposal->required_graph_connected != global_native.required_graph_connected)
                 throw std::invalid_argument("Local source adoption decision changed");
             if (!proposal->image_alignment_supported) {
                 local_supplemental = audit_native_window_mean_supplement(images, *proposal);

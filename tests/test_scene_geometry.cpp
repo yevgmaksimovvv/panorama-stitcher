@@ -187,8 +187,19 @@ void local_mesh_writer() {
             "Expected global support without a local attempt");
     write_scene_geometry_review(path, images, stale);
     std::filesystem::remove_all(path);
+    auto dropped = stale;
+    dropped.native.pairs.front().required = false;
+    require(rejects(dropped), "Planar export trusted connectivity after the only required pair was removed");
     stale.status = "supported_local_native_landmarks_not_spherical";
     require(rejects(stale), "Unattempted local refinement was reported as selected");
+
+    const std::array<NativeGeometryPair, 1> optional_pair{{{0, 1, false}}};
+    const auto isolated = review_scene_geometry(images, aligned_seeds, aligned_poses, optional_pair, matches, 0);
+    require(isolated.projective && !isolated.native.required_graph_connected && !isolated.image_supported &&
+                isolated.local_refinement && !isolated.local_adopted,
+            "An optional pair incorrectly connected the required image graph");
+    write_scene_geometry_review(path, images, isolated);
+    std::filesystem::remove_all(path);
 
     for (auto &frame : images)
         std::ranges::fill(frame.pixels, 128);
