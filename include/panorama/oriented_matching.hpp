@@ -16,6 +16,7 @@ struct OrientedConfig {
     std::size_t maximum_orientations = 2;
     OrientedDescriptor descriptor = OrientedDescriptor::intensity_patch;
     OrientedSelection selection = OrientedSelection::strongest_response;
+    bool operator==(const OrientedConfig &) const = default;
 };
 struct CanonicalPatch {
     std::array<float, 81> values{};
