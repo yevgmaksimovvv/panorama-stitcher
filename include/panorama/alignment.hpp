@@ -1,4 +1,5 @@
 #pragma once
+#include "panorama/alignment_features.hpp"
 #include "panorama/guided_matching.hpp"
 #include "panorama/quality.hpp"
 #include "panorama/robust_homography.hpp"
@@ -37,7 +38,7 @@ struct AlignmentStage {
     std::optional<std::size_t> parent_stage;
 };
 struct PairAlignment {
-    OrientedFeatures left, right;
+    AlignmentFeatures left, right;
     OrientedMatches descriptor_matches;
     std::vector<AlignmentStage> stages;
     std::size_t final_stage = 0;

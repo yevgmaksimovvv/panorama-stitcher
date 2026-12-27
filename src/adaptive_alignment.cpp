@@ -275,8 +275,8 @@ void decide_adaptive_alignment(AdaptivePairAlignment &out, std::size_t aw, std::
         out.warnings.push_back("uniform_stop_quota_unmet");
     out.status = out.warnings.empty() ? "accepted" : "accepted_with_warnings";
 }
-const OrientedFeatures &detail::AdaptiveFeatureCache::get(const RgbImage &frame, const FloatImage &gray, Pass pass,
-                                                           const OrientedConfig &config, OrientedFeatures &scratch) {
+AlignmentFeatures detail::AdaptiveFeatureCache::get(const RgbImage &frame, const FloatImage &gray, Pass pass,
+                                                    const OrientedConfig &config) {
     // The address distinguishes separate slots, even for identical frames.
     // Recheck the contents in case a progress callback replaced a frame.
     const auto fingerprint = limit_ ? rgb8_fingerprint(frame) : 0;
@@ -284,21 +284,21 @@ const OrientedFeatures &detail::AdaptiveFeatureCache::get(const RgbImage &frame,
         if (entry.frame == &frame && entry.pass == pass && entry.fingerprint == fingerprint && entry.config == config)
             return entry.features;
 
-    scratch = extract_oriented_features(gray, config);
+    AlignmentFeatures features = AlignmentFeatures::extract(gray, config);
     // At most two profiles for each of the 15 supported series frames.
     if (!limit_ || entries_.size() == 30)
-        return scratch;
+        return features;
     const auto storage = []<class T>(const std::vector<T> &v) { return v.capacity() * sizeof(T); };
-    Entry candidate{&frame, fingerprint, pass, config, {}};
-    const auto bytes = sizeof(Entry) + storage(candidate.config.scales) + storage(scratch.groups) +
-                       storage(scratch.detections) + storage(scratch.descriptors) + storage(scratch.rejected) +
-                       storage(scratch.pyramid);
+    Entry candidate{&frame, fingerprint, pass, config, features};
+    const auto &f = features.get();
+    const auto bytes = sizeof(Entry) + sizeof(OrientedFeatures) + storage(candidate.config.scales) +
+                       storage(f.groups) + storage(f.detections) + storage(f.descriptors) +
+                       storage(f.rejected) + storage(f.pyramid);
     if (bytes > limit_ - retained_)
-        return scratch;
-    candidate.features = std::move(scratch);
+        return features;
     entries_.push_back(std::move(candidate));
     retained_ += bytes;
-    return entries_.back().features;
+    return features;
 }
 AdaptivePairAlignment align_pair_adaptive(const RgbImage &a, const RgbImage &b, const AdaptiveAlignmentConfig &c) {
     return detail::AdaptiveFeatureCache(0).align(a, b, c);
@@ -323,12 +323,11 @@ AdaptivePairAlignment detail::AdaptiveFeatureCache::align(const RgbImage &a, con
     for (const auto &v : out.validation_locations)
         source_patches.push_back(sample_canonical_patch(v.reverse ? smooth_b : smooth_a, v.centre.x, v.centre.y, 0,
                                                         c.base.guided.patch_radius, c.base.guided.minimum_stddev));
-    OrientedFeatures base_a, base_b;
-    const auto &left = get(a, gray_a, Pass::base, c.base.features, base_a);
-    const auto &right = get(b, gray_b, Pass::base, c.base.features, base_b);
+    const auto left = get(a, gray_a, Pass::base, c.base.features);
+    const auto right = get(b, gray_b, Pass::base, c.base.features);
     auto matches = match_oriented_features(left, right, c.base.descriptors);
-    const auto add = [&](std::string_view strategy, const AlignmentConfig &config, const OrientedFeatures &l,
-                         const OrientedFeatures &r, const OrientedMatches &m, std::span<const AnchorQuality> qa = {},
+    const auto add = [&](std::string_view strategy, const AlignmentConfig &config, const AlignmentFeatures &l,
+                         const AlignmentFeatures &r, const OrientedMatches &m, std::span<const AnchorQuality> qa = {},
                          std::span<const AnchorQuality> qb = {}) {
         AdaptiveAlignmentAttempt attempt;
         attempt.strategy = strategy;
@@ -367,9 +366,8 @@ AdaptivePairAlignment detail::AdaptiveFeatureCache::align(const RgbImage &a, con
     richer.guided.minimum_stddev = std::min(richer.guided.minimum_stddev, richer.features.minimum_stddev);
     if (richer.features.scales.size() < 4 && richer.features.scales.back() < 2.8284271247461903)
         richer.features.scales.push_back(2.8284271247461903);
-    OrientedFeatures retry_a, retry_b;
-    const auto &rl = get(a, gray_a, Pass::richer, richer.features, retry_a);
-    const auto &rr = get(b, gray_b, Pass::richer, richer.features, retry_b);
+    const auto rl = get(a, gray_a, Pass::richer, richer.features);
+    const auto rr = get(b, gray_b, Pass::richer, richer.features);
     auto rm = match_oriented_features(rl, rr, richer.descriptors);
     pa = sample_anchor_quality(qa, rl.groups);
     pb = sample_anchor_quality(qb, rr.groups);

@@ -53,13 +53,14 @@ PairAlignment align_pair(const RgbImage &a, const RgbImage &b, const AlignmentCo
     if (checked_area(a.width, a.height) > 8'000'000 || checked_area(b.width, b.height) > 8'000'000)
         throw std::invalid_argument("Alignment exceeds input pixel budget");
     const auto gray_a = to_grayscale(a), gray_b = to_grayscale(b);
-    auto left = extract_oriented_features(gray_a, c.features), right = extract_oriented_features(gray_b, c.features);
+    const auto left = AlignmentFeatures::extract(gray_a, c.features);
+    const auto right = AlignmentFeatures::extract(gray_b, c.features);
     auto matches = match_oriented_features(left, right, c.descriptors);
-    return detail::align_features(a, b, gray_a, gray_b, std::move(left), std::move(right), std::move(matches), c);
+    return detail::align_features(a, b, gray_a, gray_b, left, right, std::move(matches), c);
 }
 PairAlignment detail::align_features(const RgbImage &a, const RgbImage &b, const FloatImage &gray_a,
-                                     const FloatImage &gray_b, OrientedFeatures left, OrientedFeatures right,
-                                     OrientedMatches matches, const AlignmentConfig &c,
+                                     const FloatImage &gray_b, const AlignmentFeatures &left,
+                                     const AlignmentFeatures &right, OrientedMatches matches, const AlignmentConfig &c,
                                      std::span<const AnchorQuality> quality_a,
                                      std::span<const AnchorQuality> quality_b) {
     validate_alignment_config(c);
@@ -69,8 +70,8 @@ PairAlignment detail::align_features(const RgbImage &a, const RgbImage &b, const
     if (ranked && (quality_a.size() != left.groups.size() || quality_b.size() != right.groups.size()))
         throw std::invalid_argument("Anchor-quality count differs from feature groups");
     PairAlignment result;
-    result.left = std::move(left);
-    result.right = std::move(right);
+    result.left = left;
+    result.right = right;
     result.descriptor_matches = std::move(matches);
     result.left_anchor_quality.assign(quality_a.begin(), quality_a.end());
     result.right_anchor_quality.assign(quality_b.begin(), quality_b.end());
