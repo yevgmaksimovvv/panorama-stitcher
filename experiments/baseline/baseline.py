@@ -172,7 +172,8 @@ def capture(args):
             and [(r["path"], r["sha256"]) for r in run["input"]] ==
                 [(r["path"], r["sha256"]) for r in files], "Wrong scene, inputs, command or exit code")
     out = args.output
-    save(out / "run.json", run)
+    shutil.copyfile(args.run_json, out / "run.json")
+    require(read(out / "run.json") == run, "Run changed during capture")
     shutil.copyfile(args.inputs, out / "inputs.json")
     require(read(out / "inputs.json")[args.scene] == argv[5:], "Input manifest changed")
     for i, f in enumerate(files):
@@ -180,10 +181,13 @@ def capture(args):
         shutil.copyfile(f["path"], target)
         require(sha(target) == f["sha256"], "Input changed during capture")
 
+    encoded = {}
+
     def copy(name):
         target = out / name
         shutil.copyfile(args.result / name, target)
-        require(sha(target) == run["output"]["result/" + name], f"Wrong run or modified {name}")
+        encoded[name] = sha(target)
+        require(encoded[name] == run["output"]["result/" + name], f"Wrong run or modified {name}")
         return target
 
     report = read(copy("export-report.json"))
@@ -216,11 +220,13 @@ def capture(args):
             "Report and view masks differ")
     save(out / "capture.json", dict(scene=args.scene, inputs=[f["sha256"] for f in files],
                                     manifest_sha256=sha(out / "inputs.json"),
+                                    run_sha256=sha(out / "run.json"), encoded_sha256=encoded,
                                     rasters=rasters, report=report, status=status))
 
 
 def checked_capture(folder):
     run, data = read(folder / "run.json"), read(folder / "capture.json")
+    require(data.get("run_sha256") == sha(folder / "run.json"), "Unbound or changed run, repeat capture")
     require(data["report"] == read(folder / "export-report.json") and data["status"] == read(folder / "status.json")
             and set(data["rasters"]) == {p.name for p in folder.glob("*.png")}, "Inconsistent snapshot")
     require(sha(folder / "inputs.json") == data["manifest_sha256"], "Changed archived input manifest")
@@ -228,8 +234,11 @@ def checked_capture(folder):
             "Run and capture disagree")
     for i, digest in enumerate(data["inputs"]):
         require(sha(folder / f"input-{i:02}.jpg") == digest, "Changed archived input")
-    for name in [*data["rasters"], "status.json", "export-report.json", "spherical-view.txt"]:
-        require(sha(folder / name) == run["output"]["result/" + name], f"Changed archived {name}")
+    names = {*data["rasters"], "status.json", "export-report.json", "spherical-view.txt"}
+    require(set(data["encoded_sha256"]) == names, "Incomplete file bindings")
+    for name in names:
+        require(sha(folder / name) == data["encoded_sha256"][name] == run["output"]["result/" + name],
+                f"Changed archived {name}")
     return data
 
 
