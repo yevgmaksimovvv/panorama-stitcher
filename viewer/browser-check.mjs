@@ -11,7 +11,7 @@ const browser = await chromium.launch({
   headless: true,
   args: ['--use-angle=swiftshader', '--enable-unsafe-swiftshader'],
 });
-const observations = {browser: browser.version(), failures: [], assets: []};
+const observations = {browser: browser.version(), failures: [], requests: [], assets: [], failedRequests: []};
 
 const waitForViewer = (page, engine) => page.waitForFunction(engine => {
   const state = window.panoramaBrowserState?.();
@@ -24,8 +24,9 @@ const state = (page, engine) => page.evaluate(engine => {
   if (engine === 'pannellum') {
     return {yaw: pannellum.getYaw(), pitch: pannellum.getPitch(), fov: pannellum.getHfov()};
   }
+  // In Marzipano's camera coordinates positive pitch points at the down face.
   const v = marzipano.view(), degrees = 180 / Math.PI;
-  return {yaw: v.yaw() * degrees, pitch: v.pitch() * degrees, fov: v.fov() * degrees};
+  return {yaw: v.yaw() * degrees, pitch: -v.pitch() * degrees, fov: v.fov() * degrees};
 }, engine);
 const angularDistance = (first, second) => Math.abs(((second - first + 540) % 360) - 180);
 
@@ -38,19 +39,53 @@ async function setPosition(page, engine, yaw, pitch, fov) {
       pannellum.setHfov(fov, false);
     } else {
       const rad = Math.PI / 180;
-      marzipano.view().setParameters({yaw: yaw * rad, pitch: pitch * rad, fov: fov * rad});
+      marzipano.view().setParameters({yaw: yaw * rad, pitch: -pitch * rad, fov: fov * rad});
     }
   }, {engine, yaw, pitch, fov});
 }
 
 function record(page, scenario) {
+  // A retried or cancelled tile can share its URL with a successful request.
+  const tracked = new Map();
   page.on('pageerror', error => observations.failures.push({scenario, error: String(error)}));
-  page.on('response', response => {
-    const path = new URL(response.url()).pathname;
-    if (path.startsWith('/sphere/') || path.startsWith('/tiles/')) {
-      observations.assets.push({scenario, path, code: response.status()});
+  page.on('request', request => {
+    const path = new URL(request.url()).pathname;
+    if (!path.startsWith('/sphere/') && !path.startsWith('/tiles/')) return;
+    const entry = {requestId: observations.requests.length + 1, scenario, path};
+    tracked.set(request, entry);
+    observations.requests.push(entry);
+    if (scenario.endsWith('-tiles') && path.startsWith('/sphere/')) {
+      observations.failures.push({scenario, unexpectedPNG: path});
     }
   });
+  page.on('response', response => {
+    const entry = tracked.get(response.request());
+    if (entry) observations.assets.push({...entry, code: response.status()});
+  });
+  page.on('requestfailed', request => {
+    const entry = tracked.get(request);
+    if (!entry) return;
+    const error = request.failure()?.errorText;
+    const cancelled = error === 'net::ERR_ABORTED';
+    const failure = {...entry, error, cancelled};
+    observations.failedRequests.push(failure);
+    // View changes may cancel a tile. A cancelled request never satisfies a required view.
+    if (!cancelled || !entry.path.startsWith('/tiles/')) observations.failures.push(failure);
+  });
+}
+
+async function crossMeridian(page, engine, fov = 70) {
+  await setPosition(page, engine, 178, 0, fov);
+  const nearMeridian = await state(page, engine);
+  await page.mouse.move(620, 390);
+  await page.mouse.down();
+  await page.mouse.move(530, 390, {steps: 7});
+  await page.mouse.up();
+  await page.waitForTimeout(300);
+  const crossed = await state(page, engine);
+  assert(crossed.yaw < -150 || crossed.yaw > 180, engine + ': crosses +180°');
+  assert(angularDistance(nearMeridian.yaw, crossed.yaw) < 55, engine + ': continuous motion');
+  return {nearMeridian, crossed};
 }
 
 async function exercise(engine) {
@@ -75,16 +110,7 @@ async function exercise(engine) {
   await page.waitForTimeout(450);
   const zoomed = await state(page, engine);
   assert(zoomed.fov < dragged.fov - 4, engine + ': wheel zoom');
-  await setPosition(page, engine, 178, 0, 70);
-  const nearMeridian = await state(page, engine);
-  await page.mouse.move(620, 390);
-  await page.mouse.down();
-  await page.mouse.move(530, 390, {steps: 7});
-  await page.mouse.up();
-  await page.waitForTimeout(300);
-  const crossed = await state(page, engine);
-  assert(crossed.yaw < -150 || crossed.yaw > 180, engine + ': crosses +180°');
-  assert(angularDistance(nearMeridian.yaw, crossed.yaw) < 55, engine + ': continuous motion');
+  const {nearMeridian, crossed} = await crossMeridian(page, engine);
   await screenshot('meridian');
   await setPosition(page, engine, 0, 90, 60);
   await page.waitForTimeout(350);
@@ -142,19 +168,51 @@ async function exerciseTiles(engine) {
   record(page, scenario);
   await page.goto(url + '/?scene=passage&tiles=1&engine=' + engine);
   await waitForViewer(page, engine);
-  const requests = () => observations.assets.filter(a => a.scenario === scenario && a.code === 200);
-  await page.waitForTimeout(1000);
-  const initial = requests();
+  const assets = () => observations.assets.filter(a => a.scenario === scenario);
+  const loaded = () => assets().filter(a => a.code === 200 &&
+    !observations.failedRequests.some(f => f.requestId === a.requestId));
+  const counts = () => Object.fromEntries([1, 2, 3].map(level => [level, new Set(loaded()
+    .filter(a => a.path.startsWith('/tiles/passage/' + level + '/'))
+    .map(a => a.path)).size]));
+  const checks = {};
+  observations[scenario] = checks;
+  async function capture(name, face) {
+    // Adjacent faces may have been prefetched. Require all four central tiles.
+    const paths = ['1_1', '1_2', '2_1', '2_2'].map(index => '/tiles/passage/3/' + face + index + '.jpg');
+    await page.waitForFunction(paths => paths.every(path =>
+      performance.getEntriesByName(location.origin + path).length > 0), paths);
+    for (const path of paths) {
+      assert(loaded().some(a => a.path === path), scenario + ': missing ' + path);
+    }
+    await page.waitForTimeout(350);
+    checks[name] = {view: await state(page, engine), paths};
+    const suffix = name === 'zoom' ? '' : '-' + name;
+    await page.screenshot({path: out + '/' + scenario + suffix + '.png'});
+  }
+
+  await page.waitForFunction(() => performance.getEntriesByType('resource').some(entry =>
+    new URL(entry.name).pathname.startsWith('/tiles/passage/2/')));
+  assert.equal(await page.locator('#status').textContent(), '', scenario + ': loading message still visible');
+  checks.initial = counts();
+  checks.start = await state(page, engine);
   await setPosition(page, engine, 5, -6, 25);
-  await page.waitForTimeout(1200);
-  const full = requests();
-  assert(full.some(a => a.path.includes('/tiles/passage/3/')), engine + ': no full-resolution tile was loaded');
-  assert(full.every(a => !a.path.startsWith('/sphere/')), engine + ': unexpectedly requested the full PNG in tiles mode');
-  const count = entries => Object.fromEntries([1, 2, 3].map(level => [level,
-    new Set(entries.filter(item => item.path.includes('/tiles/passage/' + level + '/')).map(item => item.path)).size,
-  ]));
-  observations[scenario] = {initial: count(initial), afterZoom: count(full)};
-  await page.screenshot({path: out + '/' + scenario + '.png'});
+  await capture('zoom', 'f');
+  assert(checks.zoom.view.fov < checks.start.fov - 4, scenario + ': zoom');
+  checks.afterZoom = counts();
+  checks.wrap = await crossMeridian(page, engine, 40);
+  await capture('meridian', 'b');
+  for (const [name, face, yaw, pitch] of [
+    ['zenith', 'u', 0, 90], ['nadir', 'd', 0, -90], ['right', 'r', 90, 0], ['left', 'l', -90, 0],
+  ]) {
+    await setPosition(page, engine, yaw, pitch, 40);
+    await capture(name, face);
+    const view = checks[name].view;
+    assert(Math.abs(view.pitch - pitch) <= 8, scenario + ': pitch at ' + name);
+    if (!pitch) assert(angularDistance(view.yaw, yaw) < 1, scenario + ': yaw at ' + name);
+  }
+  checks.total = counts();
+  assert(Object.values(checks.total).every(count => count > 0), scenario + ': missing tile level');
+  assert(assets().every(a => a.code === 200), scenario + ': tile request failed');
   await page.close();
 }
 
