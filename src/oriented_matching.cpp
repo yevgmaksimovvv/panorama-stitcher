@@ -229,7 +229,7 @@ OrientedFeatures extract_oriented_features(const FloatImage &input, const Orient
             for (auto angle : angles) {
                 const auto patch = sample_canonical_patch(smooth, p.x, p.y, angle, c.patch_radius, c.minimum_stddev);
                 if (patch) {
-                    OrientedPatch descriptor{group, detection, x, y, scale, angle, *patch};
+                    OrientedPatch descriptor{group, detection, x, y, scale, angle, *patch, {}};
                     if (c.descriptor == OrientedDescriptor::gradient_histogram) {
                         const auto gradient = sample_gradient_descriptor(gradients, p.x, p.y, angle, c.patch_radius);
                         if (!gradient) {

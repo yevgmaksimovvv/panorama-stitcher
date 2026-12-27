@@ -644,7 +644,6 @@ void floor_raster_orientation() {
                                          {shift.x*frame.width,shift.y*frame.width});
     const auto attached = FisheyeSensor(frame,f*frame.width,FisheyeProjection::equisolid,0,
                                         {-shift.x*frame.width,-shift.y*frame.width});
-    const std::array<SeriesFrame,2> frames{frame,frame};
     const FisheyeOriginalRig rig{FisheyeProjection::equisolid,f,0,
                                  {identity_homography,identity_homography},shift};
     const FisheyeImageGrid g{frame,{frame.width*5,frame.height*5}};

@@ -158,7 +158,7 @@ struct CnnDetector::Impl {
     };
     GpuCompute &gpu;
     CnnWeights config;
-    std::uint32_t batch, grid;
+    std::uint32_t batch;
     std::vector<Layer> layers;
     GpuArray column_gradient;
     bool has_forward = false, has_backward = false;
@@ -170,7 +170,7 @@ struct CnnDetector::Impl {
         return p;
     }
     Impl(GpuCompute &device, const CnnWeights &m, std::uint32_t b)
-        : gpu(device), config(m), batch(b), grid(m.input_size / 16) {
+        : gpu(device), config(m), batch(b) {
         validate(m);
         if (!batch || batch > 16 || std::uint64_t(batch) * m.input_size * m.input_size > 2'000'000)
             throw std::invalid_argument("Own CNN batch memory budget exceeded");
@@ -366,5 +366,5 @@ std::span<float> CnnDetector::layer_weights(std::size_t layer) {
 std::span<const float> CnnDetector::layer_gradient(std::size_t layer) const {
     return impl_->layers.at(layer).weights.gradient.values();
 }
-std::uint32_t CnnDetector::grid() const { return impl_->grid; }
+std::uint32_t CnnDetector::grid() const { return impl_->config.input_size / 16; }
 } // namespace panorama
