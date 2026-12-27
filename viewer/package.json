@@ -5,6 +5,7 @@
   "scripts": {
     "build": "node build.mjs",
     "start": "node serve.mjs",
+    "test": "node --test result.test.mjs",
     "check:browser": "node browser-check.mjs"
   },
   "dependencies": {
@@ -12,6 +13,7 @@
     "esbuild": "0.25.11",
     "marzipano": "0.10.2",
     "pannellum": "2.5.7",
-    "playwright": "1.58.2"
+    "playwright": "1.58.2",
+    "pngjs": "7.0.0"
   }
 }
