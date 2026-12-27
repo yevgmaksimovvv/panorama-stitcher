@@ -5,6 +5,7 @@
 #include <limits>
 #include <numbers>
 #include <stdexcept>
+#include <utility>
 
 namespace panorama {
 namespace {
@@ -175,9 +176,9 @@ OrientedFeatures extract_oriented_features(const FloatImage &input, const Orient
         result.pyramid.push_back({scale, w, h});
         if (w <= 2 * margin || h <= 2 * margin)
             continue;
-        const auto image = oriented_pyramid_level(input, scale);
-        const auto points = [&] {
-            const auto maps = harris_response(image);
+        auto [response, smooth, gradients] = detail::oriented_harris_level(oriented_pyramid_level(input, scale));
+        // Release the response with the NMS masks before sampling descriptors.
+        const auto points = [&](FloatImage scores) {
             NmsConfig nc;
             nc.border = margin;
             nc.maximum_points = c.maximum_detections / c.scales.size() +
@@ -190,7 +191,7 @@ OrientedFeatures extract_oriented_features(const FloatImage &input, const Orient
                 nc.relative_threshold = 0;
                 nc.maximum_points = 1; // Full local-maxima mask is not truncated.
             }
-            const auto nms = suppress_nonmaxima(maps.response, nc);
+            const auto nms = suppress_nonmaxima(scores, nc);
             auto &stats = result.pyramid.back();
             stats.candidates = nms.candidate_count;
             stats.local_maxima = nms.local_maximum_count;
@@ -204,18 +205,16 @@ OrientedFeatures extract_oriented_features(const FloatImage &input, const Orient
                 throw std::length_error("Spatial feature candidate work budget exhausted");
             std::vector<Keypoint> candidates;
             candidates.reserve(nms.local_maximum_count);
-            for (std::size_t y = 0; y < maps.response.height(); ++y)
-                for (std::size_t x = 0; x < maps.response.width(); ++x)
+            for (std::size_t y = 0; y < scores.height(); ++y)
+                for (std::size_t x = 0; x < scores.width(); ++x)
                     if (nms.local_maxima.at(x, y) > 0)
-                        candidates.push_back({x, y, maps.response.at(x, y)});
+                        candidates.push_back({x, y, scores.at(x, y)});
             auto selected = select_adaptive_nonmaxima(candidates, selection);
             stats.selection_node_visits = selected.node_visits;
             if (!selected.completed)
                 throw std::length_error("Spatial feature radius work budget exhausted");
             return selected.points;
-        }();
-        const auto smooth = gaussian_blur(image, 1);
-        const auto gradients = sobel(smooth);
+        }(std::move(response));
         for (const auto &p : points) {
             const double x = (p.x + 0.5) * scale - 0.5, y = (p.y + 0.5) * scale - 0.5;
             std::size_t group = result.groups.size();
