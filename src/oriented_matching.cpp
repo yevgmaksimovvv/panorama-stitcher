@@ -1,5 +1,6 @@
 #include "panorama/oriented_matching.hpp"
 #include "panorama/adaptive_nonmaxima.hpp"
+#include "local_maxima.hpp"
 #include <algorithm>
 #include <cmath>
 #include <limits>
@@ -183,37 +184,26 @@ OrientedFeatures extract_oriented_features(const FloatImage &input, const Orient
             nc.border = margin;
             nc.maximum_points = c.maximum_detections / c.scales.size() +
                                 (level < c.maximum_detections % c.scales.size() ? 1 : 0);
-            const auto wanted = nc.maximum_points;
-            if (c.selection == OrientedSelection::adaptive_spatial) {
-                // Enumerate positive local maxima BEFORE spatial budget
-                // allocation. The old absolute floor is retained; no camera,
-                // matching outcome or per-image relative peak fraction enters.
-                nc.relative_threshold = 0;
-                nc.maximum_points = 1; // Full local-maxima mask is not truncated.
-            }
-            const auto nms = suppress_nonmaxima(scores, nc);
+            const bool spatial = c.selection == OrientedSelection::adaptive_spatial;
+            if (spatial)
+                nc.relative_threshold = 0; // Keep the absolute floor before spatial selection.
+            auto nms = spatial ? detail::collect_local_maxima(scores, nc) : suppress_nonmaxima(scores, nc);
             auto &stats = result.pyramid.back();
             stats.candidates = nms.candidate_count;
             stats.local_maxima = nms.local_maximum_count;
             stats.positive_peak = nms.positive_peak;
             stats.selection_threshold = nms.threshold;
-            if (c.selection == OrientedSelection::strongest_response)
-                return nms.points;
+            if (!spatial)
+                return std::move(nms.points);
             AdaptiveNonmaxConfig selection;
-            selection.maximum_points = wanted;
+            selection.maximum_points = nc.maximum_points;
             if (nms.local_maximum_count > selection.maximum_candidates)
                 throw std::length_error("Spatial feature candidate work budget exhausted");
-            std::vector<Keypoint> candidates;
-            candidates.reserve(nms.local_maximum_count);
-            for (std::size_t y = 0; y < scores.height(); ++y)
-                for (std::size_t x = 0; x < scores.width(); ++x)
-                    if (nms.local_maxima.at(x, y) > 0)
-                        candidates.push_back({x, y, scores.at(x, y)});
-            auto selected = select_adaptive_nonmaxima(candidates, selection);
+            auto selected = select_adaptive_nonmaxima(nms.points, selection);
             stats.selection_node_visits = selected.node_visits;
             if (!selected.completed)
                 throw std::length_error("Spatial feature radius work budget exhausted");
-            return selected.points;
+            return std::move(selected.points);
         }(std::move(response));
         for (const auto &p : points) {
             const double x = (p.x + 0.5) * scale - 0.5, y = (p.y + 0.5) * scale - 0.5;

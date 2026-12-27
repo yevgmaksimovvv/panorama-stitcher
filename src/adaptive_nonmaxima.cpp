@@ -110,10 +110,14 @@ AdaptiveNonmaxResult select_adaptive_nonmaxima(std::span<const Keypoint> candida
         if (!std::isfinite(p.response) || p.response <= 0 || p.x > harris_pixel_budget ||
             p.y > harris_pixel_budget)
             throw std::invalid_argument("Adaptive nonmaxima needs finite positive native pixel candidates");
-    std::sort(order.begin(), order.end(), [&](auto a, auto b) {
+    // The vertical NMS pass already emits (x,y) order. Other callers may
+    // supply any order, so still group duplicates before checking them.
+    const auto by_coordinate = [&](auto a, auto b) {
         const auto &p = candidates[a], &q = candidates[b];
-        return p.y != q.y ? p.y < q.y : p.x < q.x;
-    });
+        return p.x != q.x ? p.x < q.x : p.y < q.y;
+    };
+    if (!std::is_sorted(order.begin(), order.end(), by_coordinate))
+        std::sort(order.begin(), order.end(), by_coordinate);
     for (std::size_t i = 1; i < order.size(); ++i)
         if (candidates[order[i]].x == candidates[order[i - 1]].x &&
             candidates[order[i]].y == candidates[order[i - 1]].y)
