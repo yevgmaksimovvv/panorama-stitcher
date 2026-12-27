@@ -97,6 +97,23 @@ void runtime() {
     require(r.preference.mixed_components == 0 && r.preference.primary_only_components > 0 &&
                 r.edges.size() > 0 && !r.area_samples.empty(),
             "Runtime unnecessarily mixed identical source evidence");
+    // All five views cover the same rectangle. Count each box intersection once.
+    require(r.origin_x == 0 && r.origin_y == 0 && r.width == 31 && r.height == 23 &&
+                r.original_covered == 29 * 21 && r.acquired_coverage.covered_pixels == 30 * 22 &&
+                r.acquired_coverage.fractional_pixels == 30 * 22 - 28 * 20,
+            "Area review changed the source rectangle or the extent of its fractional border");
+    for (std::size_t p = 0; p < r.width * r.height; ++p) {
+        const double x = p % r.width, y = p / r.width;
+        const double dx = std::max(0., std::min(x + .5, 28.8) - std::max(x - .5, -.2));
+        const double dy = std::max(0., std::min(y + .5, 20.7) - std::max(y - .5, -.3));
+        const double alpha = dx * dy;
+        const bool observed = f.base.source_index[p] != 255;
+        require(std::abs(r.acquired_coverage.coverage[p] - alpha) < 1e-12 &&
+                    r.area_only[p] == (alpha > 0 && !observed) &&
+                    r.reconstruction.changed[p] == (alpha > 0 && alpha < 1) &&
+                    r.primary[p] == (alpha > 0 ? 0 : 255) && !r.risk[p],
+                "Point, fractional or empty support disagrees with the source rectangle");
+    }
     require(f.base.linear_rgb == original && f.base.native_geometry_review &&
                 !f.base.native_geometry_supported && !series_panorama_permitted(f.base),
             "Runtime area review mutated baseline or upgraded geometry/publication");
@@ -185,6 +202,10 @@ void measured() {
         f.colour.frames.push_back(frame);
     }
     const auto r = review_series_area_borders(f.images, f.base, f.colour);
+    require(r.acquired_coverage.coverage == std::vector<double>{1., 1.} &&
+                r.primary == f.base.source_index && !r.area_only_pixels_added &&
+                !r.reconstruction.changed_pixels && !r.native_fragments,
+            "Full source coverage produced a spurious area reconstruction");
     require(r.completed && r.review_available && !r.transitions_supported && r.conflicts == 1 &&
                 r.unknown == 0 && r.unproved_transitions == 0 && (r.risk[0] & 1) && (r.risk[1] & 1) &&
                 r.reconstruction.rgb == f.base.linear_rgb,
@@ -285,20 +306,45 @@ void writer(const std::filesystem::path &root) {
 void expansion() {
     auto f = fixture();
     const auto original = f.base;
-    f.base.panorama = {29, 21, std::vector<std::uint8_t>(3 * 29 * 21)};
-    f.base.source_index.resize(29 * 21);
-    f.base.linear_rgb.resize(29 * 21);
-    for (std::size_t y = 0; y < 21; ++y)
-        for (std::size_t x = 0; x < 29; ++x) {
-            f.base.source_index[y * 29 + x] = original.source_index[y * original.panorama.width + x];
-            f.base.linear_rgb[y * 29 + x] = original.linear_rgb[y * original.panorama.width + x];
-        }
-    const auto r = review_series_area_borders(f.images, f.base, f.colour);
-    require(r.completed && r.transitions_supported && r.complete_area_export && r.width >= 30 &&
-                r.height >= 22 && r.area_only_pixels_added == 51 &&
+    const auto crop = [&](std::size_t x0, std::size_t y0, std::size_t w, std::size_t h) {
+        f.base.origin_x = static_cast<long long>(x0);
+        f.base.origin_y = static_cast<long long>(y0);
+        f.base.panorama = {w, h, std::vector<std::uint8_t>(3 * w * h)};
+        f.base.source_index.resize(w * h);
+        f.base.linear_rgb.resize(w * h);
+        for (std::size_t y = 0; y < h; ++y)
+            for (std::size_t x = 0; x < w; ++x) {
+                const auto p = (y + y0) * original.panorama.width + x + x0;
+                f.base.source_index[y * w + x] = original.source_index[p];
+                f.base.linear_rgb[y * w + x] = original.linear_rgb[p];
+            }
+    };
+    crop(0, 0, 29, 21);
+    constexpr std::size_t original_budget = 29 * 21 * 5;
+    const auto refused = review_series_area_borders(f.images, f.base, f.colour, .06, original_budget);
+    require(!refused.completed && !refused.review_available &&
+                refused.status == "refused_complete_area_canvas_work_budget" &&
+                refused.width == 29 && refused.height == 21 && refused.primary == f.base.source_index &&
+                refused.baseline_rgb_channels_checked == 3 * 29 * 21 && refused.acquired_coverage.coverage.empty(),
+            "Chart expansion lost the verified baseline or bypassed its own work budget");
+    const auto r = review_series_area_borders(f.images, f.base, f.colour, .06, 30 * 22 * 5);
+    require(r.completed && r.transitions_supported && r.complete_area_export && r.width == 30 &&
+                r.height == 22 && r.area_only_pixels_added == 51 &&
                 std::abs(r.acquired_coverage.acquired_union_area - 609) < 1e-10,
             "Complete acquired-area export cropped the last measured source boxes instead of extending its "
             "chart");
+
+    // The top-left point is a convex handoff. Its world position survives a change of raster origin.
+    crop(1, 1, 28, 20);
+    f.base.convex_handoffs.push_back({0, {.75F, .25F}});
+    const auto shifted = review_series_area_borders(f.images, f.base, f.colour);
+    const auto p = shifted.width + 1;
+    require(shifted.completed && shifted.transitions_supported && shifted.origin_x == 0 &&
+                shifted.origin_y == 0 && shifted.width == r.width && shifted.height == r.height &&
+                shifted.acquired_coverage.coverage == r.acquired_coverage.coverage &&
+                shifted.area_only[0] && !shifted.area_only[p] && !shifted.reconstruction.changed[p] &&
+                shifted.reconstruction.contributors[p] == 3 && shifted.reconstruction.rgb[p] == f.base.linear_rgb[0],
+            "Moving the chart origin lost a measured point or shifted its contributor mask");
 }
 } // namespace
 int main(int argc, char **argv) {
