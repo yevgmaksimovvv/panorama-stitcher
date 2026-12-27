@@ -2,6 +2,7 @@
 #include "panorama/oriented_matching.hpp"
 #include "reference_oriented.hpp"
 #include "step04_oriented_cli.hpp"
+#include "step_cli_numbers.hpp"
 #include <algorithm>
 #include <cmath>
 #include <iostream>
@@ -318,6 +319,15 @@ void invalid_test() {
     rejects([&] { (void)match_oriented_features(a, b); });
 }
 void cli_test() {
+    constexpr auto matching_error = "Matching requires ratio in (0,1), maximum L2 distance in (0,2]";
+    step_cli_test::check_numbers(panorama::run_step04_oriented,
+                                 {"panorama_step04_oriented", "input/left.png", "input/right.png", "input"},
+                                 "Invalid numeric option",
+                                 "Output must not be either source directory",
+                                 {{"--ratio", "1e-8", ".9999999999999999", matching_error},
+                                  {"--max-distance", "1e-8", "2", matching_error},
+                                  {"--max-detections", "4", "1000"},
+                                  {"--radius", "4", "32"}});
     const auto call = [](std::vector<std::string_view> args) {
         std::ostringstream out, err;
         return run_step04_oriented(args, out, err);

@@ -4,6 +4,7 @@
 #include "reference.hpp"
 #include "sha256.hpp"
 #include "step01_cli.hpp"
+#include "step_cli_numbers.hpp"
 
 #include <stb_image_write.h>
 
@@ -136,6 +137,14 @@ void write_gray16(const fs::path &path) {
 }
 
 std::size_t check_io(const fs::path &data, const fs::path &output) {
+    constexpr auto sigma_error = "Gaussian sigma must be finite and in (0, 1024]";
+    const auto number_cases = step_cli_test::check_numbers(
+        panorama::run_step01,
+        {"panorama_step01", "input/photo.png", "input"},
+        "Invalid numeric argument",
+        "Output must not be the source image directory",
+        {{"--sigma", ".01", "1024", sigma_error},
+         {"--radius", "0", "4096"}});
     fs::create_directories(output);
     TemporaryDirectory temporary;
     const auto photo = data / "coffee.png";
@@ -171,7 +180,7 @@ std::size_t check_io(const fs::path &data, const fs::path &output) {
     success({jpeg.string(), (output / "jpeg-smoke").string()});
     const auto jpeg_result = reference::read_pfm(output / "jpeg-smoke" / "gray.pfm");
     require(jpeg_result.width == rgb.width && jpeg_result.height == rgb.height, "JPEG dimensions changed");
-    return failures.size() + 3;
+    return number_cases + failures.size() + 3;
 }
 
 void pfm_self_test() {

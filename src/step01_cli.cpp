@@ -1,9 +1,9 @@
 #include "step01_cli.hpp"
+#include "step_cli_option.hpp"
 #include "panorama/codecs.hpp"
 #include "panorama/filters.hpp"
 
 #include <algorithm>
-#include <charconv>
 #include <chrono>
 #include <cmath>
 #include <filesystem>
@@ -15,14 +15,6 @@
 #include <string_view>
 
 namespace {
-template <class T> T number(std::string_view value) {
-    T result{};
-    const auto [end, error] = std::from_chars(value.data(), value.data() + value.size(), result);
-    if (error != std::errc{} || end != value.data() + value.size())
-        throw std::invalid_argument("Invalid numeric argument");
-    return result;
-}
-
 std::string json_string(std::string_view value) {
     std::string out = "\"";
     constexpr char hex[] = "0123456789abcdef";
@@ -72,14 +64,13 @@ int panorama::run_step01(std::span<const std::string_view> argv, std::ostream &o
         std::string border_name = "reflect101";
         for (std::size_t i = 3; i < argc; ++i) {
             const std::string_view option = argv[i];
-            if (i + 1 >= argc)
-                throw std::invalid_argument("Missing option value");
-            const std::string_view value = argv[++i];
+            const step_cli::OptionValue argument{option, argv.subspan(++i), "Invalid numeric argument"};
             if (option == "--sigma")
-                sigma = number<double>(value);
+                sigma = argument.number<double>();
             else if (option == "--radius")
-                radius = number<std::size_t>(value);
+                radius = argument.number<std::size_t>();
             else if (option == "--border") {
+                const auto value = argument.text();
                 border_name = value;
                 if (value == "reflect101")
                     border = panorama::BorderMode::Reflect101;
@@ -88,7 +79,7 @@ int panorama::run_step01(std::span<const std::string_view> argv, std::ostream &o
                 else
                     throw std::invalid_argument("Unknown border mode");
             } else
-                throw std::invalid_argument("Unknown command-line option");
+                throw argument.unknown("Unknown command-line option");
         }
         const auto kernel = panorama::gaussian_kernel_1d(sigma, radius);
         if (std::filesystem::weakly_canonical(input).parent_path() == std::filesystem::weakly_canonical(output)) {

@@ -1,8 +1,8 @@
 #include "step04_cli.hpp"
+#include "step_cli_option.hpp"
 #include "panorama/codecs.hpp"
 #include "panorama/match_visualization.hpp"
 #include "panorama/matching.hpp"
-#include <charconv>
 #include <filesystem>
 #include <fstream>
 #include <iomanip>
@@ -11,13 +11,6 @@
 
 namespace {
 using namespace panorama;
-template <class T> T number(std::string_view s) {
-    T v{};
-    const auto [p, e] = std::from_chars(s.data(), s.data() + s.size(), v);
-    if (e != std::errc{} || p != s.data() + s.size())
-        throw std::invalid_argument("Invalid numeric option");
-    return v;
-}
 void usage(std::ostream &out) {
     out << "Usage: panorama_step04 LEFT.png RIGHT.png OUTPUT_DIR [--ratio 0.8] [--max-distance 0.8] [--max-points 600] "
            "[--patch-radius 12] [--patch-sigma 1] [--min-contrast 0.01]\nOwn C++ normalized 9x9 patches, exact L2, "
@@ -96,23 +89,21 @@ int panorama::run_step04(std::span<const std::string_view> argv, std::ostream &o
         std::size_t maximum = 600;
         for (std::size_t i = 4; i < argv.size(); ++i) {
             const auto option = argv[i];
-            if (i + 1 >= argv.size())
-                throw std::invalid_argument("Missing option value");
-            const auto value = argv[++i];
+            const step_cli::OptionValue argument{option, argv.subspan(++i), "Invalid numeric option"};
             if (option == "--ratio")
-                mc.ratio = number<double>(value);
+                mc.ratio = argument.number<double>();
             else if (option == "--max-distance")
-                mc.maximum_distance = number<double>(value);
+                mc.maximum_distance = argument.number<double>();
             else if (option == "--max-points")
-                maximum = number<std::size_t>(value);
+                maximum = argument.number<std::size_t>();
             else if (option == "--patch-radius")
-                pc.radius = number<std::size_t>(value);
+                pc.radius = argument.number<std::size_t>();
             else if (option == "--patch-sigma")
-                pc.pre_sigma = number<double>(value);
+                pc.pre_sigma = argument.number<double>();
             else if (option == "--min-contrast")
-                pc.minimum_stddev = number<double>(value);
+                pc.minimum_stddev = argument.number<double>();
             else
-                throw std::invalid_argument("Unknown option");
+                throw argument.unknown("Unknown option");
         }
         validate_patch_config(pc);
         validate_match_config(mc);

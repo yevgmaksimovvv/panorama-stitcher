@@ -1,7 +1,7 @@
 #include "step04_oriented_cli.hpp"
+#include "step_cli_option.hpp"
 #include "panorama/codecs.hpp"
 #include "panorama/match_visualization.hpp"
-#include <charconv>
 #include <cmath>
 #include <fstream>
 #include <iomanip>
@@ -10,13 +10,6 @@
 
 namespace panorama {
 namespace {
-template <class T> T number(std::string_view s) {
-    T v{};
-    const auto [p, e] = std::from_chars(s.data(), s.data() + s.size(), v);
-    if (e != std::errc{} || p != s.data() + s.size())
-        throw std::invalid_argument("Invalid numeric option");
-    return v;
-}
 void finish(std::ofstream &out) {
     out.flush();
     if (!out)
@@ -163,19 +156,17 @@ int run_step04_oriented(std::span<const std::string_view> argv, std::ostream &ou
                 config.normalize_orientation = false;
                 continue;
             }
-            if (i + 1 >= argv.size())
-                throw std::invalid_argument("Missing option value");
-            const auto value = argv[++i];
+            const step_cli::OptionValue argument{option, argv.subspan(++i), "Invalid numeric option"};
             if (option == "--ratio")
-                matching.ratio = number<double>(value);
+                matching.ratio = argument.number<double>();
             else if (option == "--max-distance")
-                matching.maximum_distance = number<double>(value);
+                matching.maximum_distance = argument.number<double>();
             else if (option == "--max-detections")
-                config.maximum_detections = number<std::size_t>(value);
+                config.maximum_detections = argument.number<std::size_t>();
             else if (option == "--radius")
-                config.patch_radius = number<std::size_t>(value);
+                config.patch_radius = argument.number<std::size_t>();
             else
-                throw std::invalid_argument("Unknown oriented option");
+                throw argument.unknown("Unknown oriented option");
         }
         validate_oriented_config(config);
         validate_match_config(matching);
