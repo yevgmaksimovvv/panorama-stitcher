@@ -86,8 +86,9 @@ add_executable(panorama_fisheye src/fisheye_pipeline.cpp src/fisheye_nadir_view.
     src/fisheye_factory_plane_fit.cpp src/fisheye_factory_plane_motion.cpp src/fisheye_factory_plane_selection.cpp
     src/fisheye_source_line_horizon.cpp third_party/opencv-seams/seam_pair.cpp)
 target_include_directories(panorama_fisheye PRIVATE third_party/opencv-seams)
-target_link_libraries(panorama_fisheye PRIVATE panorama_fisheye_stages panorama_codecs)
-target_link_libraries(panorama_fisheye PRIVATE panorama_fisheye_local_features
+# Put the static stage implementations before their shared codec and OpenCV dependencies.
+target_link_libraries(panorama_fisheye PRIVATE panorama_fisheye_stages panorama_fisheye_review_core
+    panorama_fisheye_verification panorama_fisheye_ground panorama_codecs panorama_fisheye_local_features
     $<LINK_ONLY:panorama_fisheye_opencv_blending> $<LINK_ONLY:panorama_fisheye_opencv_exposure>
     opencv_calib3d opencv_features2d opencv_imgproc)
 if(OpenSSL_FOUND)
