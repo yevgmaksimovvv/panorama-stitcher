@@ -144,7 +144,24 @@ void ties_test() {
     require(suppress_nonmaxima(sparse, c).points == std::vector<Keypoint>{{3, 3, 1}, {10, 10, 1}},
             "Equal neighbouring maxima did not use row-major tie rule");
 }
+void check_oriented_level() {
+    const auto input = square();
+    const auto smooth = gaussian_blur(input, 1);
+    const auto gradients = sobel(smooth);
+    for (double sigma : {1.0, std::nextafter(1.0, 2.0), 0.0, 1.75}) {
+        HarrisConfig config;
+        config.pre_sigma = sigma;
+        const auto level = detail::oriented_harris_level(input, config);
+        const auto maps = harris_response(input, config);
+        require(std::ranges::equal(level.response.pixels(), maps.response.pixels()), "Harris response changed");
+        require(std::ranges::equal(level.smoothed.pixels(), smooth.pixels()), "Descriptor smoothing changed");
+        for (auto field : {&SobelResult::x, &SobelResult::y, &SobelResult::magnitude, &SobelResult::direction})
+            require(std::ranges::equal((level.gradients.*field).pixels(), (gradients.*field).pixels()),
+                    "Descriptor gradient changed");
+    }
+}
 void oracle_test() {
+    check_oriented_level();
     for (auto [w, h] : {std::pair{1U, 1U}, {1U, 11U}, {11U, 1U}, {19U, 17U}}) {
         FloatImage input(w, h), response(w, h);
         for (std::size_t i = 0; i < input.pixels().size(); ++i) {

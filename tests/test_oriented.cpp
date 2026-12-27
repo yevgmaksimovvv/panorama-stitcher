@@ -165,6 +165,45 @@ void oracle_test() {
         near(p.ratio, r.ratio, 1e-12);
     }
 }
+void check_separate_passes(const FloatImage &input, const OrientedConfig &config) {
+    const auto features = extract_oriented_features(input, config);
+    std::size_t accepted = 0, rejected = 0;
+    for (std::size_t level = 0; level < config.scales.size(); ++level) {
+        const auto image = oriented_pyramid_level(input, config.scales[level]);
+        const auto smooth = gaussian_blur(image, 1);
+        const auto gradients = sobel(smooth);
+        for (std::size_t i = 0; i < features.detections.size(); ++i) {
+            const auto &p = features.detections[i];
+            if (p.level != level)
+                continue;
+            const auto x = p.level_x, y = p.level_y, r = config.patch_radius;
+            const auto angles = config.normalize_orientation
+                                    ? dominant_patch_orientations(gradients, x, y, r, config.maximum_orientations)
+                                    : std::vector<double>{0};
+            require(!angles.empty(), "Expected an observable orientation on the test texture");
+            for (double angle : angles) {
+                const auto patch = sample_canonical_patch(smooth, x, y, angle, r, config.minimum_stddev);
+                if (!patch) {
+                    const auto &v = features.rejected.at(rejected++);
+                    require(v.detection == i && v.angle == angle && v.reason == "low_contrast_or_boundary",
+                            "Rejected variant differs from separate passes");
+                    continue;
+                }
+                const auto &d = features.descriptors.at(accepted++);
+                require(d.detection == i && d.angle == angle && d.patch.values == patch->values &&
+                            d.patch.mean == patch->mean && d.patch.stddev == patch->stddev,
+                        "Canonical patch differs from separate passes");
+                if (config.descriptor == OrientedDescriptor::gradient_histogram) {
+                    const auto gradient = sample_gradient_descriptor(gradients, x, y, angle, r);
+                    require(gradient && d.gradient.values == gradient->values,
+                            "Gradient descriptor differs from separate passes");
+                }
+            }
+        }
+    }
+    require(accepted == features.descriptors.size() && rejected == features.rejected.size() && accepted + rejected > 0,
+            "Variant count differs from separate passes");
+}
 void extraction_test() {
     const auto image = texture(129, 129);
     OrientedConfig config;
@@ -184,6 +223,15 @@ void extraction_test() {
         require(d.patch.values == b.descriptors[i].patch.values && d.angle == b.descriptors[i].angle,
                 "Extraction changed across repeated runs");
     }
+    for (auto kind : {OrientedDescriptor::intensity_patch, OrientedDescriptor::gradient_histogram})
+        for (bool normalize : {true, false}) {
+            auto variant = config;
+            variant.descriptor = kind;
+            variant.normalize_orientation = normalize;
+            check_separate_passes(image, variant);
+            variant.minimum_stddev = 0.5;
+            check_separate_passes(image, variant);
+        }
     config.scales = {1};
     config.normalize_orientation = false;
     const auto axis = extract_oriented_features(image, config);

@@ -23,7 +23,12 @@ std::size_t harris_support_border(const HarrisConfig &c) {
     return static_cast<std::size_t>(std::ceil(3 * c.pre_sigma)) + 1 +
            static_cast<std::size_t>(std::ceil(3 * c.tensor_sigma));
 }
-HarrisMaps harris_response(const FloatImage &image, const HarrisConfig &c) {
+namespace {
+struct HarrisCalculation {
+    HarrisMaps maps;
+    SobelResult gradients;
+};
+HarrisCalculation compute_harris(const FloatImage &image, const HarrisConfig &c) {
     validate_harris_config(c);
     if (image.pixels().size() > harris_pixel_budget)
         throw std::invalid_argument("Harris input exceeds 8 million pixels");
@@ -32,7 +37,7 @@ HarrisMaps harris_response(const FloatImage &image, const HarrisConfig &c) {
         if (v < 0 || v > 1)
             throw std::invalid_argument("Harris input must be linear luminance in [0,1]");
     auto smooth = c.pre_sigma > 0 ? gaussian_blur(image, c.pre_sigma) : image;
-    const auto gradient = sobel(smooth);
+    auto gradient = sobel(smooth);
     FloatImage xx(image.width(), image.height()), xy(image.width(), image.height()), yy(image.width(), image.height());
     for (std::size_t i = 0; i < image.pixels().size(); ++i) {
         const double x = gradient.x.pixels()[i], y = gradient.y.pixels()[i];
@@ -48,7 +53,22 @@ HarrisMaps harris_response(const FloatImage &image, const HarrisConfig &c) {
         response.pixels()[i] = static_cast<float>(av * dv - bv * bv - c.k * trace * trace);
     }
     validate_finite(response);
-    return {std::move(smooth), std::move(a), std::move(b), std::move(d), std::move(response)};
+    return {{std::move(smooth), std::move(a), std::move(b), std::move(d), std::move(response)}, std::move(gradient)};
+}
+} // namespace
+HarrisMaps harris_response(const FloatImage &image, const HarrisConfig &c) {
+    return compute_harris(image, c).maps;
+}
+detail::OrientedHarrisLevel detail::oriented_harris_level(const FloatImage &image, const HarrisConfig &c) {
+    constexpr double descriptor_sigma = 1.0;
+    if (c.pre_sigma == descriptor_sigma) {
+        auto [maps, gradients] = compute_harris(image, c);
+        return {std::move(maps.response), std::move(maps.smoothed), std::move(gradients)};
+    }
+    auto response = harris_response(image, c).response;
+    auto smooth = gaussian_blur(image, descriptor_sigma);
+    auto gradients = sobel(smooth);
+    return {std::move(response), std::move(smooth), std::move(gradients)};
 }
 void validate_nms_config(const NmsConfig &c) {
     if (c.radius < 1 || c.radius > 64 || c.border > 4096 || c.maximum_points == 0 || c.maximum_points > 100'000 ||
