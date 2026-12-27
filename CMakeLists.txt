@@ -1624,6 +1624,12 @@ if(BUILD_TESTING)
         "${CMAKE_CURRENT_SOURCE_DIR}/data/real/coffee.png" "${CMAKE_CURRENT_BINARY_DIR}/mixed-quality-colour-refusal"
         --expect-colour-refusal)
     set_tests_properties(series_pipeline.mixed_quality_colour_refusal PROPERTIES TIMEOUT 1800)
+    foreach(photo IN ITEMS camera astronaut coffee)
+        add_test(NAME "series_pipeline.mixed_quality_geometry_refusal_${photo}" COMMAND panorama_mixed_quality_pipeline_tests
+            "${CMAKE_CURRENT_SOURCE_DIR}/data/real/${photo}.png" "${CMAKE_CURRENT_BINARY_DIR}/mixed-quality-geometry-refusal-${photo}"
+            --expect-geometry-refusal)
+        set_tests_properties("series_pipeline.mixed_quality_geometry_refusal_${photo}" PROPERTIES TIMEOUT 1800)
+    endforeach()
     add_executable(panorama_colour_holdout_tests tests/test_colour_holdout.cpp)
     target_link_libraries(panorama_colour_holdout_tests PRIVATE panorama_series_composition)
     list(APPEND panorama_targets panorama_colour_holdout_tests)
