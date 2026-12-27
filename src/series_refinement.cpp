@@ -1,4 +1,5 @@
 #include "panorama/series_refinement.hpp"
+#include "panorama/detail/dense_normal.hpp"
 #include <algorithm>
 #include <cmath>
 #include <limits>
@@ -48,37 +49,6 @@ struct FitGroup {
     std::size_t a, b;
     std::vector<FitPoint> points;
 };
-bool cholesky(std::vector<double> a, std::span<const double> gradient, std::vector<double> &step) {
-    const auto n = gradient.size();
-    for (std::size_t i = 0; i < n; ++i)
-        for (std::size_t j = 0; j <= i; ++j) {
-            double v = a[i * n + j];
-            for (std::size_t k = 0; k < j; ++k)
-                v -= a[i * n + k] * a[j * n + k];
-            if (i == j) {
-                if (!std::isfinite(v) || v <= 0)
-                    return false;
-                a[i * n + j] = std::sqrt(v);
-            } else
-                a[i * n + j] = v / a[j * n + j];
-        }
-    step.resize(n);
-    for (std::size_t i = 0; i < n; ++i) {
-        double v = -gradient[i];
-        for (std::size_t j = 0; j < i; ++j)
-            v -= a[i * n + j] * step[j];
-        step[i] = v / a[i * n + i];
-    }
-    for (std::size_t i = n; i-- > 0;) {
-        double v = step[i];
-        for (std::size_t j = i + 1; j < n; ++j)
-            v -= a[j * n + i] * step[j];
-        step[i] = v / a[i * n + i];
-        if (!std::isfinite(step[i]))
-            return false;
-    }
-    return true;
-}
 double evaluate(std::span<const Homography> g, std::span<const SeriesFrame> frames,
                 std::span<const FitGroup> groups, std::size_t reference, double huber,
                 std::vector<double> *normal = nullptr, std::vector<double> *gradient = nullptr) {
@@ -285,7 +255,7 @@ SeriesRefinement refine_series_projective(std::span<const SeriesFrame> frames,
             auto damped = normal;
             for (std::size_t i = 0; i < out.parameters; ++i)
                 damped[i * out.parameters + i] += damping * std::max(1., normal[i * out.parameters + i]);
-            if (!cholesky(std::move(damped), gradient, step)) {
+            if (!detail::solve_positive_normal(std::move(damped), gradient, step)) {
                 damping *= 10;
                 out.steps.push_back({iteration, trial, damping, cost, 0, false});
                 continue;

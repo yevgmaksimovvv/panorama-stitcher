@@ -1,4 +1,5 @@
 #include "panorama/series_direct_refinement.hpp"
+#include "panorama/detail/dense_normal.hpp"
 #include "panorama/detail/direct_patch.hpp"
 #include "panorama/detail/gradient_patch.hpp"
 #include <algorithm>
@@ -39,37 +40,6 @@ std::array<Homography, 8> generators() {
     e[0][8] = -1;
     e[4][8] = -1;
     return e;
-}
-bool cholesky(std::vector<double> a, std::span<const double> gradient, std::vector<double> &step) {
-    const auto n = gradient.size();
-    for (std::size_t i = 0; i < n; ++i)
-        for (std::size_t j = 0; j <= i; ++j) {
-            double v = a[i * n + j];
-            for (std::size_t k = 0; k < j; ++k)
-                v -= a[i * n + k] * a[j * n + k];
-            if (i == j) {
-                if (!std::isfinite(v) || v <= 0)
-                    return false;
-                a[i * n + j] = std::sqrt(v);
-            } else
-                a[i * n + j] = v / a[j * n + j];
-        }
-    step.resize(n);
-    for (std::size_t i = 0; i < n; ++i) {
-        double v = -gradient[i];
-        for (std::size_t j = 0; j < i; ++j)
-            v -= a[i * n + j] * step[j];
-        step[i] = v / a[i * n + i];
-    }
-    for (std::size_t i = n; i-- > 0;) {
-        double v = step[i];
-        for (std::size_t j = i + 1; j < n; ++j)
-            v -= a[j * n + i] * step[j];
-        step[i] = v / a[i * n + i];
-        if (!std::isfinite(step[i]))
-            return false;
-    }
-    return true;
 }
 bool footprint(std::span<const Homography> g, std::span<const Homography> to_normalized,
                const Homography &from_reference, std::span<const SeriesFrame> frames) {
@@ -489,7 +459,7 @@ SeriesDirectRefinement refine_series_direct_luminance(std::span<const FloatImage
             auto damped = normal;
             for (std::size_t i = 0; i < fit.parameters; ++i)
                 damped[i * fit.parameters + i] += damping * std::max(1., normal[i * fit.parameters + i]);
-            if (!cholesky(std::move(damped), gradient, step)) {
+            if (!detail::solve_positive_normal(std::move(damped), gradient, step)) {
                 fit.steps.push_back({iteration, trial, damping, cost, 0, false});
                 damping = std::min(1e15, 10 * damping);
                 continue;
