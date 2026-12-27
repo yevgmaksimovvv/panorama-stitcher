@@ -1,4 +1,5 @@
 #include "panorama/native_refinement_guard.hpp"
+#include "native_guard_diagnostics.hpp"
 #include <cmath>
 #include <iostream>
 #include <stdexcept>
@@ -50,6 +51,17 @@ void tests() {
             "Native update did not recover known original-pixel error on frozen targets");
     require(!broken.nonregressing && broken.regressed_pairs && same.nonregressing && !same.material_gain,
             "Native guard accepted harmful/no-gain geometry");
+    using verification::native_guard::inspect;
+    // Keep the search evidence identical to isolate measured regression from loss of support.
+    auto displaced = good;
+    displaced.original_poses = bad.original_poses;
+    const auto worse = inspect(good, displaced, assess_native_refinement(good, displaced));
+    require(worse.first_failure == "regression:0" && worse.pairs[0].median_regressed &&
+                worse.pairs[0].tail_regressed && !worse.pairs[0].lost_projections,
+            "Measured regression was not isolated from lack of gain");
+    require(inspect(good, good, same).first_failure == "no_material_gain" &&
+                inspect(bad, good, fixed).first_failure.empty(),
+            "Native guard report confused an unchanged model with a correction");
     auto tampered = good;
     tampered.pairs[0].matched = 0;
     tampered.pairs[0].p95_drift = 1e9;
@@ -82,12 +94,17 @@ void tests() {
     tampered.observations[0].match_valid = false;
     require(!assess_native_refinement(bad, tampered).nonregressing,
             "Native update lost old measured target and still passed");
+    const auto failed = inspect(bad, tampered, assess_native_refinement(bad, tampered));
+    require(failed.first_failure == "missing_matches:0" && failed.first_frozen_failure.empty(),
+            "Failed remeasurement was reported as displacement");
     tampered = good;
     tampered.observations[0].eligible = false;
     require(!assess_native_refinement(bad, tampered).nonregressing,
             "Native update escaped frozen overlap and still passed");
     require(assess_native_refinement(bad, tampered).frozen_targets_nonregressing,
             "Lost after-matchability erased baseline targets from the geometry-only guard");
+    require(inspect(bad, tampered, assess_native_refinement(bad, tampered)).first_failure == "missing_eligible:0",
+            "A lost observation was reported as a failed match");
     std::vector<ForwardSourceMesh> tiny_warp;
     for (unsigned frame = 0; frame < 2; ++frame) {
         std::vector<Point2d> vertices;
@@ -104,6 +121,8 @@ void tests() {
     require(protected_tail.regressed_pairs == 0 && protected_tail.newly_exceeded_frozen_points > 0 &&
                 !protected_tail.frozen_targets_nonregressing && !protected_tail.nonregressing,
             "A small critical frozen-point regression hid below pair medians/95th percentiles");
+    require(inspect(good, single_bad, protected_tail).first_failure == "frozen_point_exceeded:0",
+            "A critical frozen point was not identified in the diagnostic");
     auto shifted = good;
     const Homography gauge{1, 0, 17, 0, 1, -9, 0, 0, 1};
     for (auto &h : shifted.original_poses)
@@ -134,6 +153,9 @@ void tests() {
     tampered.original_poses[1] = {};
     require(!assess_native_refinement(good, tampered).nonregressing,
             "Native guard treated an undefined frozen projection as zero error");
+    const auto lost = inspect(good, tampered, assess_native_refinement(good, tampered));
+    require(lost.first_failure == "lost_projection:0" && !lost.pairs[0].median_gain && !lost.pairs[0].tail_gain,
+            "Missing projection was labelled as a measured gain");
     std::vector<ForwardSourceMesh> meshes;
     for(unsigned frame=0;frame<2;++frame) {
         std::vector<Point2d> nodes;
@@ -175,6 +197,8 @@ void tests() {
     const auto no_evidence = assess_native_refinement(unknown, unknown);
     require(!no_evidence.nonregressing && !no_evidence.material_gain && no_evidence.points.empty(),
             "Native guard treated missing image evidence as a safe geometry improvement");
+    require(inspect(unknown, unknown, no_evidence).first_failure == "no_observation",
+            "An unobserved model was reported as no gain");
     std::cout << "native refinement frozen-target guard controls passed\n";
 }
 } // namespace
