@@ -1,20 +1,16 @@
 #include "panorama/detail/colour_correspondences.hpp"
 #include "panorama/series_photometry.hpp"
+#include "panorama/detail/sorted_sample.hpp"
 #include <algorithm>
 #include <cmath>
 #include <limits>
 #include <numeric>
 #include <stdexcept>
+#include <utility>
 namespace panorama {
 namespace {
 using Colour = std::array<float, 3>;
 constexpr std::array<double, 3> luminance{.2126, .7152, .0722};
-double quantile(std::vector<double> values, double probability) {
-    if (values.empty())
-        return -1;
-    std::sort(values.begin(), values.end());
-    return values[std::size_t(probability * (values.size() - 1))];
-}
 struct LinearImage {
     std::size_t width = 0, height = 0;
     std::vector<Colour> pixels;
@@ -576,10 +572,11 @@ SeriesPhotometry estimate_series_photometry(std::span<const RgbImage> images,
                             error /= gain;
                         errors.push_back(error);
                     }
-                edge.joint_validation_median[channel] = quantile(errors, .5);
-                edge.joint_validation_p95[channel] = quantile(errors, .95);
+                const detail::SortedSample residuals(std::move(errors));
+                edge.joint_validation_median[channel] = residuals.lower(.5, -1);
+                edge.joint_validation_p95[channel] = residuals.lower(.95, -1);
                 edge.joint_validated &=
-                    errors.size() >= config.fit.minimum_validation &&
+                    residuals.size() >= config.fit.minimum_validation &&
                     edge.joint_validation_median[channel] <= fit.validation_median_limit + 1e-12 &&
                     edge.joint_validation_p95[channel] <= fit.validation_p95_limit + 1e-12;
                 double variance_a = 0, variance_b = 0;

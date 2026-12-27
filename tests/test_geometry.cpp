@@ -348,6 +348,27 @@ void probe(const std::filesystem::path &root) {
         }
     }
 }
+void quantiles() {
+    const auto check = [](const std::vector<double> &errors, double median, double p95) {
+        std::vector<PointPair> pairs;
+        for (double error : errors)
+            pairs.push_back({{1, 1}, {1 + error, 1}});
+        const auto result = assess_pair_geometry_candidate(pairs, identity_homography, 16, 16, 16, 16);
+        require(result.errors == errors && result.median_error == median && result.p95_error == p95,
+                "Geometry changed the upper ranks or reordered the original errors");
+        require(!result.accepted, "Insufficient or collinear evidence passed the geometry guard");
+        return result;
+    };
+    check({}, 0, 0);
+    check({.5}, .5, .5);
+    check({2, 1}, 2, 2);
+    check({1, .5, 2}, 1, 2);
+    check({.25, 2, .5, 1}, 1, 2);
+    const auto degenerate = check(std::vector<double>(8, 0), 0, 0);
+    require(degenerate.support_drift_p95 == std::numeric_limits<double>::infinity() &&
+                degenerate.corner_drift_p95 == std::numeric_limits<double>::infinity(),
+            "No valid stability trials must yield infinite drift");
+}
 } // namespace
 int main(int argc, char **argv) {
     try {
@@ -360,6 +381,8 @@ int main(int argc, char **argv) {
         const std::string_view name = argv[1];
         if (name == "fit")
             fit_test();
+        else if (name == "quantiles")
+            quantiles();
         else if (name == "inverse")
             inverse_test();
         else if (name == "proposal")

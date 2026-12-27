@@ -409,6 +409,27 @@ void uncertainty() {
         require(rejected, "Invalid propagated uncertainty accepted");
     }
 }
+void quantiles() {
+    std::vector<radiometry::Sample> samples;
+    for (int i = 0; i < 16; ++i) {
+        const int rank = (7 * i) % 16;
+        const double x = (rank < 14 ? rank + 1 : rank + 14) / 32.;
+        samples.push_back({x, x / 2, false});
+    }
+    // Binary fractions give an exact fit. The largest held-out error exceeds the p95 limit.
+    int i = 0;
+    for (int k : {8, 1, 5, 2, 3, 64, 4, 6}) {
+        const double x = (++i) / 16.;
+        samples.push_back({x, x / 2 + k / 4096., true});
+    }
+    const auto fit = radiometry::fit_relation(samples, {.minimum_training = 16, .minimum_validation = 8});
+    require(fit.supported && fit.gain == .5 && fit.bias == 0 &&
+                fit.source_range == 12. / 32 && fit.target_range == 12. / 64,
+            "Training order or lower decile ranks changed");
+    require(fit.validation_median_target == 4. / 4096 && fit.validation_p95_target == 8. / 4096 &&
+                fit.validation_median_source == 4. / 2048 && fit.validation_p95_source == 8. / 2048,
+            "Held-out residuals changed lower ranks or units");
+}
 } // namespace
 int main(int argc, char **argv) {
     try {
@@ -416,6 +437,8 @@ int main(int argc, char **argv) {
         const std::string_view name = argv[1];
         if (name == "direct")
             low_contrast(false);
+        else if (name == "quantiles")
+            quantiles();
         else if (name == "reversed")
             low_contrast(true);
         else if (name == "ordinary")

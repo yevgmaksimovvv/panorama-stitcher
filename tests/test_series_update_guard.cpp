@@ -274,6 +274,34 @@ void mapped_patch() {
     require(plain && callback && plain->values == callback->values,
             "General map changed legacy projective arithmetic");
 }
+void quantiles() {
+    Fixture f;
+    auto &before = f.pixels.hypotheses[0][0].errors;
+    auto &after = f.pixels.hypotheses[1][0].errors;
+    before.assign(216, -1);
+    after.assign(216, -1);
+    const auto empty = f.run();
+    require(!empty.safe_update && empty.edges[0].patch_median_before == -1 && empty.edges[0].patch_p95_after == -1,
+            "Missing patch evidence acquired a score");
+    std::fill_n(before.begin(), 8, .5);
+    // For eight pairs the lower ranks are 3 and 6. Both limits are inclusive.
+    const auto check = [&](double median, double tail, bool reject_median, bool reject_tail) {
+        const double errors[]{.75, .2, .53, tail, .2, median, .58, .2};
+        std::copy_n(errors, 8, after.begin());
+        const auto result = f.run();
+        const auto &edge = result.edges[0];
+        require(edge.paired_patches == 8 && edge.patch_median_after == median && edge.patch_p95_after == tail,
+                "Guard changed the lower patch ranks");
+        require(has(edge, "worse_paired_image_median") == reject_median &&
+                    has(edge, "worse_paired_image_tail") == reject_tail &&
+                    result.safe_update == !(reject_median || reject_tail),
+                "Guard changed the decision at a patch limit");
+    };
+    check(std::nextafter(.525, 0.), std::nextafter(.625, 0.), false, false);
+    check(.525, .625, false, false);
+    check(std::nextafter(.525, 1.), .625, true, false);
+    check(.525, std::nextafter(.625, 1.), false, true);
+}
 } // namespace
 int main(int argc, char **argv) {
     try {
@@ -281,6 +309,8 @@ int main(int argc, char **argv) {
         const std::string_view n = argv[1];
         if (n == "positive")
             positive();
+        else if (n == "quantiles")
+            quantiles();
         else if (n == "no_gain")
             no_gain();
         else if (n == "local_image")
