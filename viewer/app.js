@@ -56,6 +56,8 @@ function openPannellum(id) {
   viewer = window.pannellum.viewer(viewport, config);
   viewer.on('load', () => { status.textContent = ''; });
   viewer.on('error', message => { status.textContent = String(message); });
+  // Multires initialization can fire 'load' before viewer() returns.
+  if (config.type === 'multires' && viewer.isLoaded()) status.textContent = '';
 }
 
 function openMarzipano(id) {

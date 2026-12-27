@@ -1,8 +1,15 @@
+#include <opencv2/cvconfig.h>
+#if !defined(HAVE_TIFF) || !defined(HAVE_JPEG)
+#error "panorama_cube_tiles requires OpenCV built with TIFF and JPEG support"
+#endif
+
 #include <opencv2/imgcodecs.hpp>
 #include <opencv2/imgproc.hpp>
 
+#include <array>
 #include <filesystem>
 #include <iostream>
+#include <iterator>
 #include <stdexcept>
 #include <string>
 
@@ -15,20 +22,34 @@ int main(int argc, char** argv) try {
     constexpr char faces[] = {'f', 'b', 'u', 'd', 'l', 'r'};
     constexpr int tileSide = 512;
     constexpr int levels = 3;
-    for (int i = 0; i < 6; ++i) {
+    constexpr int fullSide = tileSide << (levels - 1);
+    std::array<cv::Mat, std::size(faces)> images;
+    for (std::size_t i = 0; i < images.size(); ++i) {
         const auto input = fs::path(argv[1]) / ("face000" + std::to_string(i) + ".tif");
-        const auto fullFace = cv::imread(input.string(), cv::IMREAD_COLOR);
-        const int fullSide = tileSide << (levels - 1);
-        if (fullFace.size() != cv::Size(fullSide, fullSide)) {
+        images[i] = cv::imread(input.string(), cv::IMREAD_COLOR);
+        if (images[i].size() != cv::Size(fullSide, fullSide)) {
             throw std::runtime_error("Invalid cube face " + input.string());
         }
-        for (int level = 1; level <= levels; ++level) {
-            const auto directory = fs::path(argv[2]) / std::to_string(level);
-            fs::create_directories(directory);
-            const int tilesPerSide = 1 << (level - 1);
-            const int side = tilesPerSide * tileSide;
+    }
+
+    // tiles.mjs has already created the output directory and written cubic.pto.
+    const fs::path output(argv[2]);
+    fs::create_directories(output);
+    for (const auto& entry : fs::directory_iterator(output)) {
+        if (entry.path().filename() != "cubic.pto") {
+            throw std::runtime_error("Tile directory is not empty: " + output.string());
+        }
+    }
+    for (int level = 1; level <= levels; ++level) {
+        const auto directory = output / std::to_string(level);
+        if (!fs::create_directory(directory)) {
+            throw std::runtime_error("Tile level already exists: " + directory.string());
+        }
+        const int tilesPerSide = 1 << (level - 1);
+        const int side = tilesPerSide * tileSide;
+        for (std::size_t i = 0; i < images.size(); ++i) {
             cv::Mat face;
-            cv::resize(fullFace, face, cv::Size(side, side), 0, 0, cv::INTER_AREA);
+            cv::resize(images[i], face, cv::Size(side, side), 0, 0, cv::INTER_AREA);
             for (int y = 0; y < tilesPerSide; ++y) {
                 for (int x = 0; x < tilesPerSide; ++x) {
                     const std::string name = faces[i] + std::to_string(y) + "_" +
