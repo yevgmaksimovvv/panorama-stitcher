@@ -52,7 +52,7 @@ node viewer/serve.mjs results/panoramas/scenes.json
 
 ### Собрать свою панораму
 
-Положите в `photos/` как минимум два перекрывающихся снимка одной сцены в JPEG или PNG. Для сборки нужны компилятор C++20, CMake 3.24+, Ninja и OpenCV. Команды выполняются из корня проекта.
+Положите в `photos/` как минимум два перекрывающихся снимка одной сцены в JPEG или PNG. Для сборки нужны компилятор C++20, CMake 3.24+, Ninja и [OpenCV 4.12.0](docs/BUILDING.md#профиль-opencv). Команды выполняются из корня проекта.
 
 ```sh
 cmake --preset release -DPANORAMA_ENABLE_OPENCV_REFERENCE=ON
@@ -66,7 +66,7 @@ node viewer/serve.mjs --result run-01
 <details>
 <summary>Если CMake не находит OpenCV или нужен автоматический выбор модели камеры</summary>
 
-При настройке укажите `-DOpenCV_DIR=/путь/к/каталогу`, где лежит `OpenCVConfig.cmake`. Сборка проверена с OpenCV 4.12.0. Флаг `PANORAMA_ENABLE_OPENCV_REFERENCE=ON` включает сборку цели `panorama_fisheye`.
+При настройке укажите `-DOpenCV_DIR=/путь/к/каталогу`, где лежит `OpenCVConfig.cmake`. При `PANORAMA_ENABLE_OPENCV_REFERENCE=ON` для сборки `panorama_fisheye` нужна версия 4.12.0 с модулями `core`, `imgproc`, `features2d` и `calib3d`.
 
 Для [экспериментального автоматического режима](docs/BUILDING.md#автоматический-выбор-маршрута-fisheye) нужен также OpenSSL Crypto. После сборки добавьте `--experiment-auto-fisheye` к параметрам экспорта и укажите отдельный каталог результата.
 

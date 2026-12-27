@@ -177,6 +177,54 @@ build/release/panorama_verify_fisheye_render NEW_OUTPUT/optical-centre/refit \
 показывают контрольные координаты и результат RGB-проверки. Это
 поиск опор для заполнения. Прозрачность развёртки сохраняется.
 
+### Профиль OpenCV
+
+Для сборки `panorama_fisheye` нужны C++20, CMake 3.24+, Ninja и
+[OpenCV 4.12.0](https://github.com/opencv/opencv/releases/tag/4.12.0)
+с модулями `core`, `imgproc`, `features2d` и `calib3d`. Из корня проекта
+запустите отдельную сборку Release в `build/opencv-4.12.0/`.
+
+```sh
+cmake --preset opencv-4.12.0
+cmake --build --preset opencv-4.12.0 --target panorama_fisheye panorama_view
+```
+
+Если CMake не находит пакет, добавьте к первой команде
+`-DOpenCV_DIR=/путь/к/каталогу` с файлом `OpenCVConfig.cmake`.
+При заданном `OpenCV_DIR` поиск ограничен указанным каталогом.
+При первой настройке сверьте версию и модули в строке `Found OpenCV`.
+Если подходящего пакета нет, настройка прервётся. Те же требования
+действуют при ручном включении `PANORAMA_ENABLE_OPENCV_REFERENCE=ON`
+в других профилях. В примерах ниже используется каталог `build/release/`.
+
+Для сборки без OpenCV отключите опцию явно, если она осталась в кэше.
+Цель `panorama_view` доступна в обоих вариантах.
+
+```sh
+cmake --preset release -DPANORAMA_ENABLE_OPENCV_REFERENCE=OFF
+cmake --build --preset release --target panorama_view
+```
+
+При включённой опции CMake сверяет SHA-256 исходников и лицензий
+в четырёх каталогах `third_party/opencv-*`. В каждом `provenance.json`
+поле `upstream_sha256` хранит хеши оригиналов, а `local_files` — хеши
+локальных файлов, их источники и описание правок. При несовпадении
+проверьте указанный файл и его версию до пересборки.
+
+Проверку можно запустить отдельно без установленного OpenCV. Вторая
+команда дополнительно проверяет оригиналы в распакованном дереве
+[коммита 49486f6](https://github.com/opencv/opencv/tree/49486f61fb25722cbcf586b7f4320921d46fb38e).
+Укажите каталог, в котором находится `modules/`.
+
+```sh
+cmake -P third_party/verify_opencv.cmake
+cmake -DPANORAMA_OPENCV_UPSTREAM=/путь/к/opencv-4.12.0 -P third_party/verify_opencv.cmake
+```
+
+При успешной сверке с оригиналами появится строка
+`Verified OpenCV 4.12.0 upstream sources`. Проверка читает файлы с диска.
+Она не загружает исходники и не проверяет содержимое установленных библиотек.
+
 ### Один запуск для серии fisheye
 
 `panorama_fisheye` принимает папку из двух и более JPEG или PNG
