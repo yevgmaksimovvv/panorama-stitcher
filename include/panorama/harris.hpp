@@ -1,5 +1,5 @@
 #pragma once
-#include "panorama/filters.hpp"
+#include "panorama/image.hpp"
 
 #include <array>
 #include <string_view>
@@ -24,16 +24,6 @@ std::array<const FloatImage *, 5> harris_fields(const HarrisMaps &maps);
 void validate_harris_config(const HarrisConfig &config);
 std::size_t harris_support_border(const HarrisConfig &config);
 HarrisMaps harris_response(const FloatImage &linear_luminance, const HarrisConfig &config = {});
-
-namespace detail {
-// Descriptors use sigma 1 even when Harris has different pre-smoothing.
-struct OrientedHarrisLevel {
-    FloatImage response;
-    FloatImage smoothed;
-    SobelResult gradients;
-};
-OrientedHarrisLevel oriented_harris_level(const FloatImage &linear_luminance, const HarrisConfig &config = {});
-} // namespace detail
 
 struct Keypoint {
     std::size_t x, y;

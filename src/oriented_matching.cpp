@@ -1,5 +1,6 @@
 #include "panorama/oriented_matching.hpp"
 #include "panorama/adaptive_nonmaxima.hpp"
+#include "panorama/detail/oriented_harris.hpp"
 #include "local_maxima.hpp"
 #include <algorithm>
 #include <cmath>

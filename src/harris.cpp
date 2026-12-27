@@ -1,4 +1,5 @@
 #include "local_maxima.hpp"
+#include "panorama/detail/oriented_harris.hpp"
 #include "panorama/filters.hpp"
 
 #include <algorithm>
