@@ -157,30 +157,19 @@ std::vector<SeriesFitMatch> match_opencv_sift_dual_neighbourhood(std::span<const
 std::vector<SeriesFitMatch> match_opencv_sift_dual_recovery(std::span<const RgbImage> images);
 int review(int argc, char **argv, bool require_distinct_originals = false,
            FisheyeMatchProvider match_provider = nullptr,
-           std::span<const BracketAperturePair> aperture_pairs = {});
+           std::span<const BracketAperturePair> aperture_pairs = {}, std::filesystem::path *chosen_rig = nullptr);
 int verify(int argc, char **argv, Verification *result = nullptr, bool measure_dim_rim = false,
            const DisplayTransitionRequest *display = nullptr,FloorContourSources *contour_sources=nullptr);
-int ground(int argc, char **argv, FloorSelection *result = nullptr, bool request_preview_guide = false);
+int ground(int argc, char **argv, FloorSelection *result = nullptr, bool request_preview_guide = false,
+           const std::filesystem::path *chosen_rig = nullptr);
 
-inline std::filesystem::path selected_rig(const std::filesystem::path &run) {
-    namespace fs = std::filesystem;
-    for (const auto *stage : {"dual-optical-centres", "bearing-profile", "radial-profile-joint", "radial-profile", "radial-shape", "optical-centre"}) {
-        const auto dir = run / stage;
-        if (!fs::is_regular_file(dir / "refit/poses.csv"))
-            continue;
-        const auto decision = dir / "selection.json";
-        if (!fs::exists(decision))
-            continue;
-        if (fs::file_size(decision) >= 4096)
-            throw std::runtime_error("Oversize fisheye selection");
-        std::ifstream input(decision);
-        std::string line;
-        if (!std::getline(input, line))
-            throw std::runtime_error("Unreadable fisheye selection");
-        if (line.find("\"selected_for_aperture_and_plane_diagnostics\":true") != std::string::npos)
-            return dir / "refit";
-    }
-    return fs::exists(run / "refit/poses.csv") ? run / "refit" : run;
-}
+struct RigSelection {
+    bool selected;
+    // Keep numeric tokens intact for the verifier's own index and range checks.
+    std::string independent_windows, independent_gained, overlapping_rgb_windows;
+};
+
+RigSelection read_rig_selection(const std::filesystem::path &path);
+std::filesystem::path selected_rig(const std::filesystem::path &run, const std::filesystem::path *chosen_rig = nullptr);
 
 } // namespace panorama::fisheye_cli

@@ -2375,7 +2375,8 @@ int review_ground_attachments(const fs::path &run,const fs::path &out,const Tabl
     return 0;
 }
 
-int panorama::fisheye_cli::ground(int argc,char **argv,FloorSelection *result,bool request_preview_guide) try {
+int panorama::fisheye_cli::ground(int argc,char **argv,FloorSelection *result,bool request_preview_guide,
+                                  const fs::path *chosen_rig) try {
     const auto mode = argc >= 2 ? std::string_view(argv[1]) : std::string_view{};
     if (argc == 2 && mode == "--verify-acquired-ground-taps") {
         verify_acquired_ground_taps();
@@ -2423,7 +2424,7 @@ int panorama::fisheye_cli::ground(int argc,char **argv,FloorSelection *result,bo
         isolated_floor=have_retained && fs::equivalent(retained_seams,floor_seams);
     }
     const auto reference_run=isolated_floor ? run/"retained" : run;
-    const auto rig=ground ? selected_rig(reference_run) :
+    const auto rig=ground ? selected_rig(reference_run, chosen_rig) :
         fs::exists(reference_run/"refit/poses.csv") ? reference_run/"refit" : reference_run;
     auto records=csv(rig/"sources.csv",6);
     require(records.size() >= 2 && records.size() <= maximum_spherical_sources,"Wrong frozen rig size");

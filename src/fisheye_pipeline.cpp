@@ -2420,7 +2420,8 @@ StitchPublication stitch(const fs::path &out,std::span<const fs::path> originals
     if (device_reference)
         command.insert(command.end(),{"--device-aperture",device_reference->string()});
     append_images(command, originals);
-    const auto calibration=run_stage(logs,"calibration",std::move(command),[opencv_sift,rotation_bundle,dual_overlap,exposure_selection](int argc,char **argv) {
+    fs::path chosen_rig;
+    const auto calibration=run_stage(logs,"calibration",std::move(command),[opencv_sift,rotation_bundle,dual_overlap,exposure_selection,&chosen_rig](int argc,char **argv) {
         auto provider=opencv_sift ? panorama::fisheye_cli::match_opencv_sift : nullptr;
         if (rotation_bundle)
             provider=panorama::fisheye_cli::match_opencv_sift_with_cycles;
@@ -2432,7 +2433,7 @@ StitchPublication stitch(const fs::path &out,std::span<const fs::path> originals
             provider=panorama::fisheye_cli::match_opencv_sift_dual_recovery;
         const auto pairs=exposure_selection ? std::span<const panorama::BracketAperturePair>(
             exposure_selection->aperture_pairs) : std::span<const panorama::BracketAperturePair>{};
-        return panorama::fisheye_cli::review(argc,argv,true,provider,pairs);
+        return panorama::fisheye_cli::review(argc,argv,true,provider,pairs,&chosen_rig);
     },export_requested);
     if (export_requested) {
         keep_geometry_evidence(review,logs);
@@ -2501,7 +2502,7 @@ StitchPublication stitch(const fs::path &out,std::span<const fs::path> originals
             reference_images.push_back(originals[i]);
             reference_slots.push_back(i);
         }
-    const auto rig = panorama::fisheye_cli::selected_rig(reference);
+    const auto rig = panorama::fisheye_cli::selected_rig(reference, &chosen_rig);
     const bool bearing_selected=rig.parent_path().filename()=="bearing-profile";
     const bool separate_centres_selected=rig.parent_path().filename()=="dual-optical-centres";
     if (bearing_profile) {
@@ -2595,7 +2596,7 @@ StitchPublication stitch(const fs::path &out,std::span<const fs::path> originals
                          review.string(), floor_work.string(), "--auto-seams"};
         append_images(search, originals);
         run_stage(logs, "floor-search", std::move(search), [&](int argc, char **argv) {
-            return panorama::fisheye_cli::ground(argc, argv, &floor, preview_requested);
+            return panorama::fisheye_cli::ground(argc, argv, &floor, preview_requested, &rig);
         });
         fs::copy_file(floor_work / "auto-floor.json", logs / "floor-selection.json");
         if (export_requested)
