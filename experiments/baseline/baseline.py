@@ -3,6 +3,7 @@ import argparse
 import datetime
 import hashlib
 import json
+import math
 import os
 from pathlib import Path
 import platform
@@ -14,12 +15,36 @@ import sys
 import time
 
 
+def finite_number(token):
+    number = float(token)
+    if not math.isfinite(number):
+        raise ValueError(f"Non-finite JSON number: {token}")
+    return number
+
+
+def unique_object(items):
+    result = dict(items)
+    if len(result) != len(items):
+        raise ValueError("Duplicate JSON field")
+    return result
+
+
+def decode(raw):
+    return json.loads(raw, parse_constant=finite_number, parse_float=finite_number,
+                      object_pairs_hook=unique_object)
+
+
 def read(path):
-    return json.loads(path.read_bytes())
+    return decode(path.read_bytes())
+
+
+def same_json(a, b):
+    # Python equates True, 1 and 1.0, including inside lists and dictionaries.
+    return json.dumps(a, sort_keys=True, allow_nan=False) == json.dumps(b, sort_keys=True, allow_nan=False)
 
 
 def save(path, data):
-    path.write_text(json.dumps(data, ensure_ascii=False, indent=2) + "\n")
+    path.write_text(json.dumps(data, ensure_ascii=False, indent=2, allow_nan=False) + "\n")
 
 
 def sha(path):
@@ -93,9 +118,9 @@ def features(args):
     for n in ("5", "15"):
         result = {}
         for name in ("probe", "count"):
-            measurements = [json.loads(sp.check_output([out / name, n])) for _ in range(4)]
+            measurements = [decode(sp.check_output([out / name, n])) for _ in range(4)]
             times = [r.pop("timings") for r in measurements]
-            require(all(r == measurements[0] for r in measurements), "Unstable decisions or counters")
+            require(all(same_json(r, measurements[0]) for r in measurements), "Unstable decisions or counters")
             samples = times[1:]
             summary = {}
             for key in samples[0]:
@@ -103,7 +128,7 @@ def features(args):
                 summary[key] = dict(min=min(values), median=statistics.median(values), max=max(values))
             result[name] = dict(metrics=measurements[0], warmup=times[0], samples=samples, summary=summary)
         counted = result["count"]["metrics"]
-        require(all(counted[k] == v for k, v in result["probe"]["metrics"].items()),
+        require(all(same_json(counted[k], v) for k, v in result["probe"]["metrics"].items()),
                 "Probe changed geometry decisions or retained features")
         save(out / f"series-{n}.json", result)
 
@@ -166,14 +191,14 @@ def capture(args):
     run = read(args.run_json)
     argv = run["argv"]
     width = run["width"]
-    require(run["scene"] == args.scene and run["exit_code"] == 0 and width == 3840
+    require(run["scene"] == args.scene and same_json(run["exit_code"], 0) and same_json(width, 3840)
             and argv[1:4] == ["--export", "--sphere-width", str(width)]
             and argv[5:] == [f["path"] for f in files]
             and [(r["path"], r["sha256"]) for r in run["input"]] ==
                 [(r["path"], r["sha256"]) for r in files], "Wrong scene, inputs, command or exit code")
     out = args.output
     shutil.copyfile(args.run_json, out / "run.json")
-    require(read(out / "run.json") == run, "Run changed during capture")
+    require(same_json(read(out / "run.json"), run), "Run changed during capture")
     shutil.copyfile(args.inputs, out / "inputs.json")
     require(read(out / "inputs.json")[args.scene] == argv[5:], "Input manifest changed")
     for i, f in enumerate(files):
@@ -194,7 +219,7 @@ def capture(args):
     status = read(copy("status.json"))
     selected = copy("spherical-view.txt").read_text().split()[1] + ".png"
     require(selected == report["image"] and all(
-        (r["width"], r["height"]) == (width, width // 2) and r["status"] for r in (report, status)),
+        same_json([r["width"], r["height"]], [width, width // 2]) and r["status"] for r in (report, status)),
         "Inconsistent view, sphere dimensions or decision")
     names = {p.name for p in args.result.glob("*.png")}
     required = {selected, report["coverage_mask"], report["review_mask"], "panorama.png",
@@ -227,7 +252,8 @@ def capture(args):
 def checked_capture(folder):
     run, data = read(folder / "run.json"), read(folder / "capture.json")
     require(data.get("run_sha256") == sha(folder / "run.json"), "Unbound or changed run, repeat capture")
-    require(data["report"] == read(folder / "export-report.json") and data["status"] == read(folder / "status.json")
+    require(same_json(data["report"], read(folder / "export-report.json"))
+            and same_json(data["status"], read(folder / "status.json"))
             and set(data["rasters"]) == {p.name for p in folder.glob("*.png")}, "Inconsistent snapshot")
     require(sha(folder / "inputs.json") == data["manifest_sha256"], "Changed archived input manifest")
     require(run["scene"] == data["scene"] and data["inputs"] == [r["sha256"] for r in run["input"]],
@@ -246,10 +272,10 @@ def compare(args):
     a, b = map(checked_capture, (args.reference, args.candidate))
     require(a["scene"] == b["scene"] and a["inputs"] == b["inputs"], "Different inputs or order")
     changed = [name for name in sorted(set(a["rasters"]) | set(b["rasters"]))
-               if a["rasters"].get(name) != b["rasters"].get(name)]
+               if not same_json(a["rasters"].get(name), b["rasters"].get(name))]
     for key in ("report", "status"):
         changed.extend(f"{key}.{k}" for k in sorted(set(a[key]) | set(b[key]))
-                       if k not in a[key] or k not in b[key] or a[key][k] != b[key][k])
+                       if k not in a[key] or k not in b[key] or not same_json(a[key][k], b[key][k]))
     print(json.dumps({"scene": a["scene"], "changed": changed}))
     return bool(changed)
 
