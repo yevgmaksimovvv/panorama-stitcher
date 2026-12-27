@@ -21,7 +21,7 @@ struct GpuCompute::Impl {
         : pool(NS::TransferPtr(NS::AutoreleasePool::alloc()->init())),
           device(NS::TransferPtr(MTL::CreateSystemDefaultDevice())) {
         if (!device)
-            throw std::runtime_error(
+            throw MetalDeviceUnavailable(
                 "No Metal device available; native GPU access is required for own training backend");
         queue = NS::TransferPtr(device->newCommandQueue());
         NS::Error *error = nullptr;

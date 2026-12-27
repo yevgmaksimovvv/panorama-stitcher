@@ -3,11 +3,15 @@
 #include <cstdint>
 #include <memory>
 #include <span>
+#include <stdexcept>
 #include <string>
 #include <string_view>
 #include <vector>
 
 namespace panorama {
+struct MetalDeviceUnavailable : std::runtime_error {
+    using std::runtime_error::runtime_error;
+};
 class GpuArray {
     std::shared_ptr<void> handle_;
     float *data_ = nullptr;
