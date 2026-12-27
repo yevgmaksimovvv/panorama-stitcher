@@ -4753,44 +4753,36 @@ panorama::fisheye_cli::read_duplicate_audit_cameras(const fs::path &rig,const fs
     return cameras;
 }
 
-panorama::fisheye_cli::Verification panorama::fisheye_cli::verify_render(
-        const VerificationRequest &request, std::ostream &report, std::ostream &diagnostics) {
-    Verification result;
-    const auto &root = request.root;
-    const std::span<const fs::path> originals = request.originals;
+namespace {
+// Reject inconsistent options before loading evidence or creating any files.
+// Direct callers can construct states that the command parser never emits.
+void validate_verification_request(const panorama::fisheye_cli::VerificationRequest &request) {
+    using panorama::fisheye_cli::VerificationMode;
     const bool inspect_candidate = request.mode == VerificationMode::inspect_candidate;
-    const bool measure_dim_rim = request.measure_dim_rim;
-    const auto &display = request.display;
+    const auto &seams = request.seam_path;
+    require(inspect_candidate || request.mode == VerificationMode::strict,"Unknown verification mode");
 
+    const int variants = request.block_exposure + request.partial_multiband + request.private_multiband_proposal;
+    require(variants <= 1,"Multiband modes are mutually exclusive");
+    require(!variants || request.multiband_view.has_value(),"Multiband mode requires an output and a reference");
     require(!request.coupled_seams || (request.multiband_view && !request.block_exposure),"Coupled seams require an ordinary multiband reference");
     require(!request.verify_boundary_seams || (request.coupled_seams && request.partial_multiband),"Verified boundary seams require partial multiband");
-    require(originals.size() >= 2,"Two original fisheye views are required for replay");
-    const auto sources = csv(root/"sources.csv",6),poses = csv(root/"poses.csv",10),claims = csv(root/"claims.csv",10);
-    require(sources.size() == originals.size(),"Fisheye source count changed");
-    require(sources.size()<=maximum_spherical_sources,"Spherical replay received an oversized working set");
-    const auto lens = optical_model(root/"metrics.json");
-    require(!lens.view_centres || (sources.size()==2 && poses.size()==2 && !request.floor_patch && !request.plane_path),
-            "Separate optical centres require their original two-view replay");
-    int w = 0,h = 0,channels = 0;
-    const auto base_nominal=root/"nominal-spherical-rgb.png";
-    const auto aperture_nominal=request.aperture_path ? *request.aperture_path/"nominal-spherical-rgb.png" : fs::path{};
-    const auto nominal=request.aperture_path && fs::is_regular_file(aperture_nominal) ? aperture_nominal : base_nominal;
-    std::unique_ptr<stbi_uc,decltype(&stbi_image_free)> png(
-        stbi_load(nominal.string().c_str(),&w,&h,&channels,4),stbi_image_free);
-    require(png && w>0 && h==w/2 && supported_sphere_width(std::size_t(w)) && channels==4,
-            "Fisheye review is not a supported 2:1 RGBA sphere");
-    const auto count = std::size_t(w)*h;
-    const auto aperture = request.aperture_path
-        ? std::optional(load_aperture(*request.aperture_path,sources.size(),w,h)) : std::nullopt;
-    require(!request.native_baseline_audit || aperture.has_value(),"Native baseline audit requires verified optical apertures");
-    require(!request.native_track_audit || aperture.has_value(),"Native track audit requires verified optical apertures");
+    require(!request.floor_contours || request.partial_multiband,"Floor contours require partial multiband");
+    require(!request.contour_sources || request.floor_contours,"Contour sources require floor contour repair");
+    require(!request.multiband_view || (seams && !request.floor_patch),
+            "Full multiband requires complete verified projections");
+    require(!request.describe_regression || request.example.has_value(),"Anchor regression requires an example output");
+    require(!request.plane_frame || request.plane_path.has_value(),"Plane frame requires a plane directory");
+    require(!request.plane_path || request.plane_frame < request.originals.size(),"Plane frame is outside the original images");
+    require(request.originals.size() >= 2,"Two original fisheye views are required for replay");
+    require(!request.native_baseline_audit || request.aperture_path.has_value(),"Native baseline audit requires verified optical apertures");
+    require(!request.native_track_audit || request.aperture_path.has_value(),"Native track audit requires verified optical apertures");
     require(!request.close_native_track_edges || request.native_track_audit.has_value(),"Native track closure requires a track audit");
     require(!request.joint_native_track_bundle || request.native_track_audit.has_value(),"Native joint refinement requires a track audit");
     require(!request.local_native_track_mesh || request.native_track_audit.has_value(),"Native local geometry requires a track audit");
     require(!request.measure_native_mesh_anchors || request.local_native_track_mesh,"Native RGB anchors require a local mesh audit");
-    require(!(request.rim_preview || request.seam_path) || aperture.has_value(),"Rim or seam replay requires the aperture review");
-    const auto seams = request.seam_path ? std::optional(load_seam(*request.seam_path,sources.size(),w,h)) : std::nullopt;
-    require(!measure_dim_rim || (inspect_candidate && seams),"Optical falloff needs a verified spherical source map");
+    require(!(request.rim_preview || request.seam_path) || request.aperture_path.has_value(),"Rim or seam replay requires the aperture review");
+    require(!request.measure_dim_rim || (inspect_candidate && seams),"Optical falloff needs a verified spherical source map");
     if (request.local_overlap_output)
         require(seams && request.native_track_audit,"Local panorama rendering requires a frozen seam and a track audit output");
     require(!request.local_overlap_proof || seams.has_value(),"Local panorama proof requires the frozen original seam");
@@ -4810,11 +4802,8 @@ panorama::fisheye_cli::Verification panorama::fisheye_cli::verify_render(
             "Encoded split seams require an exact selected PNG");
     require(!request.saturated_tone_output || request.selected_seam_proof.has_value(),
             "Saturated tone repair requires an exact selected PNG");
-    require(!request.aligned_tone_output || (request.selected_seam_proof.has_value() && lens.projection==FisheyeProjection::rectilinear),
+    require(!request.aligned_tone_output || request.selected_seam_proof.has_value(),
             "Aligned tone repair requires an exact rectilinear selected PNG");
-#ifndef PANORAMA_HAVE_OPENCV_BLENDING
-    require(!request.aligned_tone_output,"Aligned seam tone needs the OpenCV build");
-#endif
     require(!request.source_repair_output || request.selected_seam_proof.has_value(),
             "Source repair requires an exact selected PNG");
     require(!request.harmonize_frozen_seams || request.frozen_colour_output.has_value(),
@@ -4825,8 +4814,12 @@ panorama::fisheye_cli::Verification panorama::fisheye_cli::verify_render(
     const bool area_rim=request.rim_area_output || request.rim_area_proof;
     require(!area_rim || seams.has_value(),"Fractional rim requires a verified frozen seam");
     require(!(request.rim_area_output && request.rim_area_proof),"Render and verify the partial rim in separate invocations");
-    if (display)
+    if (request.display)
         require(inspect_candidate && request.frozen_colour_proof && !request.floor_patch,"Display transition needs a verified colour panorama");
+    require(!request.merge_verified_geometry || request.rim_area_merge.has_value(),
+            "Verified geometry merge requires an output directory");
+    require(!request.merge_verified_floor_geometry || request.merge_local_floor_output.has_value(),
+            "Verified floor geometry merge requires an output directory");
     if (request.merge_verified_geometry)
         require(request.local_overlap_proof && request.frozen_colour_proof,
                 "Verified geometry merge requires independent native and colour proof");
@@ -4834,6 +4827,48 @@ panorama::fisheye_cli::Verification panorama::fisheye_cli::verify_render(
         require(!request.rim_area_merge || request.rim_area_proof.has_value(),"Merged rim requires an independent area proof");
     require(!request.floor_patch || seams.has_value(),"Floor-patch replay requires the frozen panorama seams");
     require(!request.previous_seam_path || seams.has_value(),"Seam comparison requires a candidate seam");
+    require(!request.native_radial || seams.has_value(),"Missing native-matched radial photometric proposal");
+    require(!request.floor_colour_view || (request.floor_patch &&
+                bool(request.local_overlap_proof)==request.merge_verified_floor_geometry),
+            "Floor colour needs independently replayed floor and geometry");
+#ifndef PANORAMA_HAVE_OPENCV_BLENDING
+    require(!request.aligned_tone_output,"Aligned seam tone needs the OpenCV build");
+    if (request.multiband_view)
+        throw std::invalid_argument("Full multiband needs the OpenCV build");
+#endif
+}
+} // namespace
+
+panorama::fisheye_cli::Verification panorama::fisheye_cli::verify_render(
+        const VerificationRequest &request, std::ostream &report, std::ostream &diagnostics) {
+    validate_verification_request(request);
+    Verification result;
+    const auto &root = request.root;
+    const std::span<const fs::path> originals = request.originals;
+    const bool measure_dim_rim = request.measure_dim_rim;
+    const auto &display = request.display;
+
+    const auto sources = csv(root/"sources.csv",6),poses = csv(root/"poses.csv",10),claims = csv(root/"claims.csv",10);
+    require(sources.size() == originals.size(),"Fisheye source count changed");
+    require(sources.size()<=maximum_spherical_sources,"Spherical replay received an oversized working set");
+    const auto lens = optical_model(root/"metrics.json");
+    require(!request.aligned_tone_output || lens.projection==FisheyeProjection::rectilinear,
+            "Aligned tone repair requires an exact rectilinear selected PNG");
+    require(!lens.view_centres || (sources.size()==2 && poses.size()==2 && !request.floor_patch && !request.plane_path),
+            "Separate optical centres require their original two-view replay");
+    int w = 0,h = 0,channels = 0;
+    const auto base_nominal=root/"nominal-spherical-rgb.png";
+    const auto aperture_nominal=request.aperture_path ? *request.aperture_path/"nominal-spherical-rgb.png" : fs::path{};
+    const auto nominal=request.aperture_path && fs::is_regular_file(aperture_nominal) ? aperture_nominal : base_nominal;
+    std::unique_ptr<stbi_uc,decltype(&stbi_image_free)> png(
+        stbi_load(nominal.string().c_str(),&w,&h,&channels,4),stbi_image_free);
+    require(png && w>0 && h==w/2 && supported_sphere_width(std::size_t(w)) && channels==4,
+            "Fisheye review is not a supported 2:1 RGBA sphere");
+    const auto count = std::size_t(w)*h;
+    const auto aperture = request.aperture_path
+        ? std::optional(load_aperture(*request.aperture_path,sources.size(),w,h)) : std::nullopt;
+    const bool area_rim=request.rim_area_output || request.rim_area_proof;
+    const auto seams = request.seam_path ? std::optional(load_seam(*request.seam_path,sources.size(),w,h)) : std::nullopt;
     const auto previous_seams = request.previous_seam_path
         ? std::optional(load_seam(*request.previous_seam_path,sources.size(),w,h)) : std::nullopt;
     const auto radial = request.seam_path ? load_radial_colour(*request.seam_path,sources.size(),w,h,request.native_radial) : std::nullopt;
@@ -5124,7 +5159,7 @@ panorama::fisheye_cli::Verification panorama::fisheye_cli::verify_render(
                                     native_ray_cameras(sources,located,lens,*aperture),rays,w,h,
                                     request.local_overlap_proof,verified_rim,seam->subpixel_conflict_witnesses,
                                     request.harmonize_frozen_seams);
-        if (!inspect_candidate)
+        if (request.mode == VerificationMode::strict)
             require(colour->safe,"Encoded colour candidate failed fixed seam or protection checks");
     }
     if (request.frozen_colour_proof) {
@@ -5249,9 +5284,8 @@ panorama::fisheye_cli::Verification panorama::fisheye_cli::verify_render(
                 "Verified display base and measured colour conflicts disagree");
         result.display_transition=transition;
     }
-    if (request.multiband_view) {
 #ifdef PANORAMA_HAVE_OPENCV_BLENDING
-        require(seams.has_value() && !request.floor_patch,"Full multiband requires complete verified projections");
+    if (request.multiband_view) {
         VerifyDisplayBoundary boundary;
         if (request.verify_boundary_seams) {
             auto cameras=native_ray_cameras(sources,located,lens,*aperture);
@@ -5272,10 +5306,8 @@ panorama::fisheye_cli::Verification panorama::fisheye_cli::verify_render(
             render_floor_contour_base(directory,fs::is_regular_file(blended) ? blended : request.multiband_view->second,
                                       *seams,seam_samples,w,h,contour_sources);
         }
-#else
-        throw std::invalid_argument("Full multiband needs the OpenCV build");
-#endif
     }
+#endif
     const auto extension = request.measured_rim ? std::optional(verify_rim_extension(*request.measured_rim,*seams,seam_samples,
                                                                                rim_extension,cameras,w,h)) : std::nullopt;
     const auto radial_checks = radial ? std::optional(verify_radial_overlap(*radial,photometric_samples)) : std::nullopt;
@@ -5391,8 +5423,6 @@ panorama::fisheye_cli::Verification panorama::fisheye_cli::verify_render(
         local_geometry_centres=merge_verified_floor_and_local(*request.merge_local_floor_output,request.floor_patch->first,
             *request.local_overlap_proof,w,h,local_geometry_exclusions);
     if (request.floor_colour_view) {
-        require(floor.has_value() && bool(request.local_overlap_proof)==request.merge_verified_floor_geometry,
-                "Floor colour needs independently replayed floor and geometry");
         std::erase_if(local_display_colours,[&](const auto &sample) {
             return !std::ranges::binary_search(local_geometry_centres,sample.pixel);
         });

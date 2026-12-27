@@ -6,10 +6,98 @@
 #include <memory>
 #include <sstream>
 #include <stdexcept>
+#include <string_view>
 #include <stb_image.h>
 
 namespace {
 namespace fs = std::filesystem;
+
+void check_invalid_requests(const panorama::fisheye_cli::VerificationRequest &valid) {
+    using namespace panorama::fisheye_cli;
+    const auto output = valid.root.parent_path() / "rejected-outputs";
+    fs::create_directory(output);
+    const auto raster = *valid.seam_path / "spherical-seam.png";
+
+    // A missing rig must produce the same option error as the complete fixture.
+    // The preview and rim diagnostics also expose a rejection after replay began.
+    const auto reject = [&](VerificationRequest request, std::string_view expected) {
+        request.rim_preview = output / "preview.png";
+        for (const auto &rig : {valid.root, output / "missing-rig"}) {
+            request.root = rig;
+            std::ostringstream report, diagnostics;
+            try {
+                (void)verify_render(request, report, diagnostics);
+            } catch (const std::exception &error) {
+                if (expected != error.what())
+                    throw std::runtime_error(std::string("Wrong option rejection: ") + error.what());
+                if (!report.str().empty() || !diagnostics.str().empty() || !fs::is_empty(output))
+                    throw std::runtime_error("Rejected verification request produced output");
+                continue;
+            }
+            throw std::runtime_error(std::string("Missing option rejection: ") + std::string(expected));
+        }
+    };
+
+    auto multiband = valid;
+    multiband.multiband_view.emplace(output / "blend", raster);
+    for (bool proposal : {false, true})
+        for (bool partial : {false, true})
+            for (bool block : {false, true}) {
+                auto request = multiband;
+                request.private_multiband_proposal = proposal;
+                request.partial_multiband = partial;
+                request.block_exposure = block;
+                if ((proposal && partial) || (proposal && block) || (partial && block))
+                    reject(request, "Multiband modes are mutually exclusive");
+                else if (proposal || partial || block) {
+                    request.multiband_view.reset();
+                    reject(request, "Multiband mode requires an output and a reference");
+                }
+            }
+
+    auto request = multiband;
+    request.floor_contours = true;
+    reject(request, "Floor contours require partial multiband");
+    FloorContourSources contours;
+    request = multiband;
+    request.partial_multiband = true;
+    request.contour_sources = &contours;
+    reject(request, "Contour sources require floor contour repair");
+    request = multiband;
+    request.block_exposure = request.coupled_seams = true;
+    reject(request, "Coupled seams require an ordinary multiband reference");
+    request = multiband;
+    request.verify_boundary_seams = true;
+    reject(request, "Verified boundary seams require partial multiband");
+    request = multiband;
+    request.floor_patch.emplace(valid.root, valid.originals.front());
+    reject(request, "Full multiband requires complete verified projections");
+    request = valid;
+    request.rim_area_output = output / "rim";
+    reject(request, "Render and verify the partial rim in separate invocations");
+    request = valid;
+    request.frozen_colour_output = output / "colour";
+    request.frozen_colour_proof = raster;
+    reject(request, "Render or verify frozen colour in separate runs");
+    request = valid;
+    request.describe_regression = true;
+    reject(request, "Anchor regression requires an example output");
+    request = valid;
+    request.plane_frame = 1;
+    reject(request, "Plane frame requires a plane directory");
+    request.plane_path = valid.root;
+    request.plane_frame = valid.originals.size();
+    reject(request, "Plane frame is outside the original images");
+    request = valid;
+    request.merge_verified_geometry = true;
+    reject(request, "Verified geometry merge requires an output directory");
+    request = valid;
+    request.merge_verified_floor_geometry = true;
+    reject(request, "Verified floor geometry merge requires an output directory");
+    request = valid;
+    request.floor_colour_view.emplace(output / "floor", raster);
+    reject(request, "Floor colour needs independently replayed floor and geometry");
+}
 
 // Keep the original file and all metadata. Insert a valid, same-size RGBA
 // replacement with exactly one changed colour channel at an acquired pixel.
@@ -50,6 +138,7 @@ int main(int argc, char **argv) try {
     request.aperture_path = request.root / "aperture";
     request.seam_path = *request.aperture_path / "seams";
     request.rim_area_proof = root / "rim";
+    check_invalid_requests(request);
 
     std::ostringstream report, diagnostics;
     const auto result = panorama::fisheye_cli::verify_render(request, report, diagnostics);
