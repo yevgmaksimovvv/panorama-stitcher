@@ -3,7 +3,7 @@
 #include "pair_support.hpp"
 #include "panorama/codecs.hpp"
 #include "panorama/resampling.hpp"
-#include "reference_deformed_geometry.hpp"
+#include "reference_colour_descriptor.hpp"
 #include "reference_low_band.hpp"
 #include "series_cli.hpp"
 #include "sha256.hpp"
@@ -147,13 +147,17 @@ struct Oracle {
     long double maximum_float_error = 0;
     std::size_t float_channels = 0, framed_pixels = 0;
 };
-long double metric_number(const std::string &json, std::string_view name) {
+std::string metric_token(const std::string &json, std::string_view name) {
     const auto key = "\"" + std::string(name) + "\":";
     const auto at = json.find(key);
-    require(at != std::string::npos, "Missing numeric composition state");
+    require(at != std::string::npos && json.find(key, at + key.size()) == std::string::npos,
+            "Missing or duplicate evidence metric");
     const auto first = at + key.size(), end = json.find_first_of(",}", first);
-    require(end != std::string::npos, "Unterminated numeric composition state");
-    return number(json.substr(first, end - first));
+    require(end != std::string::npos, "Unterminated evidence metric");
+    return json.substr(first, end - first);
+}
+long double metric_number(const std::string &json, std::string_view name) {
+    return number(metric_token(json, name));
 }
 void verify_frame(const fs::path &folder, const RgbImage &full, const RgbImage &coverage, long double ox,
                   long double oy, const RgbImage *range, Oracle &result) {
@@ -264,6 +268,170 @@ void framing_verifier_self_test(const fs::path &requested) {
     std::cout << "PASS framing verifier: valid black content, nonmaximal crop, missing coverage, altered RGB, "
                  "projection origin\n";
 }
+struct CorrespondencePolicy {
+    std::size_t radius = 0;
+    bool training_colour = false;
+};
+CorrespondencePolicy correspondence_policy(const std::string &metadata, std::size_t patch_radius) {
+    const auto descriptor = metric_token(metadata, "correspondence_descriptor");
+    const auto radius = integer(metric_token(metadata, "correspondence_window_radius"));
+    const auto selection = metric_token(metadata, "cohort_selection");
+    require((descriptor == "\"pixel_values\"" && radius == 0) ||
+                (descriptor == "\"colour_window_means_v1\"" && radius >= 1 && radius <= 4 && radius == patch_radius),
+            "Unknown or inconsistent colour correspondence descriptor/radius");
+    require(selection == "\"training_colour_consistency_v2\"" || selection == "\"geometry_only_v1\"",
+            "Unknown colour cohort policy");
+    return {radius, selection == "\"training_colour_consistency_v2\""};
+}
+template <class Mapper>
+void verify_distance(const std::vector<std::string> &row, const RgbImage &source, const RgbImage &target,
+                     Point centre, std::size_t channel, const Mapper &map, const Matrix &h, std::size_t radius) {
+    using namespace verification::reference_deformation;
+    const auto recorded = number(row[10]);
+    if (recorded == -1 && !integer(row[8])) return;
+    require(integer(row[8]) == 1, "Native distance lacks a search footprint");
+    const auto distance = radius ? window_distance(source, target, centre, channel, map, h, radius)
+                                 : patch_distance(source, target, centre, channel, map);
+    if (!distance && recorded == -1) return;
+    require(distance && std::abs(*distance - recorded) < 2e-6L,
+            "Native colour-cohort distance differs from independent original-RGB patch sums");
+}
+struct Cohort {
+    bool colour_supported = false, contrary = false, displacement = false;
+    void observe(const std::vector<std::string> &row, bool verified_any) {
+        if (verified_any || integer(row[5]) || !integer(row[6]) ||
+            row[15] == "native_sampling_work_or_metric_unproved" || row[15] == "native_nonlinear_mapping_unproved")
+            return;
+        displacement |= integer(row[9]) && number(row[14]) > 2;
+        contrary |= number(row[10]) > .35L || displacement;
+    }
+    bool admits(const std::vector<std::string> &row, bool verified_any) const {
+        if (verified_any) return true;
+        if (!colour_supported) return !contrary;
+        return !displacement || !integer(row[9]) || number(row[14]) <= 2;
+    }
+};
+// Rebuild the inner split without any final holdout rows. Only the complete
+// training model may explain appearance failures, never measured motion.
+bool check_proposal(const std::vector<std::string> &proposal, const std::vector<Point> &samples,
+                    std::size_t minimum_training, std::size_t minimum_validation, long double minimum_correlation) {
+    const auto held_out = (samples.size() + 3) / 4, training = samples.size() - held_out;
+    require(integer(proposal[3]) == training && integer(proposal[4]) == held_out,
+            "Training colour proposal changed its inner split");
+    const auto &reason = proposal[10];
+    const bool supported = reason == "supported_affine_relation";
+    require(integer(proposal[2]) == std::size_t(supported), "Inconsistent training colour proposal");
+    if (training < minimum_training || held_out < minimum_validation) {
+        require(reason == "insufficient_observations" || (samples.empty() && reason == "not_evaluated"),
+                "Insufficient training data were used as a colour model");
+        return false;
+    }
+    if (reason == "insufficient_variation" || reason == "unsupported_gain") return false;
+    // Evaluate the reported affine proposal on every fourth training window.
+    // Residual limits are expressed in the narrower training range.
+    const auto range = [&](int c) {
+        std::vector<long double> v;
+        for (std::size_t i = 0; i < samples.size(); ++i)
+            if (i % 4) v.push_back(samples[i][c]);
+        std::sort(v.begin(), v.end());
+        return v[9 * (training - 1) / 10] - v[(training - 1) / 10];
+    };
+    const auto gain = number(proposal[5]), bias = number(proposal[6]);
+    require(gain > 0, "Invalid training colour gain");
+    const auto scale = range(0) >= range(1) ? 1.L : 1 / gain;
+    std::vector<long double> errors;
+    long double sx = 0, sy = 0, xx = 0, yy = 0, xy = 0;
+    for (std::size_t i = 0; i < samples.size(); i += 4) {
+        const auto [x, y] = samples[i];
+        errors.push_back(std::abs(gain * x + bias - y) * scale);
+        sx += x;
+        sy += y;
+    }
+    for (std::size_t i = 0; i < samples.size(); i += 4) {
+        const auto x = samples[i][0] - sx / held_out, y = samples[i][1] - sy / held_out;
+        xx += x * x;
+        yy += y * y;
+        xy += x * y;
+    }
+    std::sort(errors.begin(), errors.end());
+    const auto correlation = xx > 0 && yy > 0 ? xy / std::sqrt(xx * yy) : 0;
+    const bool excessive = errors[(held_out - 1) / 2] > number(proposal[8]) ||
+                           errors[19 * (held_out - 1) / 20] > number(proposal[9]);
+    const auto expected = correlation < minimum_correlation ? "weak_validation_correlation"
+                          : excessive ? "contradictory_validation_residual" : "supported_affine_relation";
+    require(reason == expected && std::abs(number(proposal[7]) - correlation) < 1e-8L,
+            "Reported colour proposal disagrees with training-only holdout");
+    return supported;
+}
+void correspondence_self_test() {
+    const auto rejects = [](auto check) {
+        try {
+            check();
+        } catch (const std::runtime_error &) {
+            return;
+        }
+        throw std::runtime_error("Independent verifier accepted invalid colour evidence");
+    };
+    const auto policy = [](std::string descriptor, int radius) {
+        return correspondence_policy("{\"correspondence_descriptor\":\"" + descriptor +
+                                     "\",\"correspondence_window_radius\":" + std::to_string(radius) +
+                                     ",\"cohort_selection\":\"geometry_only_v1\"}", 3);
+    };
+    rejects([&] { policy("unknown", 3); });
+    rejects([&] { policy("pixel_values", 3); });
+    rejects([&] { policy("colour_window_means_v1", 2); });
+    rejects([&] { policy("colour_window_means_v1", 0); });
+
+    // Unit impulses one pixel apart. For pixels the squared distance is
+    // 2*121/120. The 7x7 box with aperture [1,6,1]/8 has 1D weights
+    // [1,7,8,8,8,8,8,7,1]/56, squared sum 420/56² and lag-one dot 382/56².
+    RgbImage a{33, 33, std::vector<std::uint8_t>(33 * 33 * 3)}, b = a;
+    a.pixels[3 * (16 * 33 + 16)] = b.pixels[3 * (16 * 33 + 17)] = 255;
+    std::vector<std::string> row(16, "0");
+    row[6] = row[8] = "1";
+    const auto test = [&](CorrespondencePolicy config, std::string expected) {
+        const auto check = [&] {
+            verify_distance(row, a, b, {16, 16}, 0, [](Point p) { return p; },
+                            Matrix{1, 0, 0, 0, 1, 0, 0, 0, 1}, config.radius);
+        };
+        row[10] = expected;
+        check();
+        row[10] = std::to_string(number(expected) + .000003L);
+        rejects(check);
+        row[10] = "-1";
+        rejects(check);
+    };
+    test(policy("pixel_values", 0), "1.420093893609386");
+    test(policy("colour_window_means_v1", 3), "0.579279655002299");
+
+    row[10] = "0.5";
+    Cohort supported{true}, sparse;
+    row[15] = "native_sampling_work_or_metric_unproved";
+    sparse.observe(row, false);
+    require(sparse.admits(row, false), "Unknown geometry was treated as a measured contradiction");
+    row[15] = "patch_mismatch_or_low_target_texture";
+    row[5] = "1";
+    sparse.observe(row, false);
+    require(sparse.admits(row, false), "Outer holdout changed training admission");
+    row[5] = "0";
+    sparse.observe(row, false);
+    supported.observe(row, false);
+    require(supported.admits(row, false) && !sparse.admits(row, false) && sparse.admits(row, true),
+            "Colour support or RGB agreement lost in cohort selection");
+    row[9] = "1";
+    row[14] = "3";
+    row[15] = "native_drift_exceeded";
+    supported.observe(row, false);
+    require(!supported.admits(row, false), "Colour model concealed measured displacement");
+    row[9] = "0";
+    require(supported.admits(row, false), "Displacement removed unrelated observations");
+    std::vector<std::string> proposal{"0", "0", "0", "3", "1", "1", "0", "0", "0", "0", "insufficient_observations"};
+    require(!check_proposal(proposal, std::vector<Point>(4), 128, 32, .94L), "Sparse training gained colour support");
+    proposal[2] = "1";
+    proposal[10] = "supported_affine_relation";
+    rejects([&] { check_proposal(proposal, std::vector<Point>(4), 128, 32, .94L); });
+    std::cout << "PASS independent colour descriptors, corrupt distances and training cohort controls\n";
+}
 Oracle verify(const fs::path &root, const std::vector<RgbImage> &images, bool accepted) {
     const auto folder = root / "photometry";
     const auto edges = table(folder / "edges.csv", 11);
@@ -275,11 +443,14 @@ Oracle verify(const fs::path &root, const std::vector<RgbImage> &images, bool ac
     const bool has_correspondence_policy = metadata.find("\"correspondence_policy\"") != std::string::npos;
     const bool qualified = has_correspondence_policy &&
                            verification::json_root_flag(metadata, "native_correspondences_required");
-    require(has_correspondence_policy || !fs::exists(folder / "correspondence-geometry.csv"),
+    require(qualified || !fs::exists(folder / "correspondence-geometry.csv"),
             "Legacy photometry metadata cannot hide a correspondence cohort");
     std::vector<std::vector<std::uint8_t>> geometry_masks(edges.size()), geometry_seen(edges.size());
     Table correspondence_rows;
-    std::vector<std::array<bool, 3>> mixed_geometry(edges.size());
+    const auto radius = integer(metric_token(metadata, "patch_radius"));
+    require(radius >= 1 && radius <= 4, "Invalid photometry patch radius");
+    const auto policy = qualified ? correspondence_policy(metadata, radius) : CorrespondencePolicy{};
+    std::vector<std::array<Cohort, 3>> cohorts(edges.size());
     std::vector<std::vector<bool>> verified_any(edges.size());
     std::vector<std::vector<std::array<std::size_t, 3>>> correspondence_index(edges.size());
     for (std::size_t e = 0; e < edges.size(); ++e) {
@@ -306,16 +477,38 @@ Oracle verify(const fs::path &root, const std::vector<RgbImage> &images, bool ac
             geometry_seen[e][k] |= std::uint8_t(1U << c);
             correspondence_index[e][k][c] = i;
         }
-        for (const auto &r : correspondence_rows) {
-            const auto e = integer(r[0]), k = integer(r[1]), c = integer(r[2]);
-            const bool contrary =
-                (number(r[10]) >= 0 && number(r[10]) > .35L) || (integer(r[9]) && number(r[14]) > 2);
-            mixed_geometry[e][c] |= contrary && integer(r[6]) && !integer(r[5]) && !verified_any[e][k];
+        if (policy.training_colour) {
+            const auto proposals = table(folder / "training-colour-proposals.csv", 11);
+            require(proposals.size() == 3 * edges.size(), "Missing training colour proposal");
+            const auto train = integer(metric_token(metadata, "minimum_training"));
+            const auto validation = integer(metric_token(metadata, "minimum_validation"));
+            const auto correlation = metric_number(metadata, "minimum_correlation");
+            require(train >= 16 && validation >= 8 && correlation > 0 && correlation < 1, "Invalid colour gates");
+            std::vector<std::array<std::vector<Point>, 3>> training(edges.size());
+            std::vector<std::array<std::size_t, 3>> next(edges.size());
+            for (const auto &row : observations) {
+                const auto e = integer(row[0]), c = integer(row[7]);
+                require(e < edges.size() && c < 3 && integer(row[1]) == next[e][c]++,
+                        "Training colour windows lost their order");
+                if (!integer(row[2]) && integer(row[16]))
+                    training[e][c].push_back({number(row[8]), number(row[9])});
+            }
+            for (std::size_t i = 0; i < proposals.size(); ++i) {
+                const auto e = i / 3, c = i % 3;
+                require(integer(proposals[i][0]) == e && integer(proposals[i][1]) == c,
+                        "Training colour proposal lost edge/channel identity");
+                cohorts[e][c].colour_supported =
+                    check_proposal(proposals[i], training[e][c], train, validation, correlation);
+            }
         }
         for (const auto &r : correspondence_rows) {
             const auto e = integer(r[0]), k = integer(r[1]), c = integer(r[2]);
-            const bool expected = !mixed_geometry[e][c] || verified_any[e][k];
-            require(bool(integer(r[7])) == expected,
+            cohorts[e][c].observe(r, verified_any[e][k]);
+        }
+        for (const auto &r : correspondence_rows) {
+            const auto e = integer(r[0]), k = integer(r[1]), c = integer(r[2]);
+            const bool expected = cohorts[e][c].admits(r, verified_any[e][k]);
+            require(integer(r[7]) == std::size_t(expected),
                     "Exported calibration cohort changed the pre-fit geometry decision");
             geometry_masks[e][k] |= std::uint8_t(expected ? (1U << c) : 0);
         }
@@ -348,8 +541,8 @@ Oracle verify(const fs::path &root, const std::vector<RgbImage> &images, bool ac
         require(source < images.size() && target < images.size(), "Unknown observation frame");
         const auto x = integer(row[5]);
         const auto y = integer(row[6]);
-        require(x >= 3 && y >= 3 && (x - 3) / 32 == x / 32 && (x + 3) / 32 == x / 32 && (y - 3) / 32 == y / 32 &&
-                    (y + 3) / 32 == y / 32 && integer(row[2]) == std::size_t((x / 32 + y / 32) % 4 == 0),
+        require(x >= radius && y >= radius && (x - radius) / 32 == (x + radius) / 32 &&
+                    (y - radius) / 32 == (y + radius) / 32 && integer(row[2]) == std::size_t((x / 32 + y / 32) % 4 == 0),
                 "Normal photometry observation crossed its fixed validation block");
         const auto map_point = [&](Point p) {
             const auto q = verification::reference_deformation::forward(fields[target], images[target].width,
@@ -360,19 +553,15 @@ Oracle verify(const fs::path &root, const std::vector<RgbImage> &images, bool ac
         const auto centre = map_point({(long double)x, (long double)y});
         if (qualified) {
             const auto &native = correspondence_rows[correspondence_index[e][k][c]];
-            if (number(native[10]) >= 0) {
-                const auto distance = verification::reference_deformation::patch_distance(
-                    images[target], images[source], {(long double)x, (long double)y}, c, map_point);
-                require(distance && std::abs(*distance - number(native[10])) < 2e-6L,
-                        "Native colour-cohort distance differs from independent original-RGB patch sums");
-            }
+            verify_distance(native, images[target], images[source], {(long double)x, (long double)y}, c,
+                            map_point, geometry[e], policy.radius);
         }
         require(std::abs(centre[0] - number(row[3])) < 1e-7 && std::abs(centre[1] - number(row[4])) < 1e-7,
                 "CSV source coordinate differs from independent projective arithmetic");
         long double a = 0, b = 0;
         bool channel_valid = true;
-        for (int dy = -3; dy <= 3; ++dy)
-            for (int dx = -3; dx <= 3; ++dx) {
+        for (int dy = -int(radius); dy <= int(radius); ++dy)
+            for (int dx = -int(radius); dx <= int(radius); ++dx) {
                 const Point p{(long double)x + dx, (long double)y + dy};
                 const auto source_value = sample(images[source], map_point(p), true)[c];
                 const auto target_value = sample(images[target], p, true)[c];
@@ -381,8 +570,9 @@ Oracle verify(const fs::path &root, const std::vector<RgbImage> &images, bool ac
                 a += source_value;
                 b += target_value;
             }
-        a = float(a / 49);
-        b = float(b / 49);
+        const auto area = (2 * radius + 1) * (2 * radius + 1);
+        a = float(a / area);
+        b = float(b / area);
         result.max_mean_error =
             std::max({result.max_mean_error, std::abs(a - number(row[8])), std::abs(b - number(row[9]))});
         require(result.max_mean_error < 3e-7L, "Normal patch means differ from independent original-RGB sampling");
@@ -819,6 +1009,10 @@ Oracle verify_composition(const fs::path &root, const std::vector<RgbImage> &ima
 } // namespace
 int main(int argc, char **argv) {
     try {
+        if (argc == 2 && std::string_view(argv[1]) == "--self-test-correspondences") {
+            correspondence_self_test();
+            return 0;
+        }
         if (argc == 3 && std::string_view(argv[1]) == "--verify-photometry") {
             const fs::path root(argv[2]);
             std::vector<RgbImage> images;
