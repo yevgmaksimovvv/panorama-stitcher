@@ -1,27 +1,30 @@
 #include "fisheye_factory_orientation.hpp"
+#include "fisheye_factory_stereo.hpp"
 #include "panorama/codecs.hpp"
 #include "panorama/spherical_view.hpp"
 
-#include <opencv2/calib3d.hpp>
 #include <opencv2/imgproc.hpp>
 #include <stb_image.h>
 
 #include <iomanip>
-#include <map>
 #include <memory>
 #include <numbers>
 #include <numeric>
-#include <random>
-#include <set>
 #include <tuple>
 
 namespace panorama::fisheye_cli {
 namespace {
 namespace fs = std::filesystem;
-using capture_calibration::Calibration;
+using factory_stereo::EpipolarGrid;
+using factory_stereo::Layer;
+using factory_stereo::Tiles;
+using factory_stereo::check_patch;
+using factory_stereo::cols;
+using factory_stereo::disparities;
+using factory_stereo::rows;
+using factory_stereo::step_x;
+using factory_stereo::supported;
 using capture_calibration::Ray;
-using capture_calibration::Rotation;
-using capture_calibration::project;
 constexpr double rad = std::numbers::pi/180.;
 const std::array<Ray,6> axes{Ray{1,0,0}, Ray{-1,0,0}, Ray{0,1,0},
                              Ray{0,-1,0}, Ray{0,0,1}, Ray{0,0,-1}};
@@ -38,117 +41,16 @@ void finish(std::ofstream &file) {
     require(bool(file), "Could not finish factory orientation evidence");
 }
 
-constexpr int cols=1536,rows=3072,wrap=16;
-constexpr double step_x=1./768.,step_y=2.*std::numbers::pi/rows;
-
-struct EpipolarGrid {
-    Ray baseline,axis0,axis1;
-    double separation;
-    explicit EpipolarGrid(const Calibration &c) {
-        const auto& t0=c.lenses[0].translation;
-        const auto& t1=c.lenses[1].translation;
-        const Ray d{t1[0]-t0[0],t1[1]-t0[1],t1[2]-t0[2]};
-        separation=cv::norm(d);
-        require(separation>0.,"Calibration lacks a finite stereo baseline");
-        baseline=d/separation;
-        const Ray a=std::abs(baseline[0])<.9 ? Ray{1,0,0} : Ray{0,1,0};
-        axis0=cv::normalize(a-baseline*baseline.dot(a));
-        axis1=baseline.cross(axis0);
-    }
-    Ray ray(cv::Point2d pt) const {
-        const auto phi=(pt.y+.5)*step_y;
-        return std::cos(phi)*axis0+std::sin(phi)*axis1+
-               ((pt.x+.5-cols*.5)*step_x)*baseline;
-    }
-};
-struct Layer {
-    cv::Mat gray,windows;
-};
-
 Layer rectify(const FactoryCapture &c,const EpipolarGrid &g,int sensor) {
     Layer out;
-    cv::Mat mask(rows,cols,CV_8UC1,cv::Scalar(0));
-    cv::Mat map(rows,cols,CV_32FC2);
-    for (int y=0;y<rows;++y) for (int x=0;x<cols;++x) {
-        const auto source=project(c.calibration.lenses[sensor],c.camera[sensor]*g.ray({double(x),double(y)}));
-        const auto ok=source && c.aperture[sensor].contains_interpolation_taps({source->x,source->y});
-        map.at<cv::Vec2f>(y,x)=ok ? cv::Vec2f{float(source->x),float(source->y)} : cv::Vec2f{-1,-1};
-        if (ok) mask.at<std::uint8_t>(y,x)=255;
-    }
-    const auto &im=c.image[sensor];
-    const cv::Mat raw(int(im.height),int(im.width),CV_8UC3,const_cast<std::uint8_t*>(im.pixels.data()));
-    cv::Mat rgb,padded;
-    cv::remap(raw,rgb,map,{},cv::INTER_LINEAR,cv::BORDER_CONSTANT);
+    const auto rgb=factory_stereo::rectify_rgb(c,g,sensor,c.camera[sensor],out.windows);
     cv::cvtColor(rgb,out.gray,cv::COLOR_RGB2GRAY);
-    cv::copyMakeBorder(mask,padded,4,4,0,0,cv::BORDER_WRAP);
-    cv::erode(padded,padded,cv::getStructuringElement(cv::MORPH_RECT,{9,9}),{},1,cv::BORDER_CONSTANT,{0});
-    out.windows=padded.rowRange(4,4+rows).clone();
     return out;
 }
 
 int search_extent(const Layer &a,const Layer &b) {
-    int bound=0;
-    for (int y=0;y<rows;++y) {
-        const auto one=a.windows.ptr<std::uint8_t>(y),two=b.windows.ptr<std::uint8_t>(y);
-        int left=0,right=cols-1;
-        while (left<cols && two[left]==0) ++left;
-        while (right>left && one[right]==0) --right;
-        bound=std::max(bound,right-left);
-    }
-    const auto hypotheses=((bound+16)/16)*16;
+    const auto [bound,hypotheses]=factory_stereo::search_range(a,b);
     return bound>0 && hypotheses<cols-16 ? hypotheses : 0;
-}
-
-cv::Mat disparities(const Layer &a,const Layer &b,int count,bool reverse) {
-    cv::Mat left,right,l,r,raw,output;
-    cv::copyMakeBorder(a.gray,l,wrap,wrap,0,0,cv::BORDER_WRAP);
-    cv::copyMakeBorder(b.gray,r,wrap,wrap,0,0,cv::BORDER_WRAP);
-    if (reverse) {
-        cv::flip(l,l,1);
-        cv::flip(r,r,1);
-    }
-    // Keep the full physical overlap. SGBM skips its first count columns
-    // even where its solution would use an in-bounds, smaller disparity.
-    const auto pad=std::max(0,count-cols/4);
-    cv::copyMakeBorder(l,left,0,0,pad,0,cv::BORDER_CONSTANT,cv::Scalar(0));
-    cv::copyMakeBorder(r,right,0,0,pad,0,cv::BORDER_CONSTANT,cv::Scalar(0));
-    constexpr int block=5;
-    const auto sgbm=cv::StereoSGBM::create(0,count,block,8*block*block,32*block*block,1,31,10,50,2,
-                                          cv::StereoSGBM::MODE_SGBM_3WAY);
-    sgbm->compute(left,right,raw);
-    raw=raw(cv::Rect(pad,wrap,cols,rows));
-    if (reverse) cv::flip(raw,raw,1);
-    raw.convertTo(output,CV_32F,1./16.);
-    return output;
-}
-
-bool supported(const cv::Mat &mask,int x,int y) {
-    return x>=0 && x<cols && mask.at<std::uint8_t>((y+rows)%rows,x);
-}
-double check_patch(const Layer &left,const Layer &right,int x,int y,float d) {
-    constexpr int radius=4;
-    const auto u=x-d;
-    const auto lo=int(std::floor(u)),hi=int(std::ceil(u));
-    if (!supported(left.windows,x,y) || !supported(right.windows,lo,y) || !supported(right.windows,hi,y))
-        return -1.;
-    double aa=0.,bb=0.,ab=0.,a=0.,b=0.;
-    for (int q=-radius;q<=radius;++q) {
-        const auto row=(y+q+rows)%rows;
-        for (int p=-radius;p<=radius;++p) {
-            const double first=left.gray.at<std::uint8_t>(row,x+p);
-            const double second=std::lerp(double(right.gray.at<std::uint8_t>(row,lo+p)),
-                                          double(right.gray.at<std::uint8_t>(row,hi+p)),u-lo);
-            aa+=first*first;
-            bb+=second*second;
-            ab+=first*second;
-            a+=first;
-            b+=second;
-        }
-    }
-    constexpr double population=(2*radius+1)*(2*radius+1);
-    const auto variance_a=aa-a*a/population,variance_b=bb-b*b/population;
-    if (std::min(variance_a,variance_b)<population*4.) return -1.;
-    return (ab-a*b/population)/std::sqrt(variance_a*variance_b);
 }
 
 cv::Mat agreed_depth(const std::array<Layer,2> &layer,const cv::Mat &forward,const cv::Mat &reverse) {
@@ -184,18 +86,7 @@ struct View {
     }
 };
 
-struct Sample {
-    Ray q;
-    cv::Point2d view;
-    double disparity;
-};
-struct Surface {
-    Ray equation;
-    std::size_t training=0,inliers=0,heldout=0,heldout_inliers=0,heldout_cells=0;
-    double p95=-1.;
-};
 constexpr int cell=96,border=10;
-using Tiles=std::map<std::pair<int,int>,std::vector<Sample>>;
 Tiles collect(const View &v,const EpipolarGrid &grid,const cv::Mat &disparity) {
     Tiles tiles;
     for (int y=0;y<rows;y+=2) for (int x=0;x<cols;x+=2) {
@@ -212,61 +103,7 @@ Tiles collect(const View &v,const EpipolarGrid &grid,const cv::Mat &disparity) {
     }
     return tiles;
 }
-Surface fit_plane(const Tiles &tiles) {
-    std::vector<Sample> training,validation;
-    for (const auto &[tile,points]:tiles) {
-        auto &target=(tile.first+tile.second)%2 ? validation : training;
-        // Cap contribution from any single heavily textured patch.
-        const auto stride=std::max<std::size_t>(1,(points.size()+127)/128);
-        for (std::size_t i=0;i<points.size();i+=stride) target.push_back(points[i]);
-    }
-    Surface result;
-    result.training=training.size();
-    result.heldout=validation.size();
-    if (training.size()<3 || validation.size()<3) return result;
-    constexpr double max_dist=1.;
-    std::mt19937 random(190872);
-    std::uniform_int_distribution<std::size_t> index(0,training.size()-1);
-    for (int step=0;step<400;++step) {
-        const auto &a=training[index(random)],&b=training[index(random)],&c=training[index(random)];
-        const Rotation matrix(a.q[0],a.q[1],a.q[2],b.q[0],b.q[1],b.q[2],c.q[0],c.q[1],c.q[2]);
-        Ray equation;
-        if (!cv::solve(matrix,Ray(a.disparity,b.disparity,c.disparity),equation,cv::DECOMP_LU)) continue;
-        const auto count=std::ranges::count_if(training,[&](const auto &s) {
-            return std::abs(equation.dot(s.q)-s.disparity)<=max_dist;
-        });
-        if (std::size_t(count)>result.inliers) {
-            result.equation=equation;
-            result.inliers=count;
-        }
-    }
-    if (result.inliers<3) return result;
-    // Refit using only the retained training plane.
-    auto normal=Rotation::zeros();
-    Ray right{};
-    for (const auto &p:training) {
-        if (std::abs(result.equation.dot(p.q)-p.disparity)>max_dist) continue;
-        normal+=p.q*p.q.t();
-        right+=p.disparity*p.q;
-    }
-    if (!cv::solve(normal,right,result.equation,cv::DECOMP_CHOLESKY))
-        return {};
-    std::vector<double> errors;
-    std::set<std::pair<int,int>> cells;
-    for (const auto &p:validation) {
-        const auto prediction=result.equation.dot(p.q);
-        const auto error=std::abs(prediction-p.disparity);
-        errors.push_back(error);
-        if (error<=max_dist) {
-            ++result.heldout_inliers;
-            cells.emplace(int(p.view.x)/cell,int(p.view.y)/cell);
-        }
-    }
-    result.heldout_cells=cells.size();
-    std::ranges::sort(errors);
-    result.p95=errors[(errors.size()-1)*95/100];
-    return result;
-}
+
 struct ColourSector {
     Ray total{};
     double area=0.;
@@ -519,7 +356,7 @@ std::vector<Ray> measured_plane_normals(const FactoryCapture &capture, std::ostr
     const auto depth=agreed_depth(layers,left,right);
     std::vector<Ray> candidates;
     for (std::size_t i=0;i<axes.size();++i) {
-        const auto fit=fit_plane(collect(View(axes[i]),grid,depth));
+        const auto fit=factory_stereo::fit_plane(collect(View(axes[i]),grid,depth),cell);
         const auto magnitude=cv::norm(fit.equation);
         const auto normal=magnitude>1e-9 ? fit.equation/magnitude : Ray{};
         const auto deviation=std::acos(std::clamp(normal.dot(axes[i]),-1.,1.));
