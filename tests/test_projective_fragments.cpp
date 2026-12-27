@@ -98,6 +98,59 @@ void check(const Homography &h) {
               << " / linear RGB energy error " << colour_error << " / wrong bilinear UV error "
               << wrong_uv_error << '\n';
 }
+// Two pixels translated by (1/4, 1/2) relative to the output origin.
+// Each source pixel covers four rectangles, including both rows of the ROI.
+void selection_masks(const auto &model) {
+    const RgbImage image{2, 1, {0, 10, 255, 11, 128, 237}};
+    const NativeAreaRegion region{-1, 2, 3, 2};
+    std::array<std::uint8_t, 6> mask{};
+    for (unsigned bits = 0; bits < 64; ++bits) {
+        for (unsigned p = 0; p < mask.size(); ++p)
+            mask[p] = (bits >> p) & 1;
+        const auto fragments = collect_native_area_fragments(image, model, region, mask, 14, {6, 2, 12}, 8);
+        std::size_t next = 0;
+        for (unsigned x = 0; x < 2; ++x)
+            for (unsigned p : {x, x + 1, x + 3, x + 4}) {
+                if (!mask[p])
+                    continue;
+                require(next < fragments.size(), "Missing selected border fragment");
+                const auto &f = fragments[next++];
+                require(f.pixel == p && f.native_pixel == x && f.source == 14 && f.vertices == 4,
+                        "Wrong selected fragment order, shape or ownership");
+                double twice_area = 0;
+                for (unsigned i = 0; i < 4; ++i) {
+                    const auto a = f.polygon[i], b = f.polygon[(i + 1) % 4];
+                    require(std::abs(a.x) <= .5 && std::abs(a.y) <= .5, "Fragment escaped its pixel");
+                    twice_area += a.x * b.y - a.y * b.x;
+                }
+                require(twice_area == (p % 3 == x ? .75 : .25), "Wrong fractional border coverage");
+                for (unsigned c = 0; c < 3; ++c)
+                    require(std::abs(f.raw_linear_rgb[c] - decode(image.pixels[3 * x + c])) < 1e-14,
+                            "Fragment changed linear source colour");
+            }
+        require(next == fragments.size(), "Unexpected fragment outside selection");
+    }
+    mask.fill(1);
+    const auto exhausted = [&](NativeAreaBudget budget, std::size_t limit) {
+        try {
+            (void)collect_native_area_fragments(image, model, region, mask, 14, budget, limit);
+        } catch (const std::length_error &) {
+            return;
+        }
+        throw std::runtime_error("Exceeded fragment work limit without error");
+    };
+    // Each conservative query box spans all six output pixels.
+    exhausted({6, 1, 12}, 8);
+    exhausted({6, 2, 11}, 8);
+    exhausted({6, 2, 12}, 7);
+    mask.back() = 2;
+    try {
+        (void)collect_native_area_fragments(image, model, region, mask, 14);
+    } catch (const std::invalid_argument &) {
+        return;
+    }
+    throw std::runtime_error("Non-binary fragment mask accepted");
+}
 void invalid() {
     const auto image = input();
     const NativeProjectiveSource model(5, 4, identity_homography);
@@ -124,9 +177,13 @@ int main(int argc, char **argv) {
     try {
         require(argc == 2, "Supply projective fragment test");
         const std::string_view name(argv[1]);
-        if (name == "perspective")
+        if (name == "perspective") {
             check({1.1, .2, .25, -.1, 1., .35, .04, -.025, 1});
-        else if (name == "reflection")
+            const NativeProjectiveSource translation(2, 1, {1, 0, -.75, 0, 1, 2.5, 0, 0, 1});
+            const std::array<Point2d, 4> corners{{{-1.25, 2}, {.75, 2}, {-1.25, 3}, {.75, 3}}};
+            selection_masks(translation);
+            selection_masks(ForwardSourceMesh(2, 1, 2, 2, corners));
+        } else if (name == "reflection")
             check({-1.1, .2, 4, .13, .9, .3, .04, -.02, 1});
         else if (name == "invalid")
             invalid();
