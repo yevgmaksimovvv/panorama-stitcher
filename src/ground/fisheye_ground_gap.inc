@@ -1,11 +1,4 @@
 // Probe the measured rim of a real gap before proposing any new floor fit.
-constexpr std::size_t gap_chart_width=769;
-constexpr double gap_chart_span=(gap_chart_width-1)*.5;
-constexpr int gap_patch_radius=8,gap_search_radius=8;
-constexpr int gap_search_side=2*gap_search_radius+1;
-using GapDescriptor=std::array<double,81>;
-using GapScores=std::array<double,gap_search_side*gap_search_side>;
-
 std::vector<float> smooth_ground_chart(std::span<const float> chart) {
     constexpr int side=gap_chart_width;
     const auto filter=[](std::span<const float> input,int stride) {
@@ -23,7 +16,7 @@ std::vector<float> smooth_ground_chart(std::span<const float> chart) {
 }
 
 std::optional<GapDescriptor> gap_descriptor(std::span<const float> chart,Point2d p,double minimum_stddev,
-                                             std::string_view *reason=nullptr) {
+                                             std::string_view *reason) {
     const int x=int(p.x),y=int(p.y),w=int(gap_chart_width);
     if (x<gap_patch_radius || y<gap_patch_radius || x+gap_patch_radius>=w || y+gap_patch_radius>=w) {
         if (reason) *reason="source_chart_window_outside";
@@ -104,7 +97,7 @@ RawLineWindow gap_original_window(Point2d centre,int radius,const Projection &pr
     return window;
 }
 std::optional<Point2d> best_gap_displacement(const GapScores &scores,const NativeImageGeometryConfig &config,
-                                             std::string_view *reason=nullptr) {
+                                             std::string_view *reason) {
     const auto best=std::ranges::min_element(scores);
     const auto shift=gap_displacement(best-scores.begin());
     if (!std::isfinite(*best)) {if(reason)*reason="no_complete_target_window";return {};}
@@ -554,77 +547,4 @@ std::vector<GroundRimMatch> audit_ground_gap(const fs::path &out,const fs::path 
           <<",\"floor_composited\":false}\n";
     finish(report);
     return matches;
-}
-
-void verify_floor_gap_matching() {
-    const auto config=panorama::detail::native_fisheye::patch_config();
-    const auto w=gap_chart_width;
-    std::vector<float> source(w*w),target(w*w,-1),stripe(w*w);
-    for (std::size_t y=0;y<w;++y)
-        for (std::size_t x=0;x<w;++x) {
-            const auto code=(x*71+y*131+x*y*29)%509;
-            source[y*w+x]=.1f+.65f*float(code)/509;
-            stripe[y*w+x]=.1f+.65f*float((y*131)%509)/509;
-        }
-    for (std::size_t y=2;y<w;++y)
-        for (std::size_t x=0;x+3<w;++x)
-            target[(y-2)*w+x+3]=.1f+.8f*source[y*w+x];
-    const Point2d centre{int(w/2),int(w/2)};
-    const auto a=gap_descriptor(source,centre,config.minimum_stddev);
-    require(a.has_value(),"Floor fixture has no source descriptor");
-    const auto found=search_gap_chart(*a,target,centre,config);
-    require(found && found->x==centre.x+3 && found->y==centre.y-2,
-            "Floor matching lost a reference translation under a gain and offset");
-    const auto b=gap_descriptor(stripe,centre,config.minimum_stddev);
-    require(b && !search_gap_chart(*b,stripe,centre,config),
-            "Parallel stripes cannot provide an independent second direction");
-    target[std::size_t(found->y)*w+std::size_t(found->x)]=-1;
-    require(!gap_descriptor(target,*found,config.minimum_stddev),
-            "A template accepted an unobserved original sample");
-    require(smooth_ground_chart(target)[std::size_t(found->y)*w+std::size_t(found->x)]<0,
-            "Coarse smoothing extended a chart across an unobserved original tap");
-
-    GapScores bowl;
-    for (std::size_t i=0;i<bowl.size();++i) {
-        const auto v=gap_displacement(i);
-        const auto x=v.x-2.2,y=v.y+.7;
-        bowl[i]=x*x+y*y+.25*x*y;
-    }
-    const auto polished=refine_gap_minimum(bowl,{2,-1});
-    require(std::hypot(polished.x-2.2,polished.y+.7)<1e-12,
-            "The two-dimensional score minimum lost a known subpixel translation");
-    std::array<GapScores,3> ambiguous;
-    constexpr auto cell=[](int x,int y) {
-        return (y+gap_search_radius)*gap_search_side+x+gap_search_radius;
-    };
-    std::array<const GapScores *,3> votes;
-    for (int i=0;i<3;++i) {
-        ambiguous[i].fill(4);
-        ambiguous[i][cell(3,-2)]=.01;
-        ambiguous[i][cell(-5,i*3)]=.01;
-        votes[i]=&ambiguous[i];
-        require(!best_gap_displacement(ambiguous[i],config),"One ambiguous chip supplied a floor translation");
-    }
-    std::string_view status;
-    const auto joint=agree_gap_windows(votes,config,&status);
-    require(joint && joint->x==3 && joint->y==-2,"Disjoint chips did not resolve an ambiguous floor translation");
-    votes.fill(&ambiguous[0]);
-    require(!agree_gap_windows(votes,config,&status),"Coherent periodic aliases were accepted at the floor gap");
-
-    constexpr int dx=19,dy=-14;
-    auto masked_source=source;
-    std::fill(target.begin(),target.end(),-1.f);
-    for (std::size_t y=-dy;y<w;++y)
-        for (std::size_t x=0;x+dx<w;++x) {
-            if ((x+2*y)%11<=1)
-                masked_source[y*w+x]=-1;
-            if ((3*x+y)%13>2)
-                target[(y+dy)*w+x+dx]=.08f+.72f*source[y*w+x];
-        }
-    const auto masked=correlate_masked_floor(masked_source,target,centre,config);
-    require(masked && std::hypot(masked->shift.x-dx,masked->shift.y-dy)<.1 &&
-                masked->common_samples<(2*floor_correlation_radius+1)*(2*floor_correlation_radius+1),
-            "Masked floor correlation missed the larger translation with missing observations");
-    require(!correlate_masked_floor(stripe,stripe,centre,config),
-            "Masked floor correlation accepted indistinguishable parallel stripes");
 }

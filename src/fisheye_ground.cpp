@@ -1,8 +1,9 @@
+// Extracted from tests/probe_fisheye_feature_charts.cpp and its includes.
+// Original implementation by MyWurger (687efbb), chosen rig handling by
+// YevgMaksimov (2655b71).
+#include "ground/ground_detail.hpp"
 #include "fisheye_commands.hpp"
-#include "fisheye_floor_selection.hpp"
-#include "native_probe_io.hpp"
-#include "fisheye_profile_io.hpp"
-#include "panorama/detail/fisheye_native_matching.hpp"
+#include "support/fisheye_profile_io.hpp"
 #include "panorama/detail/jacobi9.hpp"
 #include "panorama/detail/native_harris_queries.hpp"
 #include "panorama/detail/raster_canvas.hpp"
@@ -27,17 +28,17 @@
 #include <set>
 #include <queue>
 #include <regex>
+#include <sstream>
 #include <memory>
 #include <tuple>
 #include <stb_image.h>
 
-using namespace panorama;
+namespace panorama::fisheye_cli::ground_detail {
 using namespace verification::native_io;
 
-constexpr int optical_black_code = 8;
 constexpr double ground_chart_extent = 2;
 
-Direction3d transform(const Homography &m,Direction3d d,bool transpose=false) {
+Direction3d transform(const Homography &m,Direction3d d,bool transpose) {
     const std::array v{d.x,d.y,d.z};
     std::array<double,3> o{};
     for (int j=0;j<3;++j) for (int k=0;k<3;++k)
@@ -45,18 +46,10 @@ Direction3d transform(const Homography &m,Direction3d d,bool transpose=false) {
     return {o[0],o[1],o[2]};
 }
 
-struct SampledFrame {
-    cv::Mat gray,valid;
-    FisheyeSensor lens;
-};
 struct Chart {
     cv::Mat gray,mask;
     std::optional<double> pixels_per_unit;
     Point2d center;
-};
-struct Features {
-    std::vector<Point2d> positions;
-    cv::Mat descriptors;
 };
 
 bool acquired_ground_taps(const RgbImage &image,const std::optional<FisheyeAcquiredAperture> &aperture,
@@ -67,29 +60,6 @@ bool acquired_ground_taps(const RgbImage &image,const std::optional<FisheyeAcqui
     // full aperture or allow composition from an otherwise uncertified frame.
     return ray.z > 0 && std::max(std::abs(ray.x),std::abs(ray.y)) <= ground_chart_extent*ray.z &&
            illuminated_fisheye_taps(image,p);
-}
-
-void verify_acquired_ground_taps() {
-    RgbImage image{19,19,std::vector<std::uint8_t>(3*19*19,100)};
-    const Direction3d near_axis{.2,.4,1};
-    const Point2d fractional{8.25,8.25};
-    require(acquired_ground_taps(image,{},fractional,near_axis),"Observed central RGB taps were rejected");
-    image.pixels[3*(8*19+9)+1] = optical_black_code;
-    require(!acquired_ground_taps(image,{},fractional,near_axis) &&
-                acquired_ground_taps(image,{},{8,8},near_axis),
-            "The attached floor accepted a black tap or rejected an exact acquired sample");
-    require(!acquired_ground_taps(image,{},{8,8},{2.01,0,1}) &&
-                !acquired_ground_taps(image,{},{-.01,8},near_axis) &&
-                !acquired_ground_taps(image,{},{8,8},{0,0,-1}),
-            "The diagnostic escaped the acquired sensor or central chart");
-    const FisheyeAcquiredAperture rectangle{image.width,image.height,{}};
-    require(acquired_ground_taps(image,rectangle,fractional,near_axis),
-            "Local matching changed the optical authority of a certified dark scene");
-    require(illuminated_fisheye_footprint(image,{8,8},0) &&
-                !illuminated_fisheye_footprint(image,{8,8},.01) &&
-                illuminated_fisheye_footprint(image,{14.25,8.25},2) &&
-                !illuminated_fisheye_footprint(image,{17,8},2),
-            "A whole angular footprint accepted a black or out-of-sensor tap");
 }
 
 cv::Mat support(const cv::Mat &gray) {
@@ -380,23 +350,9 @@ static std::vector<SeriesFitMatch> sift_claims(std::span<const RgbImage> images,
     return claims;
 }
 
-std::vector<SeriesFitMatch> panorama::fisheye_cli::match_opencv_sift(std::span<const RgbImage> images) {
-    return sift_claims(images,false);
-}
-
-namespace panorama::fisheye_cli {
-std::vector<SeriesFitMatch> match_opencv_sift_spatial(std::span<const RgbImage> images) {
-    return sift_claims(images,false,true);
-}
-} // namespace panorama::fisheye_cli
-
-std::vector<SeriesFitMatch> panorama::fisheye_cli::match_opencv_sift_with_cycles(std::span<const RgbImage> images) {
-    return sift_claims(images,true);
-}
-
 enum class OverlapRanking { full_ring, nearby, recover_unsupported_ring };
 
-static std::vector<SeriesFitMatch> match_dual_overlap(std::span<const RgbImage> images,OverlapRanking ranking) {
+std::vector<SeriesFitMatch> match_dual_overlap(std::span<const RgbImage> images,OverlapRanking ranking,std::ostream &log) {
     require(images.size()==2,"Projected overlap requires one simultaneous pair of fisheye views");
     // Use the opposing optical axes as a search seed. Nothing from this
     // projection is used as calibration or accepted source coverage.
@@ -480,79 +436,18 @@ static std::vector<SeriesFitMatch> match_dual_overlap(std::span<const RgbImage> 
         return review_fisheye_rotations(frames,claims).training_graph_connected;
     };
     if (train_supported(primary)) {
-        std::cout<<"Dual overlap: full ring has training support\n";
+        log<<"Dual overlap: full ring has training support\n";
         return primary;
     }
     auto recovered=nearby();
     if (train_supported(recovered)) {
-        std::cout<<"Dual overlap: angular neighbourhood recovered training support\n";
+        log<<"Dual overlap: angular neighbourhood recovered training support\n";
         return recovered;
     }
-    std::cout<<"Dual overlap: angular neighbourhood did not recover training support\n";
+    log<<"Dual overlap: angular neighbourhood did not recover training support\n";
     return primary;
 }
 
-std::vector<SeriesFitMatch> panorama::fisheye_cli::match_opencv_sift_dual_overlap(std::span<const RgbImage> images) {
-    return match_dual_overlap(images,OverlapRanking::full_ring);
-}
-
-std::vector<SeriesFitMatch> panorama::fisheye_cli::match_opencv_sift_dual_neighbourhood(std::span<const RgbImage> images) {
-    return match_dual_overlap(images,OverlapRanking::nearby);
-}
-
-std::vector<SeriesFitMatch> panorama::fisheye_cli::match_opencv_sift_dual_recovery(std::span<const RgbImage> images) {
-    return match_dual_overlap(images,OverlapRanking::recover_unsupported_ring);
-}
-
-void verify_local_features() {
-    using namespace panorama::vendor::opencv_features;
-    const cv::Mat training=(cv::Mat_<float>(4,2)<<0,0,0,0,1,0,-1,0);
-    const cv::Mat queries=(cv::Mat_<float>(2,2)<<0,0,1,0);
-    const auto neighbours=two_neighbours(queries,training);
-    require(neighbours.size()==2 && neighbours[0][0].index==0 && neighbours[0][1].index==1 &&
-                neighbours[1][0].index==2 && neighbours[1][1].index==0 && neighbours[1][1].distance==1,
-            "Local L2 matching did not retain the original order of equal distances");
-    const Features west{{{1,100},{20,100}},(cv::Mat_<float>(2,1)<<0,100)};
-    const Features east{{{1024,100},{2046,100},{2030,100}},(cv::Mat_<float>(3,1)<<0,4,20)};
-    require(match_in_circular_neighbourhood(west,east,2048,64)==std::vector<std::pair<int,int>>{{0,1}},
-            "Circular SIFT ranking accepted a distant distractor or lost a match across the wrap");
-    cv::Mat gray(144,144,CV_8UC1);
-    for (int y=0;y<gray.rows;++y)
-        for (int x=0;x<gray.cols;++x)
-            gray.at<std::uint8_t>(y,x)=std::uint8_t(18+(17*x+53*y+3*x*y)%220);
-    std::vector<cv::KeyPoint> points;
-    cv::Mat descriptors;
-    detect_sift(gray,{},128,points,descriptors);
-    require(!points.empty() && descriptors.rows==int(points.size()) && descriptors.cols==128 &&
-                descriptors.type()==CV_32F,"Local SIFT did not emit matching keypoint and descriptor rows");
-    cv::Mat components(5,5,CV_8UC1,cv::Scalar(0));
-    components.at<std::uint8_t>(0,0)=components.at<std::uint8_t>(1,1)=255;
-    components.at<std::uint8_t>(2,2)=components.at<std::uint8_t>(0,4)=255;
-    fill_equal_region_8(components,{0,0},128);
-    require(components.at<std::uint8_t>(0,0)==128 && components.at<std::uint8_t>(2,2)==128 &&
-                components.at<std::uint8_t>(0,4)==255 && components.at<std::uint8_t>(1,2)==0,
-            "Local flood fill did not preserve eight-neighbour connectivity");
-    cv::Mat mask(5,5,CV_8UC1,cv::Scalar(255));
-    mask.at<std::uint8_t>(0,0)=mask.at<std::uint8_t>(4,4)=0;
-    const auto distance=precise_mask_distance(mask);
-    require(distance.at<float>(0,0)==0 && distance.at<float>(4,4)==0 &&
-                distance.at<float>(2,2)==std::sqrt(8.f) &&
-                distance.at<float>(1,3)==std::sqrt(10.f),
-            "Local exact transform did not compute Euclidean mask distances");
-}
-void append_distinct(std::vector<PointPair> &matches,PointPair incoming) {
-    constexpr double alias_radius = 3;
-    const auto same = [&](const PointPair &old) {
-        return std::hypot(old.left.x-incoming.left.x,old.left.y-incoming.left.y) <= alias_radius &&
-               std::hypot(old.right.x-incoming.right.x,old.right.y-incoming.right.y) <= alias_radius;
-    };
-    if (!std::ranges::any_of(matches,same))
-        matches.push_back(incoming);
-}
-
-struct RingPlane {
-    Direction3d centre,normal;
-};
 std::optional<RingPlane> fit_ring_plane(std::span<const Direction3d> axes) {
     Direction3d mean{0,0,0};
     for (const auto &a : axes)
@@ -629,7 +524,7 @@ std::optional<Direction3d> estimate_ground_direction(std::span<const std::option
 
 std::optional<panorama::fisheye_cli::RingOrientationEstimate> measure_ring_orientation(
         const fs::path &aperture_dir,const Table &records,const FisheyeOriginalRig &rig,
-        std::span<char *> originals,int side=512,int half_field_degrees=33,bool use_exposure_witness=false) {
+        std::span<const fs::path> originals,int side=512,int half_field_degrees=33,bool use_exposure_witness=false) {
     const auto reference=aperture_dir/"device-aperture-reference.txt";
     if (records.size()!=rig.poses.size() || rig.lens!=FisheyeProjection::equisolid)
         return {};
@@ -643,8 +538,7 @@ std::optional<panorama::fisheye_cli::RingOrientationEstimate> measure_ring_orien
                                                          : std::nullopt;
     std::vector<std::optional<std::size_t>> rectangles(records.size());
     if (!calibration) {
-        const std::vector<fs::path> paths(originals.begin(),originals.end());
-        if (!is_single_pro2_capture(paths))
+        if (!is_single_pro2_capture(originals))
             return {};
         if (const auto path=aperture_dir/"rectangular-apertures.csv";fs::is_regular_file(path))
             for (const auto &row:csv(path,5)) {
@@ -835,19 +729,6 @@ std::optional<panorama::fisheye_cli::RingOrientationEstimate> measure_ring_orien
     return {};
 }
 
-void verify_ring_with_polar_views() {
-    std::vector<Direction3d> axes;
-    for (const double angle : {0.,.8,1.9,3.,4.2,5.3})
-        axes.push_back({std::sin(angle),0,std::cos(angle)});
-    axes.insert(axes.end(),{{0,-1,0},{0,1,0},{0,1,0}});
-    for (int order = 0; order < 2; ++order) {
-        const auto ring = estimate_ring_plane(axes);
-        require(ring && std::abs(ring->normal.y) > 1-1e-8,
-                "Ceiling and floor views rotated the estimated horizontal ring out of its plane");
-        std::ranges::reverse(axes);
-    }
-}
-
 double orientation(Point2d a,Point2d b,Point2d p) {
     return (b.x-a.x)*(p.y-a.y)-(b.y-a.y)*(p.x-a.x);
 }
@@ -890,7 +771,7 @@ void write_floor_plane_map(const fs::path &path,const FisheyePlaneMap &plane) {
     finish(matrices);
 }
 
-void write_spherical_floor_patch(const fs::path &out,const fs::path &base,std::size_t attached,
+bool write_spherical_floor_patch(const fs::path &out,const fs::path &base,std::size_t attached,
         std::span<const FisheyeImageGrid> grids,const FisheyeOriginalRig &rig,const FisheyePlaneMap &plane,
         const Homography &chart,const RgbImage &original,const std::array<double,256> &table,
         std::span<const Point2d> hull,Point2d nadir,double enclosing_radius,
@@ -1047,7 +928,7 @@ void write_spherical_floor_patch(const fs::path &out,const fs::path &base,std::s
     summary<<",\"panorama_permitted\":false}\n";
     finish(summary);
     if (!patch.replaced_centres)
-        return;
+        return false;
     if (applied_gain) {
         const auto &fit=*applied_gain;
         std::ofstream ledger(out/"spherical-floor-gain.csv");
@@ -1078,18 +959,19 @@ void write_spherical_floor_patch(const fs::path &out,const fs::path &base,std::s
            << g.original.width << ',' << g.original.height << ',' << g.working.width << ',' << g.working.height
            << ',' << rgb8_fingerprint(original,maximum_resampling_source_pixels) << '\n';
     finish(source);
+    return fs::exists(out/"spherical-floor-patch.png");
 }
 
-#include "fisheye_ground_lines.inc"
-#include "fisheye_ground_gap.inc"
+#include "ground/fisheye_ground_lines.inc"
+#include "ground/fisheye_ground_gap.inc"
 
-void review_ground_originals(const fs::path &out,std::size_t attached,const Table &records,
+GroundCandidate review_ground_originals(const fs::path &out,std::size_t attached,const Table &records,
                              const FisheyeOriginalRig &rig,std::span<const SeriesFrame> frames,
                              std::span<const std::optional<FisheyeAcquiredAperture>> apertures,
-                             std::span<char *> paths,std::vector<FisheyePlaneClaim> claims,
+                             std::span<const fs::path> paths,std::vector<FisheyePlaneClaim> claims,
                              const Homography &chart_basis,const std::optional<fs::path> &base_seams,
                              bool compare_references,bool line_audit,bool gap_audit,
-                             std::optional<FloorPreviewGuide> *preview_guide) {
+                             bool request_preview_guide) {
     using namespace panorama::detail::native_fisheye;
     const auto read = [&](std::size_t frame) {
         auto image = read_rgb8(paths[frame],maximum_resampling_source_pixels);
@@ -1162,7 +1044,7 @@ void review_ground_originals(const fs::path &out,std::size_t attached,const Tabl
     if (!working.plane) {
         report << "{\"status\":\"floor_reference_insufficient\",\"panorama_permitted\":false}\n";
         finish(report);
-        return;
+        return {};
     }
     const auto colours = linear_table();
     std::vector<PointPair> endpoints;
@@ -1949,14 +1831,15 @@ void review_ground_originals(const fs::path &out,std::size_t attached,const Tabl
            << ",\"nadir_maximum_refit_shift_px\":" << nadir_shift
            << ",\"floor_composited\":false,\"panorama_permitted\":false}\n";
     finish(report);
+    GroundCandidate result;
     if (base_seams && !gap_audit) {
         const auto hull = support_hull(supported);
         const bool can_check_aperture=certified_attachment ||
             locate_fisheye_floor_gap(read_rgb8(*base_seams/"seam-source-map.png"),chart_basis).has_value();
         if (can_check_aperture && nadir && enclosing_radius > 0 && hull.size() >= 3 && nadir_refits >= 2 &&
             nadir_refits == requested_refits && nadir_shift <= patch.maximum_p95_drift) {
-            write_spherical_floor_patch(out,*base_seams,attached,grids,rig,refined.map,chart_basis,
-                                        original,colours,hull,*nadir,enclosing_radius,read,coordinate);
+            result.patch_written=write_spherical_floor_patch(out,*base_seams,attached,grids,rig,refined.map,
+                chart_basis,original,colours,hull,*nadir,enclosing_radius,read,coordinate);
         } else {
             std::ofstream refused(out/"spherical-floor-patch.json");
             refused << "{\"status\":\"floor_patch_geometry_not_supported\",\"floor_composited\":false,"
@@ -1964,7 +1847,7 @@ void review_ground_originals(const fs::path &out,std::size_t attached,const Tabl
             finish(refused);
         }
     }
-    if (preview_guide && base_seams && !fs::exists(out/"spherical-floor-patch.png")) {
+    if (request_preview_guide && base_seams && !result.patch_written) {
         const auto ownership=read_rgb8(*base_seams/"seam-source-map.png");
         const auto w=ownership.width,h=ownership.height;
         bool complete=true;
@@ -2004,7 +1887,7 @@ void review_ground_originals(const fs::path &out,std::size_t attached,const Tabl
                     guide.rgba[4*p+channel]=encode(rgb[channel]);
                 guide.rgba[4*p+3]=255;
             }
-            *preview_guide=std::move(guide);
+            result.preview_guide=std::move(guide);
         }
     }
     for (std::size_t p = 0; p < preview_area; ++p) {
@@ -2032,13 +1915,14 @@ void review_ground_originals(const fs::path &out,std::size_t attached,const Tabl
     }
     sheet.text(left,top+preview_side+13,"GREEN PASSED ORIGINAL-PHOTO CHECK / CANDIDATE PROJECTION",1);
     sheet.save(out/"native-floor-comparison.png");
+    return result;
 }
 
-int review_ground_charts(const fs::path &run,const fs::path &out,std::size_t attached,
-                         const Table &records,const FisheyeOriginalRig &rig,std::span<char *> paths,bool native,
+GroundCandidate review_ground_charts(const fs::path &run,const fs::path &out,std::size_t attached,
+                         const Table &records,const FisheyeOriginalRig &rig,std::span<const fs::path> paths,bool native,
                          const std::optional<fs::path> &base_seams,bool compare_references,bool line_audit,
-                         bool gap_audit=false,bool external_attachment=false,
-                         std::optional<FloorPreviewGuide> *preview_guide=nullptr) {
+                         bool gap_audit,bool external_attachment,
+                         bool request_preview_guide) {
     require(paths.size() == records.size() && attached < records.size() && !rig.poses[attached],
             "Ground chart requires all original frames and an unlocated attachment");
     const auto circles = csv(run/"aperture/circles.csv",13);
@@ -2233,10 +2117,10 @@ int review_ground_charts(const fs::path &run,const fs::path &out,std::size_t att
             << ",\"plane_accepted\":false,\"panorama_permitted\":false}\n";
     finish(pairs);
     finish(verdict);
-    if (native)
-        review_ground_originals(out,attached,records,rig,frames,apertures,paths,std::move(claims),chart_basis,base_seams,
-                               compare_references,line_audit,gap_audit,preview_guide);
-    return 0;
+    if (!native)
+        return {};
+    return review_ground_originals(out,attached,records,rig,frames,apertures,paths,std::move(claims),chart_basis,
+                                   base_seams,compare_references,line_audit,gap_audit,request_preview_guide);
 }
 
 std::size_t append_isolated_ground_source(const fs::path &run,Table &retained) {
@@ -2269,11 +2153,10 @@ std::size_t append_isolated_ground_source(const fs::path &run,Table &retained) {
     return isolated;
 }
 
-int review_ground_attachments(const fs::path &run,const fs::path &out,const Table &records,
+FloorSelection review_ground_attachments(const fs::path &run,const fs::path &out,const Table &records,
                               const FisheyeOriginalRig &rig,const fs::path &base_seams,
-                              std::span<char *> paths,std::optional<std::size_t> isolated,
-                              panorama::fisheye_cli::FloorSelection *result,bool request_preview_guide,
-                              bool measure_orientation) {
+                              std::span<const fs::path> paths,std::optional<std::size_t> isolated,
+                              bool request_preview_guide,bool measure_orientation,std::ostream &output) {
     require(paths.size()==records.size(),"Automatic floor selection requires the complete frozen image set");
     using ImageKey=std::tuple<std::size_t,std::size_t,std::uint64_t>;
     std::map<ImageKey,std::size_t> slots;
@@ -2283,12 +2166,12 @@ int review_ground_attachments(const fs::path &run,const fs::path &out,const Tabl
                 slots.emplace(ImageKey{index(r[1]),index(r[2]),std::stoull(r[5])},i).second,
                 "Automatic floor selection requires unique frozen originals");
     }
-    std::vector<char *> ordered(records.size());
-    for (auto path:paths) {
+    std::vector<fs::path> ordered(records.size());
+    for (const auto &path:paths) {
         const auto image=read_rgb8(path,maximum_resampling_source_pixels);
         const auto key=ImageKey{image.width,image.height,rgb8_fingerprint(image,maximum_resampling_source_pixels)};
         const auto found=slots.find(key);
-        require(found!=slots.end() && !ordered[found->second],"Original image is unexpected or supplied twice");
+        require(found!=slots.end() && ordered[found->second].empty(),"Original image is unexpected or supplied twice");
         ordered[found->second]=path;
     }
     auto orientation=measure_orientation
@@ -2320,11 +2203,8 @@ int review_ground_attachments(const fs::path &run,const fs::path &out,const Tabl
             id=i+1==records.size() ? *isolated : i+(i>=*isolated);
         const auto candidate=out/("frame-"+std::to_string(id));
         fs::create_directory(candidate);
-        std::optional<FloorPreviewGuide> candidate_guide;
-        const auto status=review_ground_charts(run,candidate,i,records,rig,ordered,true,base_seams,false,false,
-                                               false,isolated.has_value(),
-                                               request_preview_guide && preview_guides<2 ? &candidate_guide : nullptr);
-        require(status==0,"Automatic floor candidate did not finish its native checks");
+        auto [patch_written,candidate_guide]=review_ground_charts(run,candidate,i,records,rig,ordered,true,
+            base_seams,false,false,false,isolated.has_value(),request_preview_guide && preview_guides<2);
         if (candidate_guide) {
             ++preview_guides;
             if (preview_guides==1) {
@@ -2334,10 +2214,10 @@ int review_ground_attachments(const fs::path &run,const fs::path &out,const Tabl
                 guide.reset();
             }
         }
-        if (fs::exists(candidate/"spherical-floor-patch.png"))
+        if (patch_written)
             passed.push_back(id);
     }
-    std::ofstream report(out/"auto-floor.json");
+    std::ostringstream report;
     report<<"{\"status\":\""<<(attempts==0 ? "no_unlocated_frame" : passed.empty() ? "floor_not_supported" :
                                  passed.size()==1 ? "floor_selected" : "multiple_verified_floor_candidates")
           <<"\",\"attempts\":"<<attempts<<",\"proven_candidates\":"<<passed.size()<<",\"selected_frame\":";
@@ -2368,64 +2248,20 @@ int review_ground_attachments(const fs::path &run,const fs::path &out,const Tabl
             report<<"{\"status\":\"unverified_polar_depth_order\"}";
     }
     report<<",\"panorama_permitted\":false}\n";
-    finish(report);
-    if (result)
-        *result = {attempts,passed.size(),passed.size()==1 ? std::optional(passed.front()) : std::nullopt,
-                   estimate_ground_direction(rig.poses),passed.empty() ? std::move(guide) : std::nullopt,orientation};
-    return 0;
+    const auto json=report.str();
+    output.write(json.data(),std::streamsize(json.size()));
+    require(bool(report) && bool(output),"Cannot save native probe evidence");
+    return {attempts,passed.size(),passed.size()==1 ? std::optional(passed.front()) : std::nullopt,
+            estimate_ground_direction(rig.poses),passed.empty() ? std::move(guide) : std::nullopt,orientation};
 }
 
-int panorama::fisheye_cli::ground(int argc,char **argv,FloorSelection *result,bool request_preview_guide,
-                                  const fs::path *chosen_rig) try {
-    const auto mode = argc >= 2 ? std::string_view(argv[1]) : std::string_view{};
-    if (argc == 2 && mode == "--verify-acquired-ground-taps") {
-        verify_acquired_ground_taps();
-        return 0;
-    }
-    if (argc == 2 && mode == "--verify-ring-with-poles") {
-        verify_ring_with_polar_views();
-        return 0;
-    }
-    if (argc == 2 && mode == "--verify-ground-lines") {
-        verify_ground_line_profiles();
-        verify_ground_line_warp_model();
-        verify_floor_gap_matching();
-        return 0;
-    }
-    if (argc == 2 && mode == "--verify-local-features") {
-        verify_local_features();
-        return 0;
-    }
-    const bool gap_audit = argc >= 8 && mode == "--ground-gap-controls";
-    const bool patch = argc >= 8 && (mode == "--ground-patch" || gap_audit);
-    const bool measure_orientation=mode=="--ground-auto-patch-orientation";
-    const bool auto_patch = argc >= 7 && (mode == "--ground-auto-patch" || measure_orientation);
-    const bool compare_references = mode == "--ground-references";
-    const bool line_audit = mode == "--ground-lines";
-    const bool ground = patch || auto_patch || (argc >= 7 &&
-        (mode == "--ground" || mode == "--ground-native" || compare_references || line_audit));
-    require(argc == 4 || ground,
-            "Use --ground[-native|-patch|-references|-lines] FISHEYE_RUN OUTPUT_DIR ATTACHED_FRAME "
-            "[BASE_SEAMS for patch] ORIGINALS. For --ground-gap-controls pass the same arguments as --ground-patch. "
-            "For automatic selection, use --ground-auto-patch FISHEYE_RUN OUTPUT_DIR BASE_SEAMS|--auto-seams ORIGINALS");
-    const fs::path run(argv[ground ? 2 : 1]),images(ground ? "" : argv[2]),out(argv[3]);
+void prepare_output(const fs::path &out) {
     require(!fs::exists(out) || (fs::is_directory(out) && fs::is_empty(out)),
             "Comparison output must be new or empty");
     fs::create_directories(out);
-    const auto retained_seams=run/"retained/aperture/seams";
-    fs::path floor_seams;
-    bool isolated_floor=false;
-    if (auto_patch) {
-        const bool have_retained=fs::is_directory(retained_seams);
-        floor_seams=argv[4];
-        if (floor_seams=="--auto-seams")
-            floor_seams=have_retained ? retained_seams : run/"aperture/seams";
-        require(fs::is_directory(floor_seams),"No frozen seam output for automatic floor selection");
-        isolated_floor=have_retained && fs::equivalent(retained_seams,floor_seams);
-    }
-    const auto reference_run=isolated_floor ? run/"retained" : run;
-    const auto rig=ground ? selected_rig(reference_run, chosen_rig) :
-        fs::exists(reference_run/"refit/poses.csv") ? reference_run/"refit" : reference_run;
+}
+
+FrozenGroundRig read_ground_rig(const fs::path &rig,bool prepared_charts) {
     auto records=csv(rig/"sources.csv",6);
     require(records.size() >= 2 && records.size() <= maximum_spherical_sources,"Wrong frozen rig size");
     require(fs::file_size(rig/"metrics.json") < 4096,"Oversize frozen optics summary");
@@ -2448,156 +2284,61 @@ int panorama::fisheye_cli::ground(int argc,char **argv,FloorSelection *result,bo
         for(int k=0;k<9;++k) m[k]=number(r[k+1]);
         pose.at(index(r[0]))=m;
     }
-    if (ground) {
+    FisheyeOriginalRig geometry{lens,focal,bend,std::move(pose),{},outer};
+    if (!prepared_charts) {
         const std::regex shift(R"re("optical_shift_x_per_short_side":([-+0-9.eE]+),"optical_shift_y_per_short_side":([-+0-9.eE]+))re");
-        const auto centre = std::regex_search(line,fields,shift) ? Point2d{number(fields[1]),number(fields[2])} : Point2d{};
-        std::optional<std::size_t> isolated;
-        if (isolated_floor) {
-            isolated=append_isolated_ground_source(run,records);
-            pose.emplace_back();
-        }
-        const FisheyeOriginalRig geometry{lens,focal,bend,pose,centre,outer,read_radial_profile(line)};
-        if (auto_patch)
-            return review_ground_attachments(reference_run,out,records,geometry,floor_seams,
-                                             std::span(argv+5,std::size_t(argc-5)),isolated,result,
-                                             request_preview_guide,measure_orientation);
-        const auto originals = patch ? 6 : 5;
-        const auto base_seams = patch ? std::optional(fs::path(argv[5])) : std::nullopt;
-        return review_ground_charts(run,out,index(argv[4]),records,geometry,
-                                    std::span(argv+originals,std::size_t(argc-originals)),mode != "--ground",base_seams,
-                                    compare_references,line_audit,gap_audit);
+        geometry.centre_shift_per_short_side = std::regex_search(line,fields,shift) ? Point2d{number(fields[1]),number(fields[2])} : Point2d{};
+        geometry.radial_profile=read_radial_profile(line);
     }
-    std::vector<std::optional<FisheyePlaneMap>> planes(records.size());
-    for (std::size_t i = 0; i < records.size(); ++i) {
-        if (pose[i])
-            continue;
-        const auto folder = run/("plane-F"+std::to_string(i));
-        const auto file = fs::exists(folder/"native-refit-map.csv") ? folder/"native-refit-map.csv" : folder/"plane-map.csv";
-        if (!fs::exists(file))
-            continue;
-        const auto data = csv(file,10);
-        require(data.size() == 3,"Wrong frozen plane map");
-        FisheyePlaneMap plane;
-        for (std::size_t k = 0; k < 9; ++k) {
-            plane.source_to_world[k] = number(data[0][k+1]);
-            plane.world_to_source[k] = number(data[1][k+1]);
-        }
-        plane.source_axis = {number(data[2][1]),number(data[2][2]),number(data[2][3])};
-        plane.world_axis = {number(data[2][4]),number(data[2][5]),number(data[2][6])};
-        planes[i] = plane;
+    return {std::move(records),std::move(geometry)};
+}
+
+} // namespace panorama::fisheye_cli::ground_detail
+
+namespace panorama::fisheye_cli {
+using namespace ground_detail;
+
+std::vector<SeriesFitMatch> match_opencv_sift(std::span<const RgbImage> images) {
+    return sift_claims(images,false);
+}
+
+std::vector<SeriesFitMatch> match_opencv_sift_spatial(std::span<const RgbImage> images) {
+    return sift_claims(images,false,true);
+}
+
+std::vector<SeriesFitMatch> match_opencv_sift_with_cycles(std::span<const RgbImage> images) {
+    return sift_claims(images,true);
+}
+
+std::vector<SeriesFitMatch> match_opencv_sift_dual_overlap(std::span<const RgbImage> images) {
+    return match_dual_overlap(images,OverlapRanking::full_ring,std::cout);
+}
+
+std::vector<SeriesFitMatch> match_opencv_sift_dual_neighbourhood(std::span<const RgbImage> images) {
+    return match_dual_overlap(images,OverlapRanking::nearby,std::cout);
+}
+
+std::vector<SeriesFitMatch> match_opencv_sift_dual_recovery(std::span<const RgbImage> images) {
+    return match_dual_overlap(images,OverlapRanking::recover_unsupported_ring,std::cout);
+}
+
+FloorSelection select_floor(const FloorRequest &request,std::ostream &report) {
+    const auto &run=request.run;
+    prepare_output(request.output);
+    const auto retained_seams=run/"retained/aperture/seams";
+    const bool have_retained=fs::is_directory(retained_seams);
+    const auto floor_seams=request.base_seams.value_or(have_retained ? retained_seams : run/"aperture/seams");
+    require(fs::is_directory(floor_seams),"No frozen seam output for automatic floor selection");
+    const bool isolated_floor=have_retained && fs::equivalent(retained_seams,floor_seams);
+    const auto reference_run=isolated_floor ? run/"retained" : run;
+    const auto rig=selected_rig(reference_run,request.chosen_rig ? &*request.chosen_rig : nullptr);
+    auto [records,geometry]=read_ground_rig(rig);
+    std::optional<std::size_t> isolated;
+    if (isolated_floor) {
+        isolated=append_isolated_ground_source(run,records);
+        geometry.poses.emplace_back();
     }
-    std::vector<SampledFrame> inputs;
-    std::vector<SeriesFrame> frames;
-    std::vector<std::uint64_t> work_fingerprints;
-    cv::setNumThreads(4);
-    for(std::size_t i=0;i<records.size();++i){
-        auto rgb=read_rgb8(images/("F"+std::to_string(i)+".png"));
-        require(rgb.width==index(records[i][3]) && rgb.height==index(records[i][4]),"Wrong prepared grid");
-        cv::Mat gray;
-        cv::cvtColor(cv::Mat(int(rgb.height),int(rgb.width),CV_8UC3,rgb.pixels.data()),gray,cv::COLOR_RGB2GRAY);
-        frames.push_back({rgb.width,rgb.height});
-        work_fingerprints.push_back(rgb8_fingerprint(rgb));
-        inputs.push_back({gray,support(gray),FisheyeSensor({rgb.width,rgb.height},focal*std::min(rgb.width,rgb.height),
-                                                         lens,bend,{},outer)});
-    }
-    const auto project=[&](std::size_t a,std::size_t b,Point2d p)->std::optional<Point2d>{
-        const auto u=inputs[a].lens.direction(p);
-        if(!u) return {};
-        if (!pose[a] && !pose[b])
-            return {};
-        const auto d=pose[a] ? std::optional(transform(*pose[a],*u))
-                              : planes[a] ? planes[a]->direction(*u) : std::nullopt;
-        if(!d) return {};
-        const auto q=pose[b] ? std::optional(transform(*pose[b],*d,true))
-                              : planes[b] ? planes[b]->source(*d) : std::nullopt;
-        return q ? inputs[b].lens.coordinate(*q) : std::nullopt;
-    };
-    std::ofstream stats(out/"pairs.csv"),rows(out/"matches.csv"),united(out/"union.csv"),fresh(out/"refitted-graphs.csv");
-    stats << "chart,first,second,keys_first,keys_second,mutual,projectable,within_2_5px,distinct_within_2_5px\n";
-    rows << std::setprecision(17) << "chart,first,second,ax,ay,bx,by,error_px\n";
-    std::vector<std::vector<PointPair>> verified(records.size()*records.size());
-    std::vector<std::vector<PointPair>> proposals(records.size()*records.size());
-    std::array<std::vector<SeriesFitMatch>,2> per_chart;
-    united << "first,second,distinct_within_2_5px\n";
-    for(bool stereo:{false,true}){
-        const std::string_view name=stereo?"stereo":"fisheye";
-        std::vector<Features> all;
-        for(const auto &i:inputs) all.push_back(detect(i,stereo));
-        for(std::size_t a=0;a<all.size();++a) for(std::size_t b=a+1;b<all.size();++b){
-            const auto pairs=match(all[a],all[b]);
-            std::size_t observable=0,pass=0;
-            std::vector<PointPair> distinct;
-            for(const auto &[i,j]:pairs){
-                const auto p=all[a].positions[i],q=all[b].positions[j];
-                per_chart[stereo].push_back({a,b,{p,q},1});
-                append_distinct(proposals[a*records.size()+b],{p,q});
-                const auto v=project(a,b,p),u=project(b,a,q);
-                const auto d=u&&v?std::max(std::hypot(u->x-p.x,u->y-p.y),std::hypot(v->x-q.x,v->y-q.y)):-1;
-                observable+=d>=0;
-                pass+=d>=0 && d<=2.5;
-                if (d >= 0 && d <= 2.5) {
-                    append_distinct(distinct,{p,q});
-                    append_distinct(verified[a*records.size()+b],{p,q});
-                }
-                rows<<name<<','<<a<<','<<b<<','<<p.x<<','<<p.y<<','<<q.x<<','<<q.y<<','<<d<<'\n';
-            }
-            stats << name << ',' << a << ',' << b << ',' << all[a].positions.size() << ','
-                  << all[b].positions.size() << ',' << pairs.size() << ',' << observable << ',' << pass
-                  << ',' << distinct.size() << '\n';
-        }
-    }
-    std::vector<SeriesFitMatch> merged;
-    for (std::size_t a = 0; a < records.size(); ++a)
-        for (std::size_t b = a+1; b < records.size(); ++b) {
-            united << a << ',' << b << ',' << verified[a*records.size()+b].size() << '\n';
-            for (const auto &p : proposals[a*records.size()+b])
-                merged.push_back({a,b,p,1});
-        }
-    fresh << "chart,claims,located_frames,source,target,training,working_holdout,working_holdout_inliers,supported\n";
-    const auto fit = [&](std::string_view name,std::span<const SeriesFitMatch> candidates) {
-        // Fitting receives every mutual proposal. Frozen-rig scores above
-        // never filter or weight the inputs to this separate experiment.
-        const auto result = review_fisheye_rotations(frames,candidates);
-        const auto located = std::ranges::count_if(result.optical_to_reference,[](const auto &p){return p.has_value();});
-        for (const auto &p : result.pairs)
-            fresh << name << ',' << candidates.size() << ',' << located << ',' << p.first << ',' << p.second << ','
-                  << p.training << ',' << p.held_out << ',' << p.global_holdout_inliers << ','
-                  << p.global_holdout_supported << '\n';
-    };
-    fit("fisheye",per_chart[0]);
-    fit("stereo",per_chart[1]);
-    fit("union",merged);
-    std::vector<SeriesFitMatch> existing;
-    std::vector<std::vector<PointPair>> extra(records.size()*records.size());
-    for (const auto &r : csv(rig/"claims.csv",10)) {
-        const auto a = index(r[1]),b = index(r[2]);
-        require(a < b && b < records.size(),"Archived descriptor claim has invalid frames");
-        const PointPair p{{number(r[3]),number(r[4])},{number(r[5]),number(r[6])}};
-        existing.push_back({a,b,p,1});
-        extra[a*records.size()+b].push_back(p);
-    }
-    fit("existing",existing);
-    auto augmented = existing;
-    for (const auto &c : merged) {
-        auto &pair = extra[c.source*records.size()+c.target];
-        const auto previous = pair.size();
-        append_distinct(pair,c.points);
-        if (pair.size() > previous)
-            augmented.push_back(c);
-    }
-    fit("existing_plus_opencv",augmented);
-    std::ofstream seeds(out/"native-anchor-seeds.txt");
-    seeds << std::setprecision(17) << "PANO_FISHEYE_ANCHOR_SEEDS_V1 " << frames.size()
-          << ' ' << merged.size() << '\n';
-    for (std::size_t i = 0; i < frames.size(); ++i)
-        seeds << frames[i].width << ' ' << frames[i].height << ' ' << work_fingerprints[i] << '\n';
-    for (const auto &c : merged)
-        seeds << c.source << ' ' << c.target << ' ' << c.points.left.x << ' ' << c.points.left.y
-              << ' ' << c.points.right.x << ' ' << c.points.right.y << '\n';
-    finish(stats);
-    finish(rows);
-    finish(united);
-    finish(fresh);
-    finish(seeds);
-    return 0;
-} catch(const std::exception &e){std::cerr<<e.what()<<'\n';return 1;}
+    return review_ground_attachments(reference_run,request.output,records,geometry,floor_seams,request.originals,
+                                     isolated,request.request_preview_guide,request.measure_orientation,report);
+}
+} // namespace panorama::fisheye_cli

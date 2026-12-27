@@ -1,12 +1,5 @@
 // A line profile supplies one normal constraint in the fixed tangent chart.
 // Fit on independent spatial blocks and retain the original projection by default.
-struct GroundLineWarp {
-    Homography warp=identity_homography;
-    std::size_t count=0,rank=0;
-    bool available=false;
-};
-constexpr double ground_line_half=384;
-
 Point2d ground_line_coordinates(Point2d p) {
     return {p.x/ground_line_half-1,p.y/ground_line_half-1};
 }
@@ -288,30 +281,4 @@ GroundLineStudy evaluate_ground_line_models(const fs::path &out,std::span<const 
         }
 
     return result;
-}
-
-void verify_ground_line_warp_model() {
-    constexpr Homography known{1.004,-.003,1.8/384,.003,1.004,-.7/384,0,0,1};
-    std::vector<GroundLineObservation> measurements;
-    for (int y=160;y<=608;y+=64)
-        for (int x=160;x<=608;x+=64)
-            for (const auto n : {Point2d{1,0},Point2d{0,1}}) {
-                const Point2d at{double(x),double(y)};
-                const auto before=ground_line_coordinates(at);
-                const auto after=project(known,before).value();
-                const double offset=384*(n.x*(after.x-before.x)+n.y*(after.y-before.y));
-                measurements.push_back({0,at,n,offset,3.,0,(x+y)%3==0});
-            }
-    const auto config=panorama::detail::native_fisheye::patch_config();
-    const auto fit=fit_ground_line_warp(measurements,4,ground_line_half,{},config);
-    require(fit.available && fit.rank==4,"Two independent line directions failed to locate a plane");
-    for (const auto &m:measurements)
-        require(std::abs(ground_line_native_error(m,fit.warp))<1e-9,"Line warp lost a known point");
-    for (auto &m:measurements)
-        if (m.heldout) m.normal_displacement+=200;
-    require(fit_ground_line_warp(measurements,4,ground_line_half,{},config).warp==fit.warp,
-            "The line model used a spatial control block as training");
-    std::erase_if(measurements,[](const auto &m) {return m.normal.y!=0;});
-    require(!fit_ground_line_warp(measurements,4,ground_line_half,{},config).available,
-            "A single normal direction cannot establish a two-dimensional warp");
 }

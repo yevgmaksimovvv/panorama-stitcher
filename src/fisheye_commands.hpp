@@ -53,6 +53,7 @@ int review(int argc, char **argv, bool require_distinct_originals = false,
 int verify_tool(int argc, char **argv);
 int verify(int argc, char **argv, Verification *result = nullptr, bool measure_dim_rim = false,
            const DisplayTransitionRequest *display = nullptr,FloorContourSources *contour_sources=nullptr);
+int ground_tool(int argc, char **argv);
 int ground(int argc, char **argv, FloorSelection *result = nullptr, bool request_preview_guide = false,
            const std::filesystem::path *chosen_rig = nullptr);
 

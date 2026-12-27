@@ -1835,15 +1835,19 @@ if(PANORAMA_ENABLE_OPENCV_REFERENCE)
         add_test(NAME spherical_composition.factory_gravity COMMAND panorama_factory_gravity_tests)
         list(APPEND panorama_targets panorama_factory_gravity_tests)
     endif()
-    add_library(panorama_fisheye_ground_cli STATIC tests/probe_fisheye_feature_charts.cpp)
-    target_compile_features(panorama_fisheye_ground_cli PUBLIC cxx_std_20)
-    target_link_libraries(panorama_fisheye_ground_cli PRIVATE panorama_codecs panorama_fisheye_selection panorama_fisheye_opencv_exposure
-        panorama_fisheye_local_features opencv_imgproc)
-    target_include_directories(panorama_fisheye_ground_cli PRIVATE src)
-    target_include_directories(panorama_fisheye_ground_cli SYSTEM PRIVATE third_party/stb ${OpenCV_INCLUDE_DIRS})
-    add_executable(panorama_probe_fisheye_feature_charts src/fisheye_command_main.cpp)
-    target_compile_definitions(panorama_probe_fisheye_feature_charts PRIVATE PANORAMA_FISHEYE_COMMAND=ground)
-    target_link_libraries(panorama_probe_fisheye_feature_charts PRIVATE panorama_fisheye_ground_cli)
+    add_library(panorama_fisheye_ground STATIC src/fisheye_ground.cpp)
+    target_compile_features(panorama_fisheye_ground PUBLIC cxx_std_20)
+    target_include_directories(panorama_fisheye_ground PUBLIC src)
+    target_link_libraries(panorama_fisheye_ground PUBLIC panorama_core PRIVATE panorama_codecs panorama_fisheye_selection
+        panorama_fisheye_opencv_exposure panorama_fisheye_local_features opencv_imgproc)
+    target_include_directories(panorama_fisheye_ground SYSTEM PRIVATE third_party/stb ${OpenCV_INCLUDE_DIRS})
+
+    add_library(panorama_fisheye_ground_cli STATIC src/fisheye_ground_cli.cpp)
+    target_link_libraries(panorama_fisheye_ground_cli PRIVATE panorama_fisheye_ground panorama_codecs)
+    add_executable(panorama_probe_fisheye_feature_charts src/fisheye_command_main.cpp src/fisheye_ground_tool.cpp)
+    target_compile_definitions(panorama_probe_fisheye_feature_charts PRIVATE PANORAMA_FISHEYE_COMMAND=ground_tool)
+    target_link_libraries(panorama_probe_fisheye_feature_charts PRIVATE panorama_fisheye_ground_cli
+        panorama_fisheye_ground panorama_codecs panorama_fisheye_local_features opencv_imgproc)
     find_package(OpenSSL QUIET COMPONENTS Crypto)
     add_executable(panorama_fisheye src/fisheye_pipeline.cpp src/fisheye_nadir_view.cpp src/fisheye_factory.cpp
         src/fisheye_factory_orientation.cpp src/fisheye_factory_geometry.cpp src/fisheye_duplicate_audit.cpp
@@ -1852,7 +1856,7 @@ if(PANORAMA_ENABLE_OPENCV_REFERENCE)
         src/fisheye_source_line_horizon.cpp third_party/opencv-seams/seam_pair.cpp)
     target_include_directories(panorama_fisheye PRIVATE third_party/opencv-seams)
     target_link_libraries(panorama_fisheye PRIVATE panorama_fisheye_review_cli panorama_fisheye_verify_cli
-        panorama_fisheye_verification panorama_fisheye_ground_cli panorama_codecs)
+        panorama_fisheye_verification panorama_fisheye_ground_cli panorama_fisheye_ground panorama_codecs)
     target_link_libraries(panorama_fisheye PRIVATE panorama_fisheye_local_features opencv_calib3d opencv_features2d opencv_imgproc)
     if(OpenSSL_FOUND)
         target_sources(panorama_fisheye PRIVATE src/fisheye_mixed_calibration.cpp src/fisheye_mixed_export.cpp
@@ -1863,7 +1867,7 @@ if(PANORAMA_ENABLE_OPENCV_REFERENCE)
     target_include_directories(panorama_fisheye SYSTEM PRIVATE third_party/stb ${OpenCV_INCLUDE_DIRS})
     list(APPEND panorama_targets panorama_fisheye_local_features panorama_fisheye_opencv_exposure
         panorama_fisheye_opencv_blending
-        panorama_fisheye_ground_cli panorama_probe_fisheye_feature_charts panorama_fisheye)
+        panorama_fisheye_ground panorama_fisheye_ground_cli panorama_probe_fisheye_feature_charts panorama_fisheye)
     if(BUILD_TESTING)
         add_test(NAME fisheye_cli.options COMMAND "${CMAKE_COMMAND}"
             "-DCLI=$<TARGET_FILE:panorama_fisheye>" "-DFIXTURE=$<TARGET_FILE:panorama_fisheye_cli_fixture>"
@@ -1871,6 +1875,10 @@ if(PANORAMA_ENABLE_OPENCV_REFERENCE)
         add_test(NAME fisheye_cli.guarded_multiband COMMAND "${CMAKE_COMMAND}"
             "-DCLI=$<TARGET_FILE:panorama_fisheye>" "-DFIXTURE=$<TARGET_FILE:panorama_fisheye_cli_fixture>"
             "-DHAVE_MIXED=${OpenSSL_FOUND}" -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/test_guarded_multiband.cmake")
+        add_executable(panorama_fisheye_ground_tests tests/test_fisheye_ground.cpp)
+        target_link_libraries(panorama_fisheye_ground_tests PRIVATE panorama_fisheye_ground panorama_codecs)
+        list(APPEND panorama_targets panorama_fisheye_ground_tests)
+        add_test(NAME fisheye_ground.selection COMMAND panorama_fisheye_ground_tests)
         add_test(NAME fisheye_ground.ring_with_poles COMMAND panorama_probe_fisheye_feature_charts --verify-ring-with-poles)
         add_test(NAME fisheye_ground.acquired_taps COMMAND panorama_probe_fisheye_feature_charts --verify-acquired-ground-taps)
         add_test(NAME fisheye_ground.line_profiles COMMAND panorama_probe_fisheye_feature_charts --verify-ground-lines)
