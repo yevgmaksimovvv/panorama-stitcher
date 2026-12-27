@@ -135,8 +135,9 @@ void invalid() {
     p[0].x = harris_pixel_budget + 1;
     rejects([&] { select_adaptive_nonmaxima(p); });
     p = points();
-    p[1] = p[0];
+    p.back() = p.front();
     rejects([&] { select_adaptive_nonmaxima(p); });
+    rejects([] { select_adaptive_nonmaxima(std::vector<Keypoint>{{1, 2, 3}, {1, 2, 4}}); });
     p = points();
     AdaptiveNonmaxConfig c;
     c.maximum_points = 0;
@@ -163,6 +164,29 @@ void extraction() {
     const auto legacy = extract_oriented_features(image, c);
     c.selection = OrientedSelection::adaptive_spatial;
     const auto spatial = extract_oriented_features(image, c);
+    // Rank every local maximum by an independent all-pairs radius. Stable
+    // sorting keeps the response and (y,x) tie order of the public NMS.
+    NmsConfig nms;
+    nms.border = static_cast<std::size_t>(std::ceil(std::sqrt(2.) * c.patch_radius)) + 3;
+    nms.relative_threshold = 0;
+    nms.maximum_points = image.pixels().size();
+    const auto all = suppress_nonmaxima(harris_response(image).response, nms);
+    const auto &level = spatial.pyramid.front();
+    require(all.points.size() > c.maximum_detections && level.local_maxima == all.points.size() &&
+                level.candidates == all.candidate_count && level.positive_peak == all.positive_peak &&
+                spatial.detections.size() == c.maximum_detections,
+            "Spatial selection changed NMS counts or applied the point limit too early");
+    std::vector<std::size_t> order(all.points.size());
+    std::iota(order.begin(), order.end(), 0);
+    std::vector<double> radii;
+    for (auto i : order)
+        radii.push_back(radius_reference(all.points, i));
+    std::stable_sort(order.begin(), order.end(), [&](auto i, auto j) { return radii[i] > radii[j]; });
+    for (std::size_t i = 0; i < spatial.detections.size(); ++i) {
+        const auto &d = spatial.detections[i];
+        require(Keypoint{d.level_x, d.level_y, d.response} == all.points[order[i]],
+                "Extracted point differs from the all-pairs spatial ranking");
+    }
     const auto right = [](const auto &f) {
         return std::count_if(f.detections.begin(), f.detections.end(),
                              [](const auto &p) { return p.x > 145; });

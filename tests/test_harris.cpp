@@ -1,4 +1,5 @@
 #include "panorama/harris.hpp"
+#include "local_maxima.hpp"
 #include "reference_harris.hpp"
 #include "step03_cli.hpp"
 
@@ -186,6 +187,18 @@ void oracle_test() {
                     const auto expected =
                         reference::brute_nms(plane(response), {c.radius, c.border, c.maximum_points,
                                                                c.relative_threshold, c.absolute_threshold});
+                    const auto uncapped = detail::collect_local_maxima(response, c);
+                    std::vector<Keypoint> maxima;
+                    for (std::size_t x = 0; x < w; ++x)
+                        for (std::size_t y = 0; y < h; ++y)
+                            if (expected.maxima.pixels[y * w + x])
+                                maxima.push_back({x, y, response.at(x, y)});
+                    require(uncapped.points == maxima && uncapped.local_maximum_count == expected.maximum_count &&
+                                uncapped.candidate_count == expected.candidate_count &&
+                                uncapped.threshold == expected.threshold && uncapped.positive_peak == expected.peak &&
+                                std::ranges::equal(uncapped.candidates.pixels(), expected.candidates.pixels) &&
+                                std::ranges::equal(uncapped.local_maxima.pixels(), expected.maxima.pixels),
+                            "Uncapped NMS differs from the brute-force masks or lost maxima");
                     require(actual.candidate_count == expected.candidate_count &&
                                 actual.local_maximum_count == expected.maximum_count &&
                                 actual.points.size() == expected.points.size(),

@@ -1,4 +1,4 @@
-#include "panorama/harris.hpp"
+#include "local_maxima.hpp"
 #include "panorama/filters.hpp"
 
 #include <algorithm>
@@ -76,7 +76,7 @@ void validate_nms_config(const NmsConfig &c) {
         !std::isfinite(c.absolute_threshold) || c.absolute_threshold < 0)
         throw std::invalid_argument("Invalid NMS radius, border, threshold or point limit");
 }
-NmsResult suppress_nonmaxima(const FloatImage &response, const NmsConfig &c) {
+NmsResult detail::collect_local_maxima(const FloatImage &response, const NmsConfig &c) {
     validate_nms_config(c);
     if (response.pixels().size() > harris_pixel_budget)
         throw std::invalid_argument("NMS input exceeds 8 million pixels");
@@ -129,7 +129,6 @@ NmsResult suppress_nonmaxima(const FloatImage &response, const NmsConfig &c) {
                 horizontal[y * w + x] = queue.front().second;
         }
     }
-    std::vector<Keypoint> maxima;
     for (std::size_t x = c.border; x < xend; ++x) {
         std::deque<Entry> queue;
         auto next = c.border;
@@ -150,11 +149,16 @@ NmsResult suppress_nonmaxima(const FloatImage &response, const NmsConfig &c) {
             const auto index = y * w + x;
             if (!queue.empty() && queue.front().second == index && result.candidates.pixels()[index] > 0) {
                 result.local_maxima.pixels()[index] = 1;
-                maxima.push_back({x, y, response.pixels()[index]});
+                result.points.push_back({x, y, response.pixels()[index]});
             }
         }
     }
-    result.local_maximum_count = maxima.size();
+    result.local_maximum_count = result.points.size();
+    return result;
+}
+NmsResult suppress_nonmaxima(const FloatImage &response, const NmsConfig &c) {
+    auto result = detail::collect_local_maxima(response, c);
+    auto &maxima = result.points;
     std::sort(maxima.begin(), maxima.end(), [](const Keypoint &a, const Keypoint &b) {
         if (a.response != b.response)
             return a.response > b.response;
@@ -162,7 +166,6 @@ NmsResult suppress_nonmaxima(const FloatImage &response, const NmsConfig &c) {
     });
     if (maxima.size() > c.maximum_points)
         maxima.resize(c.maximum_points);
-    result.points = std::move(maxima);
     return result;
 }
 } // namespace panorama
