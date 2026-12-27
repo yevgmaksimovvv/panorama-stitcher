@@ -1,7 +1,9 @@
 #include "panorama/scene_geometry_io.hpp"
 #include "reference_projective_lens.hpp"
+#include <algorithm>
 #include <chrono>
 #include <iostream>
+#include <random>
 using namespace panorama;
 namespace {
 void require(bool v, const char *s) {
@@ -89,6 +91,181 @@ void leakage() {
                     "Held-out rows leaked into the planar fit");
     }
 }
+void local_mesh_writer() {
+    // Two copies of the same texture. Coarse matches are displaced by two
+    // pixels, so the review must check a locally corrected mesh.
+    constexpr unsigned size = 160;
+    RgbImage image{size, size, std::vector<std::uint8_t>(3 * size * size, 128)};
+    std::mt19937 rng(42);
+    for (unsigned y = 14; y < size - 14; ++y)
+        for (unsigned x = 14; x < size - 14; ++x)
+            for (unsigned c = 0; c < 3; ++c)
+                image.pixels[3 * (size * y + x) + c] = std::uint8_t(rng() % 256);
+    std::vector<RgbImage> images{image, image};
+    const std::vector<Homography> poses{identity_homography, {1, 0, 2, 0, 1, 0, 0, 0, 1}};
+    const std::vector<std::vector<Homography>> seeds{poses};
+    const std::vector<NativeGeometryPair> pairs{{0, 1, true}};
+    std::vector<SeriesFitMatch> matches;
+    constexpr double grid[]{12, 31, 51, 70, 89, 108, 128, 147};
+    for (double y : grid)
+        for (double x : grid)
+            matches.push_back({0, 1, {{x, y}, {x - 2, y}}, 1});
+    const auto review = review_scene_geometry(images, seeds, poses, pairs, matches, 0);
+    require(review.local_adopted && review.global_native && review.local_guard && review.local_evidence_fingerprint &&
+                !review.local_guard->points.empty() && review.local_features && !review.local_features->attempts.empty() &&
+                review.supplemental && !review.native.pairs.empty(),
+            "Missing selected local mesh or frozen observations");
+    const auto path = std::filesystem::temp_directory_path() /
+        ("scene-local-" + std::to_string(std::chrono::steady_clock::now().time_since_epoch().count()));
+    auto rejects = [&](const SceneGeometryReview &stale) {
+        try {
+            write_scene_geometry_review(path, images, stale);
+        } catch (const std::invalid_argument &) {
+            return !std::filesystem::exists(path);
+        }
+        return false;
+    };
+    auto stale = review;
+    ++stale.native.observations.front().cell;
+    require(rejects(stale), "Local export trusted a guard bound to different observation cells");
+    stale = review;
+    ++stale.local_guard->points.front().observation;
+    require(rejects(stale), "Local export accepted a changed frozen point with unchanged summary");
+    const auto match = std::ranges::find_if(review.native.observations, &NativeGeometryObservation::match_valid);
+    require(match != review.native.observations.end(), "Missing measured local target");
+    const auto row = match - review.native.observations.begin();
+    stale = review;
+    stale.native.observations[row].matched.x += .125;
+    require(rejects(stale), "Changed local target reached observation export");
+    stale = review;
+    stale.native.observations[row].symmetric_drift += 2.5;
+    require(rejects(stale), "Changed local drift reached diagnostic preview");
+    stale = review;
+    stale.native.original_poses.back()[2] += .01;
+    require(rejects(stale), "Local pose mismatch left a partial export");
+    stale = review;
+    ++stale.global_native->observations.front().cell;
+    require(rejects(stale), "Changed global observation reached local export");
+    stale = review;
+    ++stale.native.pairs.front().matched;
+    require(rejects(stale), "Changed local pair summary reached export");
+    stale = review;
+    stale.local_evidence_fingerprint.reset();
+    require(rejects(stale), "Accepted local mesh without measurement binding");
+    stale = review;
+    stale.local_native = review.native;
+    require(rejects(stale), "Accepted duplicate local mesh audit");
+    stale = review;
+    stale.native = *review.global_native;
+    stale.global_native.reset();
+    stale.local_guard.reset();
+    stale.local_features.reset();
+    stale.local_refinement.reset();
+    stale.local_evidence_fingerprint.reset();
+    stale.local_adopted = stale.image_supported = false;
+    stale.status = "refused_planar_and_local_native_rgb";
+    require(rejects(stale), "Removing all evidence hid an in-budget local review");
+    stale = review;
+    stale.status = "refused_planar_and_local_native_rgb";
+    require(rejects(stale), "Changed local review status reached export");
+    stale = review;
+    ++stale.local_features->attempts.front().row;
+    require(rejects(stale), "Changed local fitting attempt reached export");
+    stale = review;
+    stale.supplemental->attempts.emplace_back();
+    require(rejects(stale), "Added supplemental attempt reached export");
+    write_scene_geometry_review(path, images, review);
+    require(std::filesystem::exists(path / "local-refinement/decision.json"), "Missing local mesh decision");
+    std::filesystem::remove_all(path);
+
+    const std::vector<Homography> aligned_poses(2, identity_homography);
+    const std::vector<std::vector<Homography>> aligned_seeds{aligned_poses};
+    for (auto &match : matches)
+        match.points.right = match.points.left;
+    stale = review_scene_geometry(images, aligned_seeds, aligned_poses, pairs, matches, 0);
+    require(stale.projective && stale.image_supported && !stale.local_refinement &&
+                stale.local_evidence_fingerprint,
+            "Expected bound global support without a local attempt");
+    write_scene_geometry_review(path, images, stale);
+    std::filesystem::remove_all(path);
+    auto dropped = stale;
+    dropped.native.pairs.front().required = false;
+    require(rejects(dropped), "Planar export trusted connectivity after the only required pair was removed");
+    dropped = stale;
+    dropped.local_evidence_fingerprint.reset();
+    require(rejects(dropped), "Global support exported without its measurement binding");
+    dropped = stale;
+    dropped.native.observations.front().matched.x += .125;
+    require(rejects(dropped), "Changed global measurement escaped validation without a local attempt");
+    dropped = stale;
+    dropped.native.sampling_reference_poses.back()[2] += .01;
+    require(rejects(dropped), "Changed global sampling chart escaped validation");
+    stale.status = "supported_local_native_landmarks_not_spherical";
+    require(rejects(stale), "Unattempted local refinement was reported as selected");
+
+    const std::array<NativeGeometryPair, 1> optional_pair{{{0, 1, false}}};
+    const auto isolated = review_scene_geometry(images, aligned_seeds, aligned_poses, optional_pair, matches, 0);
+    require(isolated.projective && !isolated.native.required_graph_connected && !isolated.image_supported &&
+                isolated.local_refinement && !isolated.local_adopted,
+            "An optional pair incorrectly connected the required image graph");
+    write_scene_geometry_review(path, images, isolated);
+    std::filesystem::remove_all(path);
+
+    for (auto &frame : images)
+        std::ranges::fill(frame.pixels, 128);
+    stale = review_scene_geometry(images, aligned_seeds, aligned_poses, pairs, matches, 0);
+    require(stale.local_refinement && !stale.local_refinement->mesh_proposal_available,
+            "Expected a local attempt without a mesh on flat RGB");
+    write_scene_geometry_review(path, images, stale);
+    std::filesystem::remove_all(path);
+    stale.native.source_camera_fingerprints.push_back(1);
+    require(rejects(stale), "Orphan camera fingerprint left partial planar evidence");
+}
+void optional_pair_writer() {
+    // Adjacent crops overlap. Their required pairs already connect the graph,
+    // but the end frames have no common pixels.
+    constexpr unsigned w = 192, h = 144, step = 100, width = w + 2 * step;
+    std::mt19937 rng(8032);
+    std::vector<std::uint8_t> rgb(3 * h * width);
+    for (auto &v : rgb)
+        v = std::uint8_t(rng() & 255);
+    std::vector<RgbImage> images(3, RgbImage{w, h, std::vector<std::uint8_t>(3 * w * h)});
+    std::vector<Homography> poses(3, identity_homography);
+    std::vector<SeriesFitMatch> matches;
+    for (unsigned i = 0; i < 3; ++i) {
+        for (unsigned y = 0; y < h; ++y)
+            std::copy_n(rgb.begin() + 3 * (y * width + i * step), 3 * w, images[i].pixels.begin() + 3 * y * w);
+        poses[i][2] = i * step;
+        if (i)
+            for (double y = 12; y <= 132; y += 20)
+                for (double x = 110; x <= 182; x += 12)
+                    matches.push_back({i - 1, i, {{x, y}, {x - step, y}}, 1});
+    }
+    const std::vector<std::vector<Homography>> seeds{poses};
+    const std::vector<NativeGeometryPair> pairs{{0, 1, true}, {1, 2, true}, {0, 2, false}};
+    auto review = review_scene_geometry(images, seeds, poses, pairs, matches, 0);
+    require(review.projective && !review.local_refinement && review.native.required_graph_connected &&
+                review.native.image_alignment_supported && review.native.pairs.size() == 3,
+            "Optional non-overlap should allow the supported chain");
+    auto &ends = review.native.pairs.back();
+    require(!ends.required && !ends.assessable && !ends.supported, "Expected unmeasurable end frames");
+    const auto path = std::filesystem::temp_directory_path() /
+        ("scene-chain-" + std::to_string(std::chrono::steady_clock::now().time_since_epoch().count()));
+    write_scene_geometry_review(path, images, review);
+    std::filesystem::remove_all(path);
+    for (unsigned flags = 1; flags < 8; ++flags) {
+        ends.required = flags & 4;
+        ends.assessable = flags & 2;
+        ends.supported = flags & 1;
+        bool rejected = false;
+        try {
+            write_scene_geometry_review(path, images, review);
+        } catch (const std::invalid_argument &) {
+            rejected = true;
+        }
+        require(rejected && !std::filesystem::exists(path), "Changed end-pair flags reached planar export");
+    }
+}
 void writer() {
     const auto d = fixture(true);
     auto result = select_scene_geometry(d.frames, d.matches, 2);
@@ -149,9 +326,11 @@ int main(int argc, char **argv) {
             fit(true);
         else if (mode == "leakage")
             leakage();
-        else if (mode == "writer")
+        else if (mode == "writer") {
             writer();
-        else if (mode == "motions")
+            local_mesh_writer();
+            optional_pair_writer();
+        } else if (mode == "motions")
             motions();
         else
             throw std::invalid_argument("Unknown scene case");

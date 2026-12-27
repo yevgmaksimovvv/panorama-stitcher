@@ -1,11 +1,14 @@
 #include "panorama/scene_geometry_io.hpp"
+#include "projective_local_decision.hpp"
 #include "planar_exposure_review.hpp"
+#include "panorama/detail/match_groups.hpp"
 #include "panorama/detail/raster_canvas.hpp"
 #include "panorama/native_cell_index.hpp"
 #include "panorama/mesh_io.hpp"
 #include "panorama/native_image_geometry_io.hpp"
 #include "panorama/rotation_camera_io.hpp"
 #include "panorama/rotation_camera_selection_io.hpp"
+#include <algorithm>
 #include <fstream>
 #include <iomanip>
 #include <stdexcept>
@@ -83,6 +86,45 @@ void write_scene_geometry_selection(const std::filesystem::path &output, const S
     finish(config);
 }
 namespace {
+void validate_primary_audit(const NativeImageGeometryAudit &audit, std::size_t frames) {
+    if (frames < 2 || frames > 15 || audit.pairs.empty())
+        throw std::invalid_argument("Incomplete planar image graph");
+    detail::DisjointSets sets(frames);
+    std::array<std::array<bool, 15>, 15> seen{};
+    auto components = frames;
+    bool pairs_supported = true;
+    for (const auto &pair : audit.pairs) {
+        if (pair.first >= pair.second || pair.second >= frames || seen[pair.first][pair.second])
+            throw std::invalid_argument("Invalid or duplicate planar image pair");
+        seen[pair.first][pair.second] = true;
+        if (pair.required && sets.join(pair.first, pair.second))
+            --components;
+        pairs_supported &= pair.supported || (!pair.required && !pair.assessable);
+    }
+    const bool connected = components == 1;
+    if (audit.required_graph_connected != connected)
+        throw std::invalid_argument("Planar image connectivity differs from required pairs");
+    if (audit.image_alignment_supported != (connected && pairs_supported))
+        throw std::invalid_argument("Primary image support differs from audited pairs");
+    if (audit.configuration != rotation_camera_native_config())
+        throw std::invalid_argument("Planar image measurement policy changed");
+}
+bool same_guard(const NativeRefinementGuard &a, const NativeRefinementGuard &b) {
+    return a.nonregressing == b.nonregressing && a.material_gain == b.material_gain &&
+           a.frozen_targets_nonregressing == b.frozen_targets_nonregressing &&
+           a.newly_exceeded_frozen_points == b.newly_exceeded_frozen_points &&
+           a.missing_eligible == b.missing_eligible && a.missing_matches == b.missing_matches &&
+           a.regressed_pairs == b.regressed_pairs &&
+           std::ranges::equal(a.points, b.points, [](const NativeFrozenPoint &x, const NativeFrozenPoint &y) {
+               return x.observation == y.observation && x.error_before == y.error_before &&
+                      x.error_after == y.error_after;
+           }) &&
+           std::ranges::equal(a.pairs, b.pairs, [](const NativeFrozenPair &x, const NativeFrozenPair &y) {
+               return x.pair == y.pair && x.points == y.points && x.regressed == y.regressed &&
+                      x.median_before == y.median_before && x.median_after == y.median_after &&
+                      x.p95_before == y.p95_before && x.p95_after == y.p95_after;
+           });
+}
 bool same_pool(std::span<const SeriesFitMatch> a, std::span<const SeriesFitMatch> b) {
     if (a.size() != b.size())
         return false;
@@ -286,14 +328,30 @@ void write_scene_geometry_review(const std::filesystem::path &output, std::span<
     for (std::size_t f = 0; f < images.size(); ++f)
         if (base.frames[f].width != images[f].width || base.frames[f].height != images[f].height)
             throw std::invalid_argument("Scene review RGB/frame context differs");
+    const bool has_mesh = r.local_refinement && r.local_refinement->mesh_proposal_available;
+    if (r.global_native.has_value() != r.local_adopted || (r.local_adopted && !has_mesh) ||
+        r.local_native.has_value() != (has_mesh && !r.local_adopted) ||
+        r.local_guard.has_value() != has_mesh || (!has_mesh && r.local_supplemental) ||
+        r.local_features.has_value() != r.local_refinement.has_value() ||
+        (r.local_refinement && !r.projective) ||
+        r.local_evidence_fingerprint.has_value() != r.projective.has_value())
+        throw std::invalid_argument("Local source evidence is incomplete or duplicated");
     std::optional<NativeWindowMeanSupplement> supplemental, local_supplemental;
     if (r.supplemental && !r.projective)
         throw std::invalid_argument("Supplemental image evidence lacks its projective model");
     if (r.projective) {
         const auto &global_native=r.global_native?*r.global_native:r.native;
+        validate_primary_audit(global_native, images.size());
+        if (has_mesh)
+            validate_primary_audit(r.local_adopted ? r.native : *r.local_native, images.size());
+        if (detail::local_evidence_fingerprint(r) != *r.local_evidence_fingerprint)
+            throw std::invalid_argument("Planar scene measurements changed after review");
         if (!s.selected || unsigned(*s.selected) < 2 || r.rotation ||
             r.projective->proposed.size() != images.size() || r.projective->initial.size() != images.size() ||
             !same_pool(r.projective->matches, base.matches) || r.projective->reference != base.reference ||
+            !global_native.source_cameras.empty() || !global_native.source_camera_fingerprints.empty() ||
+            !global_native.source_meshes.empty() || !global_native.source_deformations.empty() ||
+            global_native.source_projective_lenses.size() != images.size() ||
             !native_projective_lens_snapshot_matches(global_native) ||
             global_native.original_fingerprints.size() != images.size() ||
             global_native.original_poses.size() != images.size())
@@ -325,11 +383,12 @@ void write_scene_geometry_review(const std::filesystem::path &output, std::span<
         } else if (r.supplemental) {
             throw std::invalid_argument("Unexpected window mean recheck after successful primary audit");
         }
-        const bool has_supplement = r.local_adopted
-            ? r.local_supplemental && r.local_supplemental->image_alignment_supported
-            : supplemental && supplemental->image_alignment_supported;
-        if (r.image_supported != (r.native.image_alignment_supported || has_supplement))
-            throw std::invalid_argument("Scene RGB decision changed");
+        const bool in_budget = detail::local_fitting_in_budget(base.matches.size(), r.motion_proposals);
+        const bool global_supported = global_native.image_alignment_supported ||
+                                      (supplemental && supplemental->image_alignment_supported);
+        if (r.local_refinement.has_value() != (!global_supported && in_budget) ||
+            r.status != detail::projective_review_status(r, in_budget))
+            throw std::invalid_argument("Scene planar review status or local attempt changed");
     }
     if (!r.motion_proposals.empty() && !r.projective)
         throw std::invalid_argument("Planar motion proposals have no selected projective lens context");
@@ -346,8 +405,9 @@ void write_scene_geometry_review(const std::filesystem::path &output, std::span<
                 images[pair.target].width,images[pair.target].height,expected) != pair.discovery)
             throw std::invalid_argument("Scene motion discovery changed after its image-derived fit");
     }
+    NativeRefinementGuard replayed_guard;
     if(r.local_refinement) {
-        if(!r.projective||!r.local_features||!same_pool(r.local_features->original_coarse,base.matches))
+        if(!same_pool(r.local_features->original_coarse,base.matches))
             throw std::invalid_argument("Local refinement original fitting context changed");
         const auto &global_native=r.global_native?*r.global_native:r.native;
         const auto features=collect_projective_local_features(images,r.projective->proposed,base.matches,
@@ -383,7 +443,9 @@ void write_scene_geometry_review(const std::filesystem::path &output, std::span<
             if(!same_source_mesh(expected.meshes[f],local.meshes[f]))throw std::invalid_argument("Local source mesh changed");
         const auto *proposal=r.local_adopted?&r.native:r.local_native?&*r.local_native:nullptr;
         if(local.mesh_proposal_available) {
-            if(!proposal||proposal->source_meshes.size()!=local.meshes.size())
+            // The replayed guard also checks the identity and required flag of every pair.
+            if (!proposal || proposal->source_meshes.size() != local.meshes.size() ||
+                proposal->required_graph_connected != global_native.required_graph_connected)
                 throw std::invalid_argument("Local source adoption decision changed");
             if (!proposal->image_alignment_supported) {
                 local_supplemental = audit_native_window_mean_supplement(images, *proposal);
@@ -392,15 +454,25 @@ void write_scene_geometry_review(const std::filesystem::path &output, std::span<
             } else if (r.local_supplemental) {
                 throw std::invalid_argument("Unexpected local window mean evidence");
             }
-            if (r.local_adopted != may_adopt_projective_local_mesh(global_native, *proposal,
-                    supplemental ? &*supplemental : nullptr, local_supplemental ? &*local_supplemental : nullptr))
+            const bool adopt = detail::decide_projective_local_mesh(
+                global_native, *proposal, supplemental ? &*supplemental : nullptr,
+                local_supplemental ? &*local_supplemental : nullptr, &replayed_guard);
+            if (r.local_adopted != adopt)
                 throw std::invalid_argument("Local source adoption decision changed");
+            if (!same_guard(*r.local_guard, replayed_guard))
+                throw std::invalid_argument("Local refinement guard changed after review");
             for(std::size_t f=0;f<local.meshes.size();++f)
                 if(!same_source_mesh(proposal->source_meshes[f],local.meshes[f]))
                     throw std::invalid_argument("Local RGB audit belongs to a different source mesh");
-        }else if(proposal||r.local_adopted||r.local_supplemental)throw std::invalid_argument("Unavailable local mesh was selected");
-    }else if(r.local_features||r.local_native||r.global_native||r.local_adopted||r.local_supplemental)
-        throw std::invalid_argument("Local source evidence is incomplete");
+        }
+    }
+    if (r.projective) {
+        const auto &selected_proof = r.local_adopted ? local_supplemental : supplemental;
+        const bool supported = r.native.image_alignment_supported ||
+                               (selected_proof && selected_proof->image_alignment_supported);
+        if (r.image_supported != supported || (supported && !r.native.required_graph_connected))
+            throw std::invalid_argument("Scene RGB decision changed");
+    }
     write_scene_geometry_selection(output / "selection", s);
     if (r.rotation)
         write_rotation_camera_review(output / "rotation", images, *r.rotation);
@@ -463,9 +535,7 @@ void write_scene_geometry_review(const std::filesystem::path &output, std::span<
                 write_supplemental(folder/"window-mean-supplement", audit, *local_supplemental);
             planar_preview(folder, images, r.projective->proposed, audit, local.reference,
                            local_supplemental && local_supplemental->image_alignment_supported);
-            const auto &base_audit=r.global_native?*r.global_native:r.native;
-            const auto guard=assess_native_refinement(base_audit,audit,
-                supplemental ? &*supplemental : nullptr, local_supplemental ? &*local_supplemental : nullptr);
+            const auto &guard = replayed_guard;
             std::ofstream decision(folder/"decision.json");decision<<std::boolalpha<<"{\"absolute_native_supported\":"
                 <<(audit.image_alignment_supported || (local_supplemental && local_supplemental->image_alignment_supported))
                 <<",\"primary_native_supported\":"<<audit.image_alignment_supported
