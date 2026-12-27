@@ -1,13 +1,12 @@
 import assert from 'node:assert/strict';
-import {spawn, spawnSync} from 'node:child_process';
+import {spawnSync} from 'node:child_process';
 import {mkdir, mkdtemp, rm, symlink, writeFile} from 'node:fs/promises';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import test from 'node:test';
-import {fileURLToPath} from 'node:url';
+import {serve} from './test-server.mjs';
 import {PNG} from 'pngjs';
 
-const server = fileURLToPath(new URL('./serve.mjs', import.meta.url));
 const view = process.env.PANORAMA_VIEW;
 const raster = (rgba, width = 8, height = 4) => PNG.sync.write({
   width, height, data: Buffer.from(Array.from({length: width * height}, (_, i) => rgba(i)).flat()),
@@ -49,35 +48,6 @@ function cli(root, accepted) {
     {encoding: 'utf8'});
   if (run.error) throw run.error;
   assert.equal(run.status, accepted ? 0 : 1, run.stderr);
-}
-
-async function serve(args, inspect, error) {
-  const child = spawn(process.execPath, [server, ...args, '0']);
-  let stderr = '';
-  child.stderr.on('data', data => { stderr += data; });
-  const closed = new Promise((resolve, reject) => {
-    child.once('error', reject);
-    child.once('close', resolve);
-  });
-  const timer = setTimeout(() => child.kill(), 10000);
-  try {
-    let output = '';
-    for await (const data of child.stdout) {
-      output += data;
-      const match = /port: (\d+)/.exec(output);
-      if (!match) continue;
-      assert(!error, 'Unexpectedly served invalid evidence');
-      await inspect('http://127.0.0.1:' + match[1]);
-      return;
-    }
-    assert(error, stderr || 'Server failed to start');
-    assert.equal(await closed, 1, stderr);
-    assert.match(stderr, error);
-  } finally {
-    clearTimeout(timer);
-    child.kill();
-    await closed;
-  }
 }
 
 async function checkBytes(url, file, expected) {
