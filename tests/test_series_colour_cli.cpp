@@ -1,6 +1,9 @@
 #include "json_root_flag.hpp"
 #include "panorama/codecs.hpp"
+#include "panorama/geometry.hpp"
 #include "series_cli.hpp"
+#include <array>
+#include <cmath>
 #include <chrono>
 #include <filesystem>
 #include <fstream>
@@ -27,6 +30,65 @@ int run(const std::vector<std::string> &text) {
     if (code)
         std::cout << err.str();
     return code;
+}
+
+// Five lossless crops of one texture. The shift is never passed to the CLI.
+void translated_series(const fs::path &root) {
+    constexpr std::size_t width = 128, height = 96, shift = 12;
+    const auto target = root / "translated";
+    std::vector<std::string> args{"panorama_align_series", target.string()};
+    for (std::size_t f = 0; f < 5; ++f) {
+        panorama::RgbImage image{width, height, std::vector<std::uint8_t>(3 * width * height)};
+        for (std::size_t y = 0; y < height; ++y)
+            for (std::size_t x = 0; x < width; ++x) {
+                std::uint32_t k = (x + f * shift) / 2 + 4096 * (y / 2);
+                k = (k ^ (k >> 16)) * 0x7feb352du;
+                k = (k ^ (k >> 15)) * 0x846ca68bu;
+                const auto grey = std::uint8_t(32 + (k ^ (k >> 16)) % 191);
+                for (std::size_t c = 0; c < 3; ++c)
+                    image.pixels[3 * (y * width + x) + c] = grey;
+            }
+        const auto path = root / "input" / ("crop-" + std::to_string(f) + ".png");
+        panorama::write_rgb_png(path, image);
+        args.push_back(path.string());
+    }
+    args.insert(args.end(), {"--attempts", "0", "--compose"});
+    require(run(args) == 0, "CLI failed on translated crops");
+    const auto state = read(target / "pipeline-state.json");
+    for (const auto key : {"processing_completed", "initial_geometry_supported", "geometry_supported",
+                           "photometry_requested", "photometry_supported", "composition_requested",
+                           "composition_completed", "panorama_permitted"})
+        require(verification::json_root_flag(state, key), "CLI lost an accepted stage on translated crops");
+    require(verification::json_root_flag(read(target / "photometry/metrics.json"), "photometry_supported") &&
+                verification::json_root_flag(read(target / "composition/metrics.json"), "candidate_written") &&
+                fs::exists(target / "photometry/maps.csv") && fs::exists(target / "composition/coverage.png") &&
+                fs::exists(target / "composition/planar-panorama.png") &&
+                fs::exists(target / "composition/panorama-framed.png") &&
+                !fs::exists(target / "pipeline-state.partial.json"),
+            "Accepted pipeline decision disagrees with exported evidence");
+
+    // Compare the same physical points without assuming which crop is the reference.
+    std::istringstream poses(read(target / "diagnostic-poses.csv"));
+    std::string header;
+    std::getline(poses, header);
+    std::array<panorama::Point2d, 3> points{{{60, 20}, {90, 72}, {105, 35}}}, reference{};
+    for (std::size_t f = 0; f < 5; ++f) {
+        std::size_t frame;
+        require((poses >> frame) && frame == f, "Missing frame in CLI diagnostic poses");
+        panorama::Homography h;
+        for (double &v : h) {
+            char comma;
+            require((poses >> comma) && comma == ',' && (poses >> v), "Malformed CLI diagnostic pose");
+        }
+        for (std::size_t i = 0; i < points.size(); ++i) {
+            const auto p = panorama::project(h, {points[i].x - f * shift, points[i].y});
+            require(p.has_value(), "CLI pose failed on a shared point");
+            if (f == 0)
+                reference[i] = *p;
+            require(std::hypot(p->x - reference[i].x, p->y - reference[i].y) < .25,
+                    "CLI exported poses inconsistent with the known crop offsets");
+        }
+    }
 }
 } // namespace
 int main(int argc, char **argv) {
@@ -95,6 +157,7 @@ int main(int argc, char **argv) {
                         "Normal --compose published refused geometry or colour");
             }
         }
+        translated_series(root);
         std::cout << root << " series colour CLI contract passed\n";
     } catch (const std::exception &error) {
         std::cerr << error.what() << '\n';

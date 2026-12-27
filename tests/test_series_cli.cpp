@@ -20,7 +20,7 @@ std::string read(const std::filesystem::path &p) {
     return {std::istreambuf_iterator<char>(in), {}};
 }
 int run(const std::vector<std::string> &args, std::string &error,
-        const std::function<void(std::string_view)> &progress = {}) {
+        const std::function<void(std::string_view)> &progress = {}, bool flush_each_write = false) {
     std::vector<std::string_view> views;
     for (const auto &s : args)
         views.push_back(s);
@@ -35,6 +35,8 @@ int run(const std::vector<std::string> &args, std::string &error,
         }
     } buffer(progress);
     std::ostream out(&buffer);
+    if (flush_each_write)
+        out << std::unitbuf;
     std::ostringstream err;
     const int code = panorama::run_align_series(views, out, err);
     error = err.str();
@@ -234,6 +236,14 @@ int main(int argc, char **argv) {
         require(run(args, error) == 2 && error.find("budget") != std::string::npos &&
                     !fs::exists(root / "invalid-budget"),
                 "CLI accepted a bad budget or created output before validation");
+        // A bad option must win even if the first input cannot be decoded.
+        args = args_for(root / "bad-options");
+        args[2] = (root / "missing.png").string();
+        args.insert(args.end(), {"--loop-optics", "pinhole"});
+        require(run(args, error) == 2 &&
+                    error == "panorama_align_series: Fixed loop optics requires ordered rotation loop review\n" &&
+                    !fs::exists(root / "bad-options"),
+                "Option validation happened after image access");
         args = args_for(root / "duplicate");
         args[3] = args[2];
         require(run(args, error) == 2 && error.find("Duplicate") != std::string::npos,
@@ -261,6 +271,30 @@ int main(int argc, char **argv) {
                 "CLI diagnostic image or refusal output contract changed");
         require(!fs::exists(root / "flat" / "diagnostic-canvas.png"),
                 "Unsupported geometry produced a misleading canvas");
+        // Inject a late failure without relying on directory permissions or timing.
+        const auto retry = root / "retry";
+        auto interrupted = args_for(retry);
+        interrupted.insert(interrupted.end(), {"--attempts", "0", "--compose"});
+        bool blocked = false;
+        const auto block_commit = [&](std::string_view message) {
+            if (!blocked && message.starts_with("Series photometry:")) {
+                std::error_code ec;
+                blocked = fs::create_directory(retry / "pipeline-state.partial.json", ec);
+            }
+        };
+        require(run(interrupted, error, block_commit, true) == 2 && blocked &&
+                    error == "panorama_align_series: Cannot commit final pipeline decision\n" &&
+                    fs::exists(retry / "composition/metrics.json") && !fs::exists(retry / "pipeline-state.json"),
+                "Interrupted export committed success or dropped the write error");
+        require(run(interrupted, error) == 2 && !fs::exists(retry / "pipeline-state.json"),
+                "Retry overwrote incomplete evidence");
+        fs::rename(retry, root / "interrupted");
+        require(run(interrupted, error) == 0 &&
+                    verification::json_root_flag(read(retry / "pipeline-state.json"), "processing_completed") &&
+                    !verification::json_root_flag(read(retry / "pipeline-state.json"), "panorama_permitted") &&
+                    !fs::exists(retry / "pipeline-state.partial.json") &&
+                    read(retry / "composition/metrics.json") == read(root / "interrupted/composition/metrics.json"),
+                "Retry in a clean destination lost or changed the refusal");
         std::cout << root << " CLI contract passed\n";
     } catch (const std::exception &e) {
         std::cerr << e.what() << '\n';
