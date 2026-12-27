@@ -1,4 +1,5 @@
 #include "panorama/scene_geometry_review.hpp"
+#include "projective_local_decision.hpp"
 #include <cmath>
 #include <stdexcept>
 namespace panorama {
@@ -114,8 +115,8 @@ SceneGeometryReview review_scene_geometry(std::span<const RgbImage> images,
                 out.local_supplemental = audit_native_window_mean_supplement(images, *out.local_native);
             const auto *global_proof = out.supplemental ? &*out.supplemental : nullptr;
             const auto *local_proof = out.local_supplemental ? &*out.local_supplemental : nullptr;
-            out.local_guard=assess_native_refinement(out.native,*out.local_native,global_proof,local_proof);
-            if(may_adopt_projective_local_mesh(out.native,*out.local_native,global_proof,local_proof)) {
+            if (detail::decide_projective_local_mesh(out.native, *out.local_native, global_proof, local_proof,
+                                                     &out.local_guard.emplace())) {
                 out.global_native=std::move(out.native);
                 out.native=std::move(*out.local_native);
                 out.local_native.reset();

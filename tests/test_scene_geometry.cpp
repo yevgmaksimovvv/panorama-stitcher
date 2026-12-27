@@ -2,6 +2,7 @@
 #include "reference_projective_lens.hpp"
 #include <chrono>
 #include <iostream>
+#include <random>
 using namespace panorama;
 namespace {
 void require(bool v, const char *s) {
@@ -89,6 +90,49 @@ void leakage() {
                     "Held-out rows leaked into the planar fit");
     }
 }
+void local_mesh_writer() {
+    // Two copies of the same texture. Coarse matches are displaced by two
+    // pixels, so the review must check a locally corrected mesh.
+    constexpr unsigned size = 160;
+    RgbImage image{size, size, std::vector<std::uint8_t>(3 * size * size, 128)};
+    std::mt19937 rng(42);
+    for (unsigned y = 14; y < size - 14; ++y)
+        for (unsigned x = 14; x < size - 14; ++x)
+            for (unsigned c = 0; c < 3; ++c)
+                image.pixels[3 * (size * y + x) + c] = std::uint8_t(rng() % 256);
+    const std::vector<RgbImage> images{image, image};
+    const std::vector<Homography> poses{identity_homography, {1, 0, 2, 0, 1, 0, 0, 0, 1}};
+    const std::vector<std::vector<Homography>> seeds{poses};
+    const std::vector<NativeGeometryPair> pairs{{0, 1, true}};
+    std::vector<SeriesFitMatch> matches;
+    constexpr double grid[]{12, 31, 51, 70, 89, 108, 128, 147};
+    for (double y : grid)
+        for (double x : grid)
+            matches.push_back({0, 1, {{x, y}, {x - 2, y}}, 1});
+    const auto review = review_scene_geometry(images, seeds, poses, pairs, matches, 0);
+    require(review.local_adopted && review.global_native && review.local_guard &&
+                !review.local_guard->points.empty() && !review.native.observations.empty(),
+            "Missing selected local mesh or frozen observations");
+    const auto path = std::filesystem::temp_directory_path() /
+        ("scene-local-" + std::to_string(std::chrono::steady_clock::now().time_since_epoch().count()));
+    auto rejects = [&](const SceneGeometryReview &stale) {
+        try {
+            write_scene_geometry_review(path, images, stale);
+        } catch (const std::invalid_argument &) {
+            return !std::filesystem::exists(path);
+        }
+        return false;
+    };
+    auto stale = review;
+    ++stale.native.observations.front().cell;
+    require(rejects(stale), "Local export trusted a guard bound to different observation cells");
+    stale = review;
+    ++stale.local_guard->points.front().observation;
+    require(rejects(stale), "Local export accepted a changed frozen point with unchanged summary");
+    write_scene_geometry_review(path, images, review);
+    require(std::filesystem::exists(path / "local-refinement/decision.json"), "Missing local mesh decision");
+    std::filesystem::remove_all(path);
+}
 void writer() {
     const auto d = fixture(true);
     auto result = select_scene_geometry(d.frames, d.matches, 2);
@@ -149,9 +193,10 @@ int main(int argc, char **argv) {
             fit(true);
         else if (mode == "leakage")
             leakage();
-        else if (mode == "writer")
+        else if (mode == "writer") {
             writer();
-        else if (mode == "motions")
+            local_mesh_writer();
+        } else if (mode == "motions")
             motions();
         else
             throw std::invalid_argument("Unknown scene case");
