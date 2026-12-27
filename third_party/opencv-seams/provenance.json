@@ -1,11 +1,39 @@
 {
   "repository": "https://github.com/opencv/opencv",
   "tag": "4.12.0",
+  "commit": "49486f61fb25722cbcf586b7f4320921d46fb38e",
+  "license": "See LICENSE and the separate notices in gcgraph.hpp and seam_pair.cpp.",
   "scope": "GCGraph storage and max-flow, and the equal-origin two-image COST_COLOR branch of GraphCutSeamFinder",
-  "adaptation": "Only one aligned pair. Colour data are 8-bit RGB. The project verifies cross-source gradients and repairs local violations after the upstream proposal.",
-  "sources": {
+  "upstream_sha256": {
     "modules/imgproc/include/opencv2/imgproc/detail/gcgraph.hpp": "e9e67386e93dd84a428af70e31313a0240a4df982f6c184d50180d9d6c2ea2f9",
     "modules/stitching/src/seam_finders.cpp": "985f71daa665e233a8048069b21a8c5679811be8d14f214970985627cdd15d46"
   },
-  "license": "See original notices in both source files and LICENSE."
+  "local_files": {
+    "LICENSE": {
+      "sha256": "1a0399ae12be9e7858c82e04fb7c86a06073c4c613f36ca8377cf0d45bae3376",
+      "sources": [
+        "modules/stitching/src/seam_finders.cpp"
+      ],
+      "changes": "Extracted the seam finder license notice."
+    },
+    "gcgraph.hpp": {
+      "sha256": "e9e67386e93dd84a428af70e31313a0240a4df982f6c184d50180d9d6c2ea2f9",
+      "sources": [
+        "modules/imgproc/include/opencv2/imgproc/detail/gcgraph.hpp"
+      ],
+      "changes": "Unmodified."
+    },
+    "seam_pair.cpp": {
+      "sha256": "c4bd3d392327d5f0b60ef2aa46489be8d944f473c0ec953e86ee16093f7252af",
+      "sources": [
+        "modules/stitching/src/seam_finders.cpp"
+      ],
+      "changes": "Specialized findInPair and setGraphWeightsColor to aligned 8-bit RGB pairs. Returned a donor mask for project-side gradient checks and repair."
+    },
+    "seam_pair.hpp": {
+      "sha256": "fd586a7cb69d60a93f80d5e2e004bbf65918fbd0b3196f1c900662c9010227a2",
+      "sources": [],
+      "changes": "Project interface for a seam proposal on two aligned colour charts."
+    }
+  }
 }

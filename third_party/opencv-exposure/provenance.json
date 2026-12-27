@@ -1,16 +1,37 @@
 {
   "repository": "https://github.com/opencv/opencv",
   "tag": "4.12.0",
-  "license": "BSD-3-Clause; see LICENSE and notices retained in the source files",
+  "commit": "49486f61fb25722cbcf586b7f4320921d46fb38e",
+  "license": "BSD-3-Clause. See LICENSE and source notices.",
   "scope": "Full GainCompensator, ChannelsCompensator, BlocksGainCompensator and BlocksChannelsCompensator, their shared exposure base, and the overlapRoi helper",
-  "adaptations": [
-    "Private project namespace",
-    "Standalone includes and disabled OpenCV tracing/logging hooks",
-    "Factory omitted. Block compensators are used only by the opt-in fisheye experiment"
-  ],
   "upstream_sha256": {
-    "modules/stitching/src/exposure_compensate.cpp": "a32a0c418a0ce4b2461ae0af52c5eb92a40ccb88b301738d7576dace7a737cf4",
     "modules/stitching/include/opencv2/stitching/detail/exposure_compensate.hpp": "51c3131797c248f8ce0e58b90c1c90fef92dac51bc1134a5b0017fda6e81ea4c",
+    "modules/stitching/src/exposure_compensate.cpp": "a32a0c418a0ce4b2461ae0af52c5eb92a40ccb88b301738d7576dace7a737cf4",
     "modules/stitching/src/util.cpp": "a0bbebd60fd59495ee17cea576d859a859190448abb44b81b94e691b20b054b8"
+  },
+  "local_files": {
+    "LICENSE": {
+      "sha256": "75db42e2fdc43b54fa4e05fb60ca3ec99e1f92c6f6fa69b305e75bf777b97744",
+      "sources": [
+        "modules/stitching/src/exposure_compensate.cpp",
+        "modules/stitching/include/opencv2/stitching/detail/exposure_compensate.hpp"
+      ],
+      "changes": "Collected the license blocks from the implementation and header."
+    },
+    "exposure_compensate.cpp": {
+      "sha256": "f827f0e3405296ccb3772e55bb20ea1d6986596009fbf2e5dbd4c9fbf4a57033",
+      "sources": [
+        "modules/stitching/src/exposure_compensate.cpp",
+        "modules/stitching/src/util.cpp"
+      ],
+      "changes": "Moved compensators and overlapRoi into panorama::vendor::opencv_exposure. Removed the factory and disabled internal instrumentation."
+    },
+    "exposure_compensate.hpp": {
+      "sha256": "b4201869e710cb0412ee8faa616cbd45156222156e921990326df4c2d55b5f1c",
+      "sources": [
+        "modules/stitching/include/opencv2/stitching/detail/exposure_compensate.hpp"
+      ],
+      "changes": "Standalone declarations in panorama::vendor::opencv_exposure without the factory, its enum or NoExposureCompensator."
+    }
   }
 }

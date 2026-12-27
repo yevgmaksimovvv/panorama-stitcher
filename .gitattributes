@@ -4,6 +4,7 @@
 *.in text eol=lf
 *.md text eol=lf
 *.json text eol=lf
+third_party/opencv-*/LICENSE text eol=lf
 *.png binary
 *.jpg binary
 *.jpeg binary

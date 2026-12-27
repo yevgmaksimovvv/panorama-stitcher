@@ -1,24 +1,81 @@
 {
   "repository": "https://github.com/opencv/opencv",
   "tag": "4.12.0",
+  "commit": "49486f61fb25722cbcf586b7f4320921d46fb38e",
+  "license": "See LICENSE (Apache-2.0) and individual source notices, including the original SIFT notice.",
   "scope": "SIFT CPU scale-space detector and descriptor, used keypoint filters, the shared scratch buffer, and the CPU float L2 two-neighbour path, the precise Euclidean distance transform and flood filling for single-channel feature support masks",
-  "sources": [
-    "modules/features2d/src/sift.dispatch.cpp",
-    "modules/features2d/src/sift.simd.hpp",
-    "modules/features2d/src/keypoint.cpp",
-    "modules/core/include/opencv2/core/utils/buffer_area.private.hpp",
-    "modules/core/src/buffer_area.cpp",
-    "modules/core/src/batch_distance.cpp",
-    "modules/features2d/src/matchers.cpp",
-    "modules/imgproc/src/distransform.cpp",
-    "modules/imgproc/src/floodfill.cpp"
-  ],
-  "adaptations": [
-    "Private namespace and direct CPU kernel dispatch",
-    "SIFT input and output API independent of the feature factory",
-    "Float L2 two-neighbour selection specialized to one descriptor set and two neighbours",
-    "Scratch allocator retains the safe mode without using the OpenCV private configuration interface",
-    "Mask entry points use the precise distance and equal-value eight-connected flood fill CPU paths"
-  ],
-  "license": "See LICENSE and source notices"
+  "upstream_sha256": {
+    "modules/core/include/opencv2/core/utils/buffer_area.private.hpp": "3f51e899790c855c331013f5c056a5fc1647b62e48952e311f800dd97d230ce5",
+    "modules/core/src/batch_distance.cpp": "0ab18fadec5e83a7bedc69c674f46ca8db889619198afffe56872d47a41d491d",
+    "modules/core/src/buffer_area.cpp": "741f021ba72a976e366c08ec6afd65399108ff11b774cafd21f3f5608f6b7d5e",
+    "modules/features2d/src/keypoint.cpp": "866cf1867cc7ff70748d99568519193bfcafcdebd9a414aa8fb83bd6c5591e47",
+    "modules/features2d/src/matchers.cpp": "9021d5e2a675e3febfa6d32771873e8e22c5a86b8358134dbc3fccaf969bbee3",
+    "modules/features2d/src/sift.dispatch.cpp": "c92b6016fcbdf8a5451bfdc4382a906263b058080880218f7ee28b89f7d1ffd6",
+    "modules/features2d/src/sift.simd.hpp": "07f5084ef8ef0776652aca0ffe2218447560e5bf6ebf73700fc721637675ae08",
+    "modules/imgproc/src/distransform.cpp": "2c98f099dac2bcaadac46ac51cc8cb5ba80dc26ab290301faf74b9ac9b333549",
+    "modules/imgproc/src/floodfill.cpp": "2def932148e7e8ed28d5da2ad88043e19fe2217a4ca9d3cfde62214d9138fd75"
+  },
+  "local_files": {
+    "LICENSE": {
+      "sha256": "cfc7749b96f63bd31c3c42b5c471bf756814053e847c10f3eb003417bc523d30",
+      "sources": [],
+      "changes": "Unmodified top-level LICENSE from OpenCV 4.12.0."
+    },
+    "features.hpp": {
+      "sha256": "cb2524cf8aa49d5d99f3c72ac676a863706ce8b33d5fe14f26bf85deb7f6b925",
+      "sources": [],
+      "changes": "Project interface for feature detection, two neighbours and mask operations."
+    },
+    "float_l2_match.cpp": {
+      "sha256": "0769709c292867b112ed7991528a49eadff4d630eb08a91ba0512b3cde1c1e15",
+      "sources": [
+        "modules/core/src/batch_distance.cpp",
+        "modules/features2d/src/matchers.cpp"
+      ],
+      "changes": "Adapted batchDistL2_ and BatchDistInvoker from batch_distance.cpp for float descriptors, one training set, two neighbours and no mask. The matchers.cpp reference identifies the upstream caller BFMatcher::knnMatchImpl only."
+    },
+    "mask_geometry.cpp": {
+      "sha256": "a62381766bb7116b5a4c8d13ffc100cfe9b68f09e5274ecb09c9c159e394e8d7",
+      "sources": [
+        "modules/imgproc/src/distransform.cpp",
+        "modules/imgproc/src/floodfill.cpp"
+      ],
+      "changes": "Kept precise Euclidean distance and eight-connected equal-value flood fill for single-channel feature masks."
+    },
+    "sift.cpp": {
+      "sha256": "c82ef7c1f220fced7b119afed74d90c59d24090c566676fb2e07a73d2d4101b3",
+      "sources": [
+        "modules/features2d/src/sift.dispatch.cpp"
+      ],
+      "changes": "Replaced the SIFT factory with detect_sift and dispatched directly to local CPU kernels."
+    },
+    "sift_buffer.cpp": {
+      "sha256": "4581c774dd6431a7530e1c8174a19da9062c7e2941b4940b05c0172e1bae481b",
+      "sources": [
+        "modules/core/src/buffer_area.cpp"
+      ],
+      "changes": "Read OPENCV_BUFFER_AREA_ALWAYS_SAFE directly without the private configuration API. Retained sanitizer safe mode."
+    },
+    "sift_buffer.hpp": {
+      "sha256": "b9acbf4c21ea0e44d97cbef4c6d21b666b34d5413cda5a39b51f3e34034b2c2d",
+      "sources": [
+        "modules/core/include/opencv2/core/utils/buffer_area.private.hpp"
+      ],
+      "changes": "Moved BufferArea into panorama::vendor::opencv_features for standalone use."
+    },
+    "sift_kernels.hpp": {
+      "sha256": "e4147a70e613a85a61ce3b11b413cdfae092b2a231ee43e07081b7e6363593f8",
+      "sources": [
+        "modules/features2d/src/sift.simd.hpp"
+      ],
+      "changes": "Used the local scratch allocator and moved kernels into panorama::vendor::opencv_features::sift_cpu."
+    },
+    "sift_keypoint_filters.hpp": {
+      "sha256": "4f93072b8963fbbd3575e74111d11544e4d53b4a93b163866c41b19ec81d01af",
+      "sources": [
+        "modules/features2d/src/keypoint.cpp"
+      ],
+      "changes": "Extracted retainBest, runByPixelsMask and removeDuplicatedSorted into a private header."
+    }
+  }
 }

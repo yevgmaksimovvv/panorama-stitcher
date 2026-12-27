@@ -1729,7 +1729,19 @@ if(BUILD_TESTING)
 endif()
 
 if(PANORAMA_ENABLE_OPENCV_REFERENCE)
-    find_package(OpenCV CONFIG REQUIRED COMPONENTS core imgproc calib3d)
+    include(third_party/verify_opencv.cmake)
+    # Do not silently replace an explicitly selected package with another installation.
+    set(panorama_opencv_search)
+    if(OpenCV_DIR)
+        set(panorama_opencv_search PATHS "${OpenCV_DIR}" NO_DEFAULT_PATH)
+    elseif(NOT "$ENV{OpenCV_DIR}" STREQUAL "")
+        set(panorama_opencv_search PATHS "$ENV{OpenCV_DIR}" NO_DEFAULT_PATH)
+    endif()
+    find_package(OpenCV 4.12.0 EXACT CONFIG REQUIRED COMPONENTS core imgproc features2d calib3d
+        ${panorama_opencv_search})
+    if(NOT OpenCV_VERSION STREQUAL "4.12.0" OR OpenCV_VERSION_STATUS)
+        message(FATAL_ERROR "Expected OpenCV 4.12.0, found ${OpenCV_VERSION}${OpenCV_VERSION_STATUS}")
+    endif()
     find_package(Eigen3 3.4 QUIET NO_MODULE)
     add_library(panorama_fisheye_local_features STATIC
         third_party/opencv-features/sift.cpp
@@ -1762,6 +1774,8 @@ if(PANORAMA_ENABLE_OPENCV_REFERENCE)
     target_compile_definitions(panorama_fisheye_opencv_blending INTERFACE PANORAMA_HAVE_OPENCV_BLENDING=1)
     target_link_libraries(panorama_fisheye_verify_cli PRIVATE panorama_fisheye_opencv_blending)
     if(BUILD_TESTING)
+        add_test(NAME opencv_reference.port_integrity
+            COMMAND "${CMAKE_COMMAND}" -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/check_opencv_ports.cmake")
         target_link_libraries(panorama_fisheye_rotation_tests PRIVATE panorama_fisheye_opencv_exposure)
         add_test(NAME fisheye_rotation.floor_gain COMMAND panorama_fisheye_rotation_tests floor_gain)
         add_test(NAME spherical_composition.full_multiband_precision

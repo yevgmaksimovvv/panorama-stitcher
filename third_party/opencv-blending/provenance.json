@@ -1,17 +1,36 @@
 {
   "repository": "https://github.com/opencv/opencv",
   "tag": "4.12.0",
-  "commit": "cbee6841638edb6fbc8110df7cd52bb8e3d66211",
-  "license": "BSD-3-Clause; see the upstream notices in LICENSE and both source files",
+  "commit": "49486f61fb25722cbcf586b7f4320921d46fb38e",
+  "license": "BSD-3-Clause. See LICENSE and source notices.",
   "scope": "OpenCV stitching blenders and their resultRoi overloads, using the CPU implementation",
-  "adaptations": [
-    "Private project namespace and standalone headers",
-    "Unused OpenCL, CUDA and internal logging paths omitted",
-    "Built against the public OpenCV core and imgproc libraries"
-  ],
-  "source_paths": [
-    "modules/stitching/src/blenders.cpp",
-    "modules/stitching/include/opencv2/stitching/detail/blenders.hpp",
-    "modules/stitching/src/util.cpp"
-  ]
+  "upstream_sha256": {
+    "modules/stitching/include/opencv2/stitching/detail/blenders.hpp": "ff361d24611c38f1963d1dd59c980f21cb514730baf1300ff5bfe23dde1805eb",
+    "modules/stitching/src/blenders.cpp": "94cbf24a14c075b55cbb00770f8f17eecf4837d29f1084ab0bda7eadcd02e546",
+    "modules/stitching/src/util.cpp": "a0bbebd60fd59495ee17cea576d859a859190448abb44b81b94e691b20b054b8"
+  },
+  "local_files": {
+    "LICENSE": {
+      "sha256": "fe84042fe7ff3f047280951c8c2eba88ebd15205e8c9b150cc9b5709b81501bb",
+      "sources": [
+        "modules/stitching/src/blenders.cpp"
+      ],
+      "changes": "Retained the source license block."
+    },
+    "blenders.cpp": {
+      "sha256": "11db269a7cfd9b4cb8f72e82b0fd680027373cbe9fcfa7ddba9bf47b1f48dc71",
+      "sources": [
+        "modules/stitching/src/blenders.cpp",
+        "modules/stitching/src/util.cpp"
+      ],
+      "changes": "Moved CPU blenders and two resultRoi overloads into panorama::ported_cv_blend. Removed OpenCL, CUDA and internal logging paths."
+    },
+    "blenders.hpp": {
+      "sha256": "75405f048c06a450c8ff73fdb236e9e041ca2df5bb8c9a0fc16fe31658a16633",
+      "sources": [
+        "modules/stitching/include/opencv2/stitching/detail/blenders.hpp"
+      ],
+      "changes": "Standalone declarations in panorama::ported_cv_blend with a project include guard and no OpenCV export annotations."
+    }
+  }
 }
