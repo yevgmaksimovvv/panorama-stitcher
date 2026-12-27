@@ -163,13 +163,7 @@ inline Point inverse(const std::optional<Field> &field, std::size_t w, std::size
     const auto q = field->inverse({(p[0] + .5L) / w, (p[1] + .5L) / h}, 1e-12L / std::max(w, h));
     return {w * q[0] - .5L, h * q[1] - .5L};
 }
-// Independent normalized 11x11 native-channel distance at the supplied warp.
-// This verifies reported structural measurements, not search uniqueness or
-// scene/camera truth. Production patch and interpolation code is not called.
-template <class Mapper>
-inline std::optional<long double> patch_distance(const panorama::RgbImage &source,
-                                                 const panorama::RgbImage &target, Point centre,
-                                                 std::size_t channel, const Mapper &map) {
+inline float linear_channel(unsigned code) {
     static const auto lut = [] {
         std::array<float, 256> out{};
         for (unsigned i = 0; i < 256; ++i) {
@@ -178,19 +172,52 @@ inline std::optional<long double> patch_distance(const panorama::RgbImage &sourc
         }
         return out;
     }();
+    return lut[code];
+}
+inline std::optional<long double> normalized_distance(const std::array<long double, 121> &a,
+                                                       const std::array<long double, 121> &b) {
+    long double am = 0, bm = 0;
+    for (std::size_t i = 0; i < 121; ++i) {
+        am += a[i];
+        bm += b[i];
+    }
+    am /= 121;
+    bm /= 121;
+    long double aa = 0, bb = 0;
+    for (std::size_t i = 0; i < 121; ++i) {
+        aa += (a[i] - am) * (a[i] - am);
+        bb += (b[i] - bm) * (b[i] - bm);
+    }
+    // A shifted match may exist even when the predicted target has too little texture.
+    if (aa <= 0 || bb < .005L * .005L * 121)
+        return {};
+    const auto sa = std::sqrt(aa), sb = std::sqrt(bb);
+    long double error = 0;
+    for (std::size_t i = 0; i < 121; ++i) {
+        const auto d = (a[i] - am) / sa - (b[i] - bm) / sb;
+        error += d * d;
+    }
+    return std::sqrt(error);
+}
+// Independent normalized 11x11 native-channel distance at the supplied warp.
+// This verifies reported structural measurements, not search uniqueness or
+// scene/camera truth. Production patch and interpolation code is not called.
+template <class Mapper>
+inline std::optional<long double> patch_distance(const panorama::RgbImage &source,
+                                                 const panorama::RgbImage &target, Point centre,
+                                                 std::size_t channel, const Mapper &map) {
     const auto sample = [&](const panorama::RgbImage &image, Point p) {
         const auto x = std::size_t(p[0]), y = std::size_t(p[1]);
         long double sum = 0;
         for (unsigned dy = 0; dy < 2; ++dy)
             for (unsigned dx = 0; dx < 2; ++dx)
                 sum += (dx ? p[0] - x : 1 - (p[0] - x)) * (dy ? p[1] - y : 1 - (p[1] - y)) *
-                       lut[image.pixels[3 * (std::min(y + dy, image.height - 1) * image.width +
-                                             std::min(x + dx, image.width - 1)) +
-                                        channel]];
+                       linear_channel(image.pixels[3 * (std::min(y + dy, image.height - 1) * image.width +
+                                                         std::min(x + dx, image.width - 1)) +
+                                                   channel]);
         return sum;
     };
     std::array<long double, 121> a{}, b{};
-    long double am = 0, bm = 0;
     std::size_t index = 0;
     for (int dy = -5; dy <= 5; ++dy)
         for (int dx = -5; dx <= 5; ++dx) {
@@ -202,25 +229,8 @@ inline std::optional<long double> patch_distance(const panorama::RgbImage &sourc
                 return {};
             a[index] = sample(source, p);
             b[index] = sample(target, q);
-            am += a[index];
-            bm += b[index];
             ++index;
         }
-    am /= 121;
-    bm /= 121;
-    long double aa = 0, bb = 0;
-    for (std::size_t i = 0; i < 121; ++i) {
-        aa += (a[i] - am) * (a[i] - am);
-        bb += (b[i] - bm) * (b[i] - bm);
-    }
-    if (aa <= 0 || bb <= 0)
-        return {};
-    const auto sa = std::sqrt(aa), sb = std::sqrt(bb);
-    long double error = 0;
-    for (std::size_t i = 0; i < 121; ++i) {
-        const auto d = (a[i] - am) / sa - (b[i] - bm) / sb;
-        error += d * d;
-    }
-    return std::sqrt(error);
+    return normalized_distance(a, b);
 }
 } // namespace verification::reference_deformation

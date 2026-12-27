@@ -954,6 +954,7 @@ if(BUILD_TESTING)
     target_include_directories(panorama_verify_series_photometry PRIVATE src "${CMAKE_CURRENT_BINARY_DIR}/generated")
     target_link_libraries(panorama_verify_series_photometry PRIVATE panorama_series_app)
     list(APPEND panorama_targets panorama_verify_series_photometry)
+    add_test(NAME series_photometry.correspondence_verifier COMMAND panorama_verify_series_photometry --self-test-correspondences)
     add_test(NAME framing.verifier COMMAND panorama_verify_series_photometry --self-test-framing
         "${CMAKE_CURRENT_BINARY_DIR}/framing-verifier")
     add_test(NAME series_composition.reference.controlled COMMAND panorama_verify_series_photometry
