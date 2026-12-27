@@ -73,6 +73,7 @@ WindowResidualAuditSet audit_window_residuals(std::size_t width, std::size_t hei
     std::vector<std::size_t> order(out.windows.size());
     std::iota(order.begin(), order.end(), 0);
     std::sort(order.begin(), order.end(), [&](auto a, auto b) { return out.windows[a].pixel < out.windows[b].pixel; });
+    const auto radius = static_cast<int>(out.maximum_neighbour_steps);
     for (auto first : order) {
         if (!out.windows[first].exceeded_channels || out.windows[first].component)
             continue;
@@ -96,8 +97,8 @@ WindowResidualAuditSet audit_window_residuals(std::size_t width, std::size_t hei
                     component.maximum_normalized_error =
                         std::max(component.maximum_normalized_error, w.normalized_errors[c]);
                 }
-            for (int dy = -2; dy <= 2; ++dy)
-                for (int dx = -2; dx <= 2; ++dx) {
+            for (int dy = -radius; dy <= radius; ++dy)
+                for (int dx = -radius; dx <= radius; ++dx) {
                     if (!dx && !dy)
                         continue;
                     const auto nx = static_cast<long long>(x) + dx * static_cast<long long>(e.grid_step),

@@ -66,7 +66,31 @@ void residuals() {
     require(std::abs(a.windows[1].normalized_errors[0] - error / .01L) < 1e-12L,
             "Inverse-direction p95 budget changed native target units");
 }
+void neighbour_steps() {
+    auto e = base();
+    e.observations.assign(2, ColourSample{0, {.8F, .4F, .4F}, {.1F, .4F, .4F}});
+    constexpr std::size_t width = 16;
+    const auto check_pair = [&](std::size_t start_x, std::size_t x, std::size_t y, bool joined) {
+        e.observations[0].pixel = start_x;
+        e.observations[1].pixel = y * width + x;
+        const auto audit = audit_window_residuals(width, width, e);
+        require(audit.maximum_neighbour_steps == 2 && audit.exceeded_windows == 2 &&
+                    audit.components.size() == (joined ? 1U : 2U) &&
+                    (audit.windows[0].component == audit.windows[1].component) == joined,
+                "Failed-window adjacency differs from the two-step grid radius");
+    };
+    for (std::size_t steps = 1; steps <= 3; ++steps) {
+        const auto offset = steps * e.grid_step;
+        check_pair(0, offset, 0, steps <= 2);
+        check_pair(0, 0, offset, steps <= 2);
+        check_pair(0, offset, offset, steps <= 2);
+        check_pair(width - 1, width - 1 - offset, offset, steps <= 2);
+    }
+    // One linear stride past the right edge must not connect across rows.
+    check_pair(width - 1, e.grid_step - 1, 1, false);
+}
 void components() {
+    neighbour_steps();
     auto e = base();
     for (const auto [x, y] : {std::pair{30U, 30U}, {10U, 2U}, {6U, 2U}, {2U, 2U}, {14U, 6U}})
         e.observations.push_back(
@@ -327,8 +351,18 @@ void export_contract(const std::filesystem::path &output) {
                 json.find("\"dense_object_or_pixel_segmentation\":false") != std::string::npos &&
                 json.find("\"pixelwise_probability\":false") != std::string::npos,
             "Diagnostic export claimed segmentation, calibration or acceptance authority");
+    const auto audit = audit_window_residuals(rgb.width, rgb.height, p.radiometry);
+    const auto radius_field = "\"maximum_neighbour_grid_steps\":" + std::to_string(audit.maximum_neighbour_steps) + ',';
+    require(json.find("\"local_window_audit\":{\"available\":true") != std::string::npos &&
+                json.find(radius_field) != std::string::npos,
+            "Reported audit availability or radius differs from the component grid");
     p.radiometry.observations.clear();
     write_radiometry(root / "empty", p, {});
+    std::ifstream empty(root / "empty/metrics.json");
+    const std::string empty_json{std::istreambuf_iterator<char>(empty), {}};
+    require(empty_json.find("\"local_window_audit\":{\"available\":false") != std::string::npos &&
+                empty_json.find(radius_field) != std::string::npos,
+            "Empty audit changed availability or grid radius");
     require(!fs::exists(root / "empty/window-audit.png") && !fs::exists(root / "empty/window-audit.csv"),
             "No observations produced a misleading apparent residual field");
     std::cout << root << " residual audit CSV/PNG contract passed\n";

@@ -22,7 +22,8 @@ struct WindowResidualAuditSet {
     std::vector<ResidualComponent> components;
     std::size_t range_eligible_channels = 0, assessed_channels = 0, unavailable_channels = 0;
     std::size_t exceeded_windows = 0, exceeded_training_windows = 0, exceeded_validation_windows = 0;
-    std::size_t grid_step = 0, observation_radius = 0, maximum_neighbour_steps = 2;
+    std::size_t grid_step = 0, observation_radius = 0;
+    std::size_t maximum_neighbour_steps = 2; // Inclusive grid steps per axis, including diagonals.
 };
 // Post-fit explanation ONLY. Reuses each channel's already established p95
 // budget in the fitting direction. Every original range-eligible mean is

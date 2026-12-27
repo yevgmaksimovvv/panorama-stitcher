@@ -8,7 +8,6 @@
 #include <fstream>
 #include <iomanip>
 #include <numeric>
-#include <optional>
 #include <stdexcept>
 namespace panorama {
 namespace {
@@ -98,18 +97,19 @@ void write_window_audit(const std::filesystem::path &root, const PairComposition
 }
 } // namespace
 void write_radiometry(const std::filesystem::path &root, const PairComposition &p, const CompositionConfig &config) {
-    if (!p.radiometry.observations.empty()) {
+    const auto &r = p.radiometry;
+    const bool has_observations = !r.observations.empty();
+    if (has_observations) {
         const auto area = checked_area(p.panorama.width, p.panorama.height);
         if (area > 8'000'000 || p.panorama.pixels.size() != 3 * area)
             throw std::invalid_argument("Invalid diagnostic RGB for window audit");
     }
     std::filesystem::create_directories(root);
-    const auto &r = p.radiometry;
     const radiometry::FitConfig fit_config;
-    std::optional<radiometry::WindowResidualAuditSet> local_audit;
-    if (!r.observations.empty()) {
+    radiometry::WindowResidualAuditSet local_audit;
+    if (has_observations) {
         local_audit = radiometry::audit_window_residuals(p.panorama.width, p.panorama.height, r);
-        write_window_audit(root, p, *local_audit);
+        write_window_audit(root, p, local_audit);
     }
     if (p.quantization_floor) {
         write_pfm(root / "quantization-floor.pfm", *p.quantization_floor);
@@ -223,19 +223,19 @@ void write_radiometry(const std::filesystem::path &root, const PairComposition &
         << ",\"local_shape_filter_precedes_response_fit\":true,\"shape_filter_uses_response_parameters\":false"
         << ",\"local_shape_filters_training_only\":true,\"all_range_eligible_validation_retained\":true"
         << ",\"all_observed_mean_residuals_written\":true"
-        << ",\"local_window_audit\":{\"available\":" << (local_audit ? "true" : "false")
+        << ",\"local_window_audit\":{\"available\":" << (has_observations ? "true" : "false")
         << ",\"changes_acceptance\":false,\"changes_calibration_or_source_selection\":false,"
            "\"uses_original_range_eligibility_not_training_shape_mask\":true,\"uses_existing_channel_p95_limits\":true,"
            "\"dense_object_or_pixel_segmentation\":false,\"pixelwise_probability\":false,"
-           "\"unavailable_normalized_error\":-1,\"maximum_neighbour_grid_steps\":2,\"components\":"
-        << (local_audit ? local_audit->components.size() : 0)
-        << ",\"exceeded_windows\":" << (local_audit ? local_audit->exceeded_windows : 0)
-        << ",\"exceeded_training_windows\":" << (local_audit ? local_audit->exceeded_training_windows : 0)
-        << ",\"exceeded_validation_windows\":" << (local_audit ? local_audit->exceeded_validation_windows : 0)
-        << ",\"assessed_channels\":" << (local_audit ? local_audit->assessed_channels : 0)
-        << ",\"unavailable_range_eligible_channels\":" << (local_audit ? local_audit->unavailable_channels : 0)
-        << ",\"observed_windows\":" << (local_audit ? local_audit->windows.size() : 0)
-        << ",\"original_range_eligible_channels\":" << (local_audit ? local_audit->range_eligible_channels : 0) << '}'
+           "\"unavailable_normalized_error\":-1,\"maximum_neighbour_grid_steps\":"
+        << local_audit.maximum_neighbour_steps << ",\"components\":" << local_audit.components.size()
+        << ",\"exceeded_windows\":" << local_audit.exceeded_windows
+        << ",\"exceeded_training_windows\":" << local_audit.exceeded_training_windows
+        << ",\"exceeded_validation_windows\":" << local_audit.exceeded_validation_windows
+        << ",\"assessed_channels\":" << local_audit.assessed_channels
+        << ",\"unavailable_range_eligible_channels\":" << local_audit.unavailable_channels
+        << ",\"observed_windows\":" << local_audit.windows.size()
+        << ",\"original_range_eligible_channels\":" << local_audit.range_eligible_channels << '}'
         << ",\"all_geometry_complete_means_retained\":true,\"unusable_channel_residual\":-1"
         << ",\"observation_kind\":\""
         << (r.observation_radius ? "native_window_means_with_explicit_channel_eligibility" : "linear_pixel_samples")
