@@ -3453,8 +3453,20 @@ int main(int argc, char **argv) try {
     bool duplicate_review=false,dual_overlap_sift=false,dual_neighbourhood_sift=false,dual_optical_centres=false;
     bool coverage_diagnostic=false;
     int destination=1;
+    const auto option_value=[&]() {
+        const std::string_view next=destination+1<argc ? argv[destination+1] : "";
+        if (next.empty() || next.starts_with("--"))
+            throw std::invalid_argument("Missing value for "+std::string(argv[destination]));
+        return argv[++destination];
+    };
     while (destination<argc) {
         const std::string_view option(argv[destination]);
+        if (option=="--") {
+            ++destination;
+            break;
+        }
+        if (!option.starts_with('-'))
+            break;
         if (option=="--floor-preview")
             preview_requested=true;
         else if (option=="--export")
@@ -3527,8 +3539,8 @@ int main(int argc, char **argv) try {
             common_exposure=true;
         else if (option=="--experiment-relative-rim-search")
             search_relative_rim=true;
-        else if (option=="--experiment-device-aperture" && destination+1<argc)
-            device_reference=argv[++destination];
+        else if (option=="--experiment-device-aperture")
+            device_reference=option_value();
         else if (option=="--experiment-ring-horizon")
             ring_horizon_requested=true;
         else if (option=="--experiment-floor-seam-recovery") {
@@ -3543,14 +3555,19 @@ int main(int argc, char **argv) try {
             source_line_horizon=true;
         else if (option=="--experiment-block-exposure")
             block_exposure=true;
-        else if (option=="--sphere-width" && destination+1<argc)
-            sphere_width=panorama::fisheye_cli::parse_sphere_width(argv[++destination]);
-        else
-            break;
+        else if (option=="--sphere-width") {
+            const auto value=option_value();
+            try {
+                sphere_width=panorama::fisheye_cli::parse_sphere_width(value);
+            } catch (const std::invalid_argument &error) {
+                throw std::invalid_argument(std::string(option)+": "+error.what());
+            }
+        } else
+            throw std::invalid_argument("Unknown option "+std::string(option));
         ++destination;
     }
-    require(argc>=destination+2,
-            "Usage: panorama_fisheye [--floor-preview|--export] [--coverage-diagnostic] [--experiment-block-exposure] [--experiment-opencv-sift] [--experiment-mixed-calibration|--experiment-auto-fisheye] [--experiment-dual-fisheye] [--experiment-dual-overlap-sift] [--experiment-dual-neighbourhood-sift] [--experiment-dual-seam-geometry] [--experiment-dual-optical-centres] [--experiment-factory-calibration] [--experiment-factory-edge-limits] [--experiment-factory-imu-horizon] [--experiment-factory-seam-geometry] [--experiment-factory-auto-plane] [--experiment-bearing-profile] [--experiment-full-bearing-review] [--experiment-floor-seam-geometry] [--experiment-floor-seam-recovery] [--experiment-coupled-seams] [--experiment-boundary-seams] [--experiment-encoded-split-seams] [--experiment-duplicate-review] [--experiment-guarded-multiband] [--experiment-saturated-seam-tone] [--experiment-aligned-seam-tone] [--experiment-guard-floor-tone] [--experiment-native-floor-samples] [--experiment-floor-grid-cut] [--experiment-rectilinear] [--experiment-rotation-bundle] [--experiment-rectangular-insets] [--experiment-rectangular-regions] [--experiment-exposure-brackets] [--experiment-common-exposure] [--experiment-relative-rim-search] [--experiment-device-aperture REFERENCE_JPEG_DIR] [--experiment-ring-horizon] [--experiment-line-horizon] [--experiment-source-line-horizon] [--sphere-width 1024|2048|3840] NEW_OUTPUT IMAGE_DIRECTORY | ORIGINALS...");
+    require(argc-destination>=2,
+            "Usage: panorama_fisheye [--floor-preview|--export] [--coverage-diagnostic] [--experiment-block-exposure] [--experiment-opencv-sift] [--experiment-mixed-calibration|--experiment-auto-fisheye] [--experiment-dual-fisheye] [--experiment-dual-overlap-sift] [--experiment-dual-neighbourhood-sift] [--experiment-dual-seam-geometry] [--experiment-dual-optical-centres] [--experiment-factory-calibration] [--experiment-factory-edge-limits] [--experiment-factory-imu-horizon] [--experiment-factory-seam-geometry] [--experiment-factory-auto-plane] [--experiment-bearing-profile] [--experiment-full-bearing-review] [--experiment-floor-seam-geometry] [--experiment-floor-seam-recovery] [--experiment-coupled-seams] [--experiment-boundary-seams] [--experiment-encoded-split-seams] [--experiment-duplicate-review] [--experiment-guarded-multiband] [--experiment-saturated-seam-tone] [--experiment-aligned-seam-tone] [--experiment-guard-floor-tone] [--experiment-native-floor-samples] [--experiment-floor-grid-cut] [--experiment-rectilinear] [--experiment-rotation-bundle] [--experiment-rectangular-insets] [--experiment-rectangular-regions] [--experiment-exposure-brackets] [--experiment-common-exposure] [--experiment-relative-rim-search] [--experiment-device-aperture REFERENCE_JPEG_DIR] [--experiment-ring-horizon] [--experiment-line-horizon] [--experiment-source-line-horizon] [--sphere-width 1024|2048|3840] [--] NEW_OUTPUT IMAGE_DIRECTORY | ORIGINALS...");
     require(!bearing_profile || (export_requested && opencv_sift && !rectilinear && !block_exposure),
             full_bearing_review
                 ? "--experiment-full-bearing-review requires --export --experiment-opencv-sift with fisheye optics"
