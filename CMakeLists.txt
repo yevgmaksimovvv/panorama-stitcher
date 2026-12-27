@@ -1857,6 +1857,9 @@ if(PANORAMA_ENABLE_OPENCV_REFERENCE)
         add_test(NAME fisheye_cli.options COMMAND "${CMAKE_COMMAND}"
             "-DCLI=$<TARGET_FILE:panorama_fisheye>" "-DFIXTURE=$<TARGET_FILE:panorama_fisheye_cli_fixture>"
             -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/test_fisheye_cli.cmake")
+        add_test(NAME fisheye_cli.guarded_multiband COMMAND "${CMAKE_COMMAND}"
+            "-DCLI=$<TARGET_FILE:panorama_fisheye>" "-DFIXTURE=$<TARGET_FILE:panorama_fisheye_cli_fixture>"
+            "-DHAVE_MIXED=${OpenSSL_FOUND}" -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/test_guarded_multiband.cmake")
         add_test(NAME fisheye_ground.ring_with_poles COMMAND panorama_probe_fisheye_feature_charts --verify-ring-with-poles)
         add_test(NAME fisheye_ground.acquired_taps COMMAND panorama_probe_fisheye_feature_charts --verify-acquired-ground-taps)
         add_test(NAME fisheye_ground.line_profiles COMMAND panorama_probe_fisheye_feature_charts --verify-ground-lines)
