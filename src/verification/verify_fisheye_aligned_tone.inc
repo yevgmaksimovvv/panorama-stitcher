@@ -1,4 +1,4 @@
-std::optional<panorama::fisheye_cli::ColourAudit> try_aligned_tone(const fs::path &out,const fs::path &selected,const SeamProjectionEvidence &seam,
+std::optional<panorama::fisheye_cli::ColourAudit> try_aligned_tone(std::ostream &diagnostics, const fs::path &out,const fs::path &selected,const SeamProjectionEvidence &seam,
         const SeamSamples &samples,std::size_t w,std::size_t h,const std::optional<fs::path> &local,
         const panorama::fisheye_cli::ColourAudit &base_audit,std::span<const RepairEdge> observations,
         std::span<const panorama::fisheye_cli::SubpixelSeamWitness> measured) {
@@ -114,7 +114,7 @@ std::optional<panorama::fisheye_cli::ColourAudit> try_aligned_tone(const fs::pat
     const auto candidate=out/"candidate.png";
     write_coverage_png(candidate,rgb,alpha);
     write_rgb_png(out/"tone-mask.png",delta);
-    auto checks=audit_colour_png(candidate,frozen,samples,w,h,local,{},measured,true,split);
+    auto checks=audit_colour_png(diagnostics, candidate,frozen,samples,w,h,local,{},measured,true,split);
     const auto new_conflict=[&](const auto &edge) {
         return std::ranges::none_of(base_audit.residuals,[&](const auto &before) {
             return edge.from==before.from && edge.to==before.to;

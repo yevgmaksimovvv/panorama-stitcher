@@ -1,7 +1,7 @@
-// Included by verify_fisheye_render.cpp after the native RGB and seam helpers.
+// Included by fisheye_verification.cpp after the native RGB and seam helpers.
 std::vector<bool> colour_locks(std::size_t width,std::size_t height,const std::optional<fs::path> &local,
                                std::span<const panorama::fisheye_cli::RimCell> rim,
-                               std::span<const panorama::fisheye_cli::SubpixelSeamWitness> measured={}) {
+                               std::span<const panorama::fisheye_cli::SubpixelSeamWitness> measured) {
     const auto area=width*height;
     std::vector<bool> locked(area);
     const auto protect=[&](std::size_t p) {
@@ -27,20 +27,6 @@ std::vector<bool> colour_locks(std::size_t width,std::size_t height,const std::o
         protect(entry.edge.to);
     }
     return locked;
-}
-
-void verify_colour_rim_protection() {
-    constexpr std::size_t w=8,h=4;
-    const std::array rim{panorama::fisheye_cli::RimCell{2*w,0,128}};
-    const auto locked=colour_locks(w,h,{},rim);
-    require(std::ranges::count(locked,true)==5 && locked[w] && locked[2*w] &&
-                locked[2*w+1] && locked[3*w-1] && locked[3*w],
-            "Colour protection missed an edge incident to an accepted rim cell");
-    const std::array observed{panorama::fisheye_cli::SubpixelSeamWitness{
-        {w+w-1,w,0,1,.5,.02,.03},{},{},{},{},.01}};
-    const auto around_seam=colour_locks(w,h,{},{},observed);
-    require(around_seam[w-1] && around_seam[w] && around_seam[w+1] && around_seam[2*w-1] && around_seam[3*w-1],
-            "Colour adjustment escaped into a subpixel-verified longitude seam");
 }
 
 // Positive jumps below the combined half-code uncertainty of the output
@@ -98,8 +84,6 @@ struct ColourRasterSamples {
         return maximum;
     }
 };
-
-constexpr double local_rgb_limit=NativeBlendConfig{}.maximum_colour_difference;
 
 panorama::fisheye_cli::WideSeamAudit audit_wide_seams(const fs::path &path,
         const SeamProjectionEvidence &base,const SeamSamples &samples,int width,int height) {
@@ -172,7 +156,7 @@ panorama::fisheye_cli::WideSeamAudit audit_wide_seams(const fs::path &path,
 }
 
 // Read an already projected RGB candidate independently of the colour fit and its ledger.
-panorama::fisheye_cli::ColourAudit audit_colour_png(const fs::path &path,const SeamProjectionEvidence &base,
+panorama::fisheye_cli::ColourAudit audit_colour_png(std::ostream &diagnostics, const fs::path &path,const SeamProjectionEvidence &base,
                       const SeamSamples &samples,std::size_t width,std::size_t height,
                       const std::optional<fs::path> &local,
                       std::span<const panorama::fisheye_cli::RimCell> rim={},
@@ -282,7 +266,7 @@ panorama::fisheye_cli::ColourAudit audit_colour_png(const fs::path &path,const S
         check(p,p-p%width+(p%width+1)%width);
         if (p+width<area)check(p,p+width);
     }
-    std::cerr<<"{\"raster_before\":"<<conflicts_before<<",\"raster_after\":"<<conflicts_after
+    diagnostics<<"{\"raster_before\":"<<conflicts_before<<",\"raster_after\":"<<conflicts_after
              <<",\"raster_edges_checked\":"<<edges<<",\"worsened_edges\":"<<worse
              <<",\"new_internal_edges\":"<<within_frame_failures<<",\"changed_rgb_centres\":"<<changed_pixels
              <<",\"new_white_channels\":"<<added_white<<",\"new_black_channels\":"<<added_black
@@ -377,9 +361,6 @@ std::size_t restore_selected_details(const fs::path &path,const SeamProjectionEv
     return restored;
 }
 
-enum class LocalColourModel : std::size_t {offset,affine,plane};
-constexpr unsigned all_rgb_channels=7;
-
 unsigned measured_rgb_channels(const Vector &rgb) {
     const auto codes=encode(rgb);
     unsigned mask=0;
@@ -388,74 +369,6 @@ unsigned measured_rgb_channels(const Vector &rgb) {
             mask|=1U<<c;
     return mask;
 }
-
-struct ColourPatchSample {
-    std::size_t pixel;
-    double u,v,weight;
-};
-
-template<class Visit>
-void each_angular_colour_sample(std::size_t w,std::size_t h,std::size_t centre,std::ptrdiff_t radius,Visit visit) {
-    const auto angular_step=std::numbers::pi/double(h);
-    const auto longitude_step=2*std::numbers::pi/double(w);
-    const auto limit=angular_step*radius;
-    const auto x0=std::ptrdiff_t(centre%w),y0=std::ptrdiff_t(centre/w);
-    const auto centre_colatitude=(y0+.5)*angular_step;
-    const auto sin_centre=std::sin(centre_colatitude),cos_centre=std::cos(centre_colatitude);
-    const auto cos_limit=std::cos(limit);
-    const auto half_width=std::ptrdiff_t(w/2);
-    for (auto y=std::max<std::ptrdiff_t>(0,y0-radius);y<=std::min(y0+radius,std::ptrdiff_t(h)-1);++y) {
-        const auto colatitude=(y+.5)*angular_step;
-        const auto sin_row=std::sin(colatitude),cos_row=std::cos(colatitude);
-        const auto longitude_bound=(cos_limit-cos_centre*cos_row)/(sin_centre*sin_row);
-        const auto columns=std::min(half_width,std::ptrdiff_t(std::ceil(
-            std::acos(std::clamp(longitude_bound,-1.,1.))/longitude_step)));
-        // At most one copy of the opposite meridian.
-        const auto last=std::min(columns,std::ptrdiff_t((w-1)/2));
-        for (auto dx=-columns;dx<=last;++dx) {
-            const auto x=std::size_t((x0+dx+std::ptrdiff_t(w))%std::ptrdiff_t(w));
-            const auto p=std::size_t(y)*w+x;
-            if (p==centre) {
-                visit(ColourPatchSample{p,0.,0.,1.});
-                continue;
-            }
-            const auto delta=dx*longitude_step;
-            const auto cosine=std::cos(delta);
-            const auto east=sin_row*std::sin(delta);
-            const auto south=cos_centre*sin_row*cosine-sin_centre*cos_row;
-            const auto sine_distance=std::hypot(east,south);
-            const auto dot=cos_centre*cos_row+sin_centre*sin_row*cosine;
-            const auto distance=std::atan2(sine_distance,dot);
-            if (distance>limit || sine_distance==0.)
-                continue;
-            const auto scale=distance/(sine_distance*limit);
-            visit(ColourPatchSample{p,east*scale,south*scale,1-distance/limit});
-        }
-    }
-}
-
-struct LocalColourObservation {
-    Vector from,to;
-    std::array<std::array<std::pair<std::size_t,std::size_t>,4>,2> taps;
-    double weight,u,v;
-    unsigned sector;
-};
-
-struct LocalColourCorrection {
-    Vector gain{1,1,1},offset{},horizontal{},vertical{};
-    Vector apply(Vector rgb,double weight,double u,double v) const {
-        for (std::size_t c=0;c<rgb.size();++c)
-            rgb[c]+=weight*((gain[c]-1)*rgb[c]+offset[c]+horizontal[c]*u+vertical[c]*v);
-        return rgb;
-    }
-    Vector apply_inverse(Vector rgb,double weight,double u,double v) const {
-        for (std::size_t c=0;c<rgb.size();++c) {
-            const auto bias=offset[c]+horizontal[c]*u+vertical[c]*v;
-            rgb[c]+=weight*((rgb[c]-bias)/gain[c]-rgb[c]);
-        }
-        return rgb;
-    }
-};
 
 LocalColourCorrection scale_unbalanced_colour(const LocalColourCorrection &model,double strength) {
     auto out=model;
@@ -468,30 +381,13 @@ LocalColourCorrection scale_unbalanced_colour(const LocalColourCorrection &model
     return out;
 }
 
-template<class Test>
-std::optional<double> minimum_colour_strength(Test fixes_seed) {
-    if (!fixes_seed(1.))
-        return {};
-    if (fixes_seed(0.))
-        return 0.;
-    double rejected=0.,accepted=1.;
-    for (int bit=0;bit<std::numeric_limits<double>::digits;++bit) {
-        const auto middle=std::midpoint(rejected,accepted);
-        if (fixes_seed(middle))
-            accepted=middle;
-        else
-            rejected=middle;
-    }
-    return accepted;
-}
-
 bool colour_training_sector(unsigned sector) {
     return sector==1 || sector==2;
 }
 
 std::optional<LocalColourCorrection> fit_local_colour(
         LocalColourModel mode,std::span<const LocalColourObservation> observations,
-        std::span<const std::uint8_t> disjoint_validation,unsigned channels=all_rgb_channels) {
+        std::span<const std::uint8_t> disjoint_validation,unsigned channels) {
     constexpr std::size_t minimum_training=16,minimum_validation=16;
     if (std::size_t(std::ranges::count_if(observations,[](const auto &obs){return colour_training_sector(obs.sector);}))<
         minimum_training)
@@ -549,115 +445,8 @@ std::optional<LocalColourCorrection> fit_local_colour(
     return out;
 }
 
-void verify_spherical_colour_patch() {
-    constexpr std::size_t w=64,h=32;
-    constexpr std::ptrdiff_t radius=4;
-    const auto limit=radius*std::numbers::pi/h;
-    const auto ray=[](std::size_t pixel) {
-        return panorama::equirectangular_direction({double(pixel%w),double(pixel/w)},w,h);
-    };
-    for (const auto row:{std::size_t(1),h/2,h-2}) {
-        const auto centre=row*w;
-        const auto origin=ray(centre);
-        const auto angle=[&](std::size_t p) {
-            const auto sample=ray(p);
-            const auto dot=origin.x*sample.x+origin.y*sample.y+origin.z*sample.z;
-            return std::acos(std::clamp(dot,-1.,1.));
-        };
-        std::array<bool,w*h> present{};
-        each_angular_colour_sample(w,h,centre,radius,[&](const ColourPatchSample &sample) {
-            require(sample.pixel<present.size() && !present[sample.pixel],
-                    "A spherical colour patch repeated a longitude");
-            present[sample.pixel]=true;
-            const auto distance=sample.pixel==centre ? 0. : angle(sample.pixel);
-            require(std::abs(std::hypot(sample.u,sample.v)-distance/limit)<1e-10 &&
-                        std::abs(sample.weight-(1-distance/limit))<1e-10 && sample.weight>=0.,
-                    "Spherical colour coordinates do not have the reported angular radius");
-        });
-        require(present[centre] && present[centre+w-1] && present[centre+1],
-                "A spherical colour patch lost its centre or the longitude wrap");
-        for (std::size_t p=0;p<present.size();++p) {
-            const auto distance=angle(p);
-            if (std::abs(distance-limit)>1e-10)
-                require(present[p]==(distance<limit),"Spherical colour patch omitted an observable ray");
-        }
-    }
-}
-
-void verify_minimum_colour_correction() {
-    constexpr Vector original{.27,0.,1.},peer{.39,0.,1.};
-    const auto table=panorama::detail::native_fisheye::linear_table();
-    const auto peer_code=encode(peer)[0];
-    LocalColourCorrection model;
-    model.offset[0]=.14;
-    const auto fits=[&](double step) {
-        const auto corrected=scale_unbalanced_colour(model,step).apply(original,1.,0.,0.);
-        require(corrected[1]==original[1] && corrected[2]==original[2],
-                "Scaling one colour channel modified a protected component");
-        return std::abs(corrected[0]-peer[0])<=local_rgb_limit &&
-               std::abs(table[encode(corrected)[0]]-table[peer_code])<=local_rgb_limit;
-    };
-    const auto strength=minimum_colour_strength(fits);
-    require(strength && *strength>0. && *strength<1. && fits(*strength) && !fits(*strength-1e-8),
-            "The minimum preserved both the linear measurement and the final PNG code");
-    require(!minimum_colour_strength([](double){return false;}) &&
-                minimum_colour_strength([](double){return true;})==0.,
-            "A missing or unnecessary colour correction was assigned a strength");
-}
-
-void verify_local_colour_models() {
-    verify_spherical_colour_patch();
-    verify_minimum_colour_correction();
-    const auto table=panorama::detail::native_fisheye::linear_table();
-    const Color a{100,100,100},b{101,101,101};
-    const auto one_code=table[101]-table[100];
-    require(resolved_colour_excess(table,a,b,one_code)==0 &&
-                resolved_colour_excess(table,a,b,2*one_code)>0,
-            "Encoded rounding was mistaken for a resolvable tonal seam");
-    std::vector<LocalColourObservation> gain_data,plane_data;
-    std::vector<std::uint8_t> validation;
-    for (int y=-6;y<=6;++y)
-        for (int x=-6;x<=6;++x) {
-            const auto u=x/6.,v=y/6.;
-            const auto sector=unsigned(x>=0)+2U*unsigned(y>=0);
-            const double signal=.33+.15*u+.08*v;
-            const Vector rgb{signal,signal,signal};
-            const double transformed=.82*signal+.09;
-            const double spatial=signal+.066+.026*u-.019*v;
-            gain_data.push_back({rgb,{transformed,transformed,transformed},{},1,u,v,sector});
-            plane_data.push_back({rgb,{spatial,spatial,spatial},{},1,u,v,sector});
-            validation.push_back(!colour_training_sector(sector));
-        }
-    const auto affine=fit_local_colour(LocalColourModel::affine,gain_data,validation);
-    const auto plane=fit_local_colour(LocalColourModel::plane,plane_data,validation);
-    require(measured_rgb_channels({0.,.5,.99999})==2U &&
-                measured_rgb_channels({.25,.5,.75})==all_rgb_channels,
-            "Quantized black and white entered the channel-wise colour fit");
-    const auto red_only=fit_local_colour(LocalColourModel::plane,plane_data,validation,1U);
-    require(red_only && plane && red_only->offset[0]==plane->offset[0] &&
-                red_only->horizontal[0]==plane->horizontal[0] && red_only->vertical[0]==plane->vertical[0],
-            "Selecting one channel changed the supported colour relation");
-    const Vector clipped{.5,0.,1.};
-    const auto corrected=red_only->apply(clipped,1.,.2,-.4);
-    require(corrected[0]!=clipped[0] && corrected[1]==clipped[1] && corrected[2]==clipped[2],
-            "A channel-wise model changed a clipped channel outside its measured support");
-    require(affine && std::abs(affine->gain[0]-.82)<1e-10 && std::abs(affine->offset[0]-.09)<1e-10,
-            "Local affine colour did not recover the independent camera response");
-    require(plane && std::abs(plane->offset[0]-.066)<1e-10 &&
-                std::abs(plane->horizontal[0]-.026)<1e-10 && std::abs(plane->vertical[0]+.019)<1e-10,
-            "Local colour slope missed the separately observed colour field");
-    require(std::abs(plane->apply({.3,.3,.3},.5,.2,-.4)[0]-(.3+.5*(.066+.026*.2+.019*.4)))<1e-10,
-            "The colour field ignored the spatial falloff at the patch boundary");
-    const auto left=affine->apply({.3,.3,.3},.5,.2,-.4);
-    const auto right=affine->apply_inverse({.336,.336,.336},.5,.2,-.4);
-    require(std::abs(left[0]-.318)<1e-10 && std::abs(right[0]-left[0])<1e-10,
-            "Balanced colour failed to meet at the midpoint of equivalent original RGB");
-    const auto fixed=plane->apply_inverse({.3,.3,.3},0.,.2,-.4);
-    require(fixed==Vector{.3,.3,.3},"The inverse colour correction changed the fixed boundary");
-}
-
 // Fit on two opposite sectors and test the exact same coefficients on the other two.
-panorama::fisheye_cli::ColourAudit render_frozen_colour(const fs::path &destination,const SeamProjectionEvidence &base,
+panorama::fisheye_cli::ColourAudit render_frozen_colour(std::ostream &diagnostics, const fs::path &destination,const SeamProjectionEvidence &base,
                         const SeamSamples &samples,
                         std::span<const CalibratedRayCamera> cameras,std::span<const Vector> rays,
                         std::size_t w,std::size_t h,const std::optional<fs::path> &local,
@@ -1154,5 +943,5 @@ panorama::fisheye_cli::ColourAudit render_frozen_colour(const fs::path &destinat
     }
     const auto path=destination/"spherical-colour-test.png";
     write_coverage_png(path,rgb,mask);
-    return audit_colour_png(path,base,samples,w,h,local,rim,measured_edges);
+    return audit_colour_png(diagnostics, path,base,samples,w,h,local,rim,measured_edges);
 }

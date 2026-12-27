@@ -252,7 +252,7 @@ private:
     std::map<std::size_t,std::vector<std::uint8_t>> domains_;
 };
 
-panorama::fisheye_cli::ColourAudit repair_selected_sources(
+panorama::fisheye_cli::ColourAudit repair_selected_sources(std::ostream &diagnostics,
     const fs::path &output,const fs::path &selected,const SeamProjectionEvidence &seam,
     const SeamSamples &samples,std::size_t width,std::size_t height,
     const std::optional<fs::path> &local,
@@ -332,7 +332,7 @@ panorama::fisheye_cli::ColourAudit repair_selected_sources(
         stbi_load(candidate.string().c_str(),&w,&h,&c,4),stbi_image_free);
     require(checked && std::size_t(w)==width && std::size_t(h)==height && c==4 &&
             std::equal(rgba.begin(),rgba.end(),checked.get()),"Encoded source repair failed exact replay");
-    auto after=audit_colour_png(candidate,basis,samples,width,height,local,{},measured,true,splits);
+    auto after=audit_colour_png(diagnostics, candidate,basis,samples,width,height,local,{},measured,true,splits);
     const auto introduces_edge=[&](const auto &e) {
         return std::ranges::none_of(before.residuals,[&](const auto &old) {return e.from==old.from && e.to==old.to;});
     };

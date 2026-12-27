@@ -69,23 +69,7 @@ void observe_off_centre_rim(OffCentreRim &out,const RgbImage &image,const Sensor
         out.candidates.insert_or_assign(pixel,candidate);
 }
 
-void verify_rim_area_weights() {
-    constexpr std::size_t height=512;
-    for (const auto y : {std::size_t{0},height/2,height-1}) {
-        require(rim_solid_angle_fraction(0,y,height)==0 && rim_solid_angle_fraction(0xffff,y,height)==1,
-                "Empty or full solid angle did not retain its opacity");
-        require(std::abs(rim_solid_angle_fraction(0x3333,y,height)-.5)<1e-12,
-                "Two longitude lanes must occupy half the parent area");
-        const auto portion=rim_solid_angle_fraction(0x7531,y,height);
-        const auto rest=rim_solid_angle_fraction(0x8ace,y,height);
-        require(std::abs(portion+rest-1)<1e-12,"Disjoint complementary subcells lost area");
-    }
-    const auto polar=rim_solid_angle_fraction(0x000f,0,height);
-    require(polar<.1 && std::abs(polar-rim_solid_angle_fraction(0xf000,height-1,height))<1e-12,
-            "The solid angle at a pole must follow latitude and reflect across the equator");
-}
-
-void audit_fractional_rim(const fs::path &out,bool verify,const SeamProjectionEvidence &base,
+void audit_fractional_rim(std::ostream &diagnostics, const fs::path &out,bool verify,const SeamProjectionEvidence &base,
                          const SeamSamples &conservative,const RimExtensionWitnesses &rim,
                          std::span<const FractionalRimObservation> area_samples,const std::optional<OffCentreRim> &off_centre,
                          std::size_t w,std::size_t h,
@@ -285,7 +269,7 @@ void audit_fractional_rim(const fs::path &out,bool verify,const SeamProjectionEv
                         std::equal(rgb.pixels.begin()+3*p,rgb.pixels.begin()+3*p+3,image.get()+4*p),
                     "Fractional rim has inconsistent RGB or alpha");
     }
-    std::cerr<<report.str()<<'\n';
+    diagnostics<<report.str()<<'\n';
 }
 
 // The three input layers have already been checked against the same JPEGs.

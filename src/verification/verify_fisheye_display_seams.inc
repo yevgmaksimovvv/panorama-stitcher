@@ -254,7 +254,7 @@ void write_display_seam_view(const fs::path &output,std::string_view report_name
     }
 }
 
-void finish_selected_boundaries(const fs::path &selected,const SeamProjectionEvidence &reference,
+void finish_selected_boundaries(std::ostream &diagnostics, const fs::path &selected,const SeamProjectionEvidence &reference,
         const SeamSamples &samples,std::size_t w,std::size_t h,const std::optional<fs::path> &local,
         std::span<const panorama::fisheye_cli::RimCell> rim,
         std::span<const panorama::fisheye_cli::SubpixelSeamWitness> witnesses,
@@ -283,9 +283,9 @@ void finish_selected_boundaries(const fs::path &selected,const SeamProjectionEvi
         return;
     const auto proposal=selected.parent_path()/"followup-seam-trial.png";
     write_fractional_coverage_png(proposal,candidate,opacity);
-    const auto local_check=audit_colour_png(proposal,accepted,samples,w,h,local,rim,witnesses,true);
+    const auto local_check=audit_colour_png(diagnostics, proposal,accepted,samples,w,h,local,rim,witnesses,true);
     if (local_check.safe && local_check.conflicts_after<current.conflicts_after) {
-        auto final_check=audit_colour_png(proposal,reference,samples,w,h,local,rim,witnesses,true);
+        auto final_check=audit_colour_png(diagnostics, proposal,reference,samples,w,h,local,rim,witnesses,true);
         if (final_check.safe && final_check.conflicts_after<current.conflicts_after) {
             fs::copy_file(proposal,selected,fs::copy_options::overwrite_existing);
             final_check.restored_detail_pixels=current.restored_detail_pixels;
