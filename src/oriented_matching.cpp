@@ -225,7 +225,7 @@ OrientedFeatures extract_oriented_features(const FloatImage &input, const Orient
                               ? dominant_patch_orientations(gradients, p.x, p.y, c.patch_radius, c.maximum_orientations)
                               : std::vector<double>{0};
             if (angles.empty())
-                result.rejected.push_back({detection, 0, "no_orientation"});
+                result.rejected.push_back({detection, 0, VariantRejection::no_orientation});
             for (auto angle : angles) {
                 const auto patch = sample_canonical_patch(smooth, p.x, p.y, angle, c.patch_radius, c.minimum_stddev);
                 if (patch) {
@@ -233,14 +233,14 @@ OrientedFeatures extract_oriented_features(const FloatImage &input, const Orient
                     if (c.descriptor == OrientedDescriptor::gradient_histogram) {
                         const auto gradient = sample_gradient_descriptor(gradients, p.x, p.y, angle, c.patch_radius);
                         if (!gradient) {
-                            result.rejected.push_back({detection, angle, "unobservable_gradient_descriptor"});
+                            result.rejected.push_back({detection, angle, VariantRejection::no_gradient});
                             continue;
                         }
                         descriptor.gradient = *gradient;
                     }
                     result.descriptors.push_back(descriptor);
                 } else
-                    result.rejected.push_back({detection, angle, "low_contrast_or_boundary"});
+                    result.rejected.push_back({detection, angle, VariantRejection::low_contrast});
             }
         }
         result.pyramid.back().detections = points.size();

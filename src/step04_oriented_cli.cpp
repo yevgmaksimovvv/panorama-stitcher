@@ -86,7 +86,7 @@ OrientedPair analyze_oriented_pair(const RgbImage &a, const RgbImage &b, const O
     return {std::move(left), std::move(right), std::move(matches)};
 }
 void write_oriented_pair(const std::filesystem::path &root, const RgbImage &a, const RgbImage &b,
-                         const OrientedPair &result, const OrientedConfig &config, const MatchConfig &matching) {
+                         OrientedPairView result, const OrientedConfig &config, const MatchConfig &matching) {
     std::filesystem::create_directories(root);
     write_rgb_png(root / "left.png", a);
     write_rgb_png(root / "right.png", b);
@@ -176,7 +176,7 @@ int run_step04_oriented(std::span<const std::string_view> argv, std::ostream &ou
             throw std::invalid_argument("Output must not be either source directory");
         const auto a = read_rgb8(left, harris_pixel_budget), b = read_rgb8(right, harris_pixel_budget);
         const auto result = analyze_oriented_pair(a, b, config, matching);
-        write_oriented_pair(root, a, b, result, config, matching);
+        write_oriented_pair(root, a, b, {result.left, result.right, result.matching}, config, matching);
         out << "Oriented matching: " << result.left.groups.size() << " x " << result.right.groups.size()
             << " physical groups, " << result.matching.matches.size() << " accepted\n";
         return 0;

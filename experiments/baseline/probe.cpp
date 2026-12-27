@@ -4,6 +4,7 @@
 #include <chrono>
 #include <iostream>
 #include <mutex>
+#include <set>
 #include <stdexcept>
 #include <sys/resource.h>
 
@@ -124,20 +125,41 @@ int main(int argc, char **argv) {
 #else
 #error "Define RSS units for this platform"
 #endif
-    Volume stored;
+    // A logical occurrence need not own separate buffers. All five vectors
+    // belong to the same immutable snapshot, alive throughout this traversal.
+    Volume stored, unique;
+    std::set<const OrientedFeatures *> seen;
+    std::set<const void *> buffers;
+    const auto retain = [&](const OrientedFeatures &features) {
+        stored.add(features);
+        if (!seen.insert(&features).second)
+            return;
+        const auto check = [&](const auto &v) {
+            if (v.capacity() && !buffers.insert(v.data()).second)
+                throw std::logic_error("Distinct snapshots share vector storage");
+        };
+        check(features.groups);
+        check(features.detections);
+        check(features.descriptors);
+        check(features.rejected);
+        check(features.pyramid);
+        unique.add(features);
+    };
     std::cout << "{\"pairs\":" << result.pairs.size() << ",\"graph\":\"" << result.graph.status
               << "\",\"model_samples\":" << result.total_model_samples << ",\"pair_decisions\":[";
     bool first = true;
     for (const auto &pair : result.pairs) {
         for (const auto &attempt : pair.attempts) {
-            stored.add(attempt.alignment.left);
-            stored.add(attempt.alignment.right);
+            retain(attempt.alignment.left);
+            retain(attempt.alignment.right);
         }
         std::cout << (first ? "" : ",") << "[\"" << pair.status << "\"," << pair.selected_attempt
                   << "," << pair.attempts.size() << ",\"" << pair.stop_reason << "\"]";
         first = false;
     }
-    std::cout << "],\"stored\":" << stored << ",\"timings\":{\"pairs_s\":" << Seconds(pairs_done - start).count()
+    std::cout << "],\"stored\":" << stored << ",\"unique\":" << unique
+              << ",\"unique_arrays\":" << buffers.size()
+              << ",\"timings\":{\"pairs_s\":" << Seconds(pairs_done - start).count()
               << ",\"graph_s\":" << Seconds(finish - pairs_done).count()
               << ",\"total_s\":" << Seconds(finish - start).count() << ",\"rss_bytes\":" << peak;
 #ifdef COUNT_EXTRACTIONS
@@ -149,4 +171,5 @@ int main(int argc, char **argv) {
     std::cout << "}";
 #endif
     std::cout << "}\n";
+    return 0;
 }

@@ -6,6 +6,8 @@
 #include <iostream>
 #include <limits>
 #include <stdexcept>
+#include <string>
+#include <type_traits>
 
 namespace {
 using namespace panorama;
@@ -231,6 +233,107 @@ void same_pair(const AdaptivePairAlignment &expected, const AdaptivePairAlignmen
                 "Feature reuse changed descriptors, matches or decisions");
     }
 }
+void same_snapshot(const AlignmentFeatures &a, const AlignmentFeatures &b) {
+    const OrientedFeatures &full = a;
+    require(&full == &b.get() && a.groups.data() == full.groups.data() &&
+                a.detections.data() == full.detections.data() && a.descriptors.data() == full.descriptors.data() &&
+                a.rejected.data() == full.rejected.data() && a.pyramid.data() == full.pyramid.data() &&
+                a.descriptor == full.descriptor && a.selection == full.selection,
+            "Feature snapshot was duplicated or its fields disagree with its owner");
+}
+void imported_reasons() {
+    const auto make = [] {
+        PairAlignment pair;
+        std::string local(128, 'a');
+        OrientedFeatures edited;
+        edited.rejected.push_back({0, 0, local});
+        edited.rejected.push_back({1, 0, std::string(128, 'b')});
+        edited.rejected.push_back({2, 0, "no_orientation"});
+        edited.rejected[2].reason = local;
+        pair.left = edited;
+        local.front() = 'x';
+        require(pair.left.rejected[0].reason.front() == 'a' && pair.left.rejected[2].reason.front() == 'a',
+                "Editing an external string changed a rejection in an imported snapshot");
+        return pair;
+    };
+    const auto rejected = make().left.rejected;
+    const auto copy = make().left.copy();
+    const auto single = make().left.rejected.back();
+    const std::vector<VariantRejection> detached = make().left.copy().rejected;
+    static_assert(std::is_same_v<decltype(*rejected.rbegin()), const VariantRejection &>);
+    require(rejected.cend() - rejected.cbegin() == 3 && rejected.rend() - rejected.rbegin() == 3 &&
+                rejected.crend() - rejected.crbegin() == 3 && rejected.crbegin()->reason == std::string(128, 'a') &&
+                copy.rejected[0].reason == std::string(128, 'a') && single.reason == std::string(128, 'a') &&
+                detached.at(1).reason == std::string(128, 'b'),
+            "Detached feature records lost the imported rejection text");
+}
+void feature_lifetime(const RgbImage &a, const RgbImage &b, const AdaptiveAlignmentConfig &config,
+                      const AdaptivePairAlignment &direct) {
+    using Side = decltype(PairAlignment::left);
+    using Descriptors = decltype(Side::descriptors);
+    static_assert(std::is_same_v<decltype(std::declval<Side &>().descriptors[0]), const OrientedPatch &>);
+    static_assert(!std::is_assignable_v<Descriptors &, Descriptors>);
+    static_assert(!std::is_assignable_v<decltype(Side::selection) &, OrientedSelection>);
+    static_assert(!std::is_assignable_v<decltype(Side::descriptor) &, decltype(Side::descriptor)>);
+    static_assert(!std::is_convertible_v<Side &&, const OrientedFeatures &>);
+
+    const auto &base = direct.attempts[0].alignment;
+    const auto &mixed = direct.attempts[1].alignment;
+    same_snapshot(base.left, mixed.left);
+    same_snapshot(base.right, mixed.right);
+    require(&base.left.get() != &direct.attempts[2].alignment.left.get() &&
+                !base.descriptor_matches.proposals.empty() &&
+                base.descriptor_matches.proposals.data() != mixed.descriptor_matches.proposals.data() &&
+                base.left_anchor_quality.empty() && !mixed.left_anchor_quality.empty(),
+            "Retry features or per-strategy diagnostics were conflated");
+
+    auto series = [&] {
+        std::vector<RgbImage> inputs{a, b, a, b, b};
+        return align_series_geometry(inputs, {}, config);
+    }();
+    const auto *original = series.pairs[0].attempts[0].alignment.left.descriptors.data();
+    auto moved = std::move(series);
+    same_pair(direct, moved.pairs[0]);
+    for (std::size_t i = 0; i < direct.attempts.size(); ++i) {
+        const auto &pair = moved.pairs[0].attempts[i].alignment;
+        same_snapshot(pair.left, moved.pairs[2].attempts.at(i).alignment.left);
+        same_snapshot(pair.right, moved.pairs[4].attempts.at(i).alignment.left);
+    }
+    auto pair = moved.pairs[0];
+    moved = {};
+    auto view = selected_alignment_view(pair);
+    same_snapshot(view.left, pair.attempts[pair.selected_attempt].alignment.left);
+    auto attempt = pair.attempts[0];
+    attempt.alignment.stages[0].decision = "local_edit";
+    attempt.alignment.descriptor_matches.proposals.clear();
+    same_pair(direct, pair);
+    require(pair.attempts[0].alignment.stages[0].decision != "local_edit",
+            "Editing a copied stage changed the source attempt");
+    pair = {};
+    view = {};
+    auto side = attempt.alignment.left;
+    attempt = {};
+    require(side.descriptors.data() == original && side.descriptors.front().gradient.values ==
+                base.left.descriptors.front().gradient.values,
+            "A detached attempt lost its feature buffers");
+
+    const auto descriptors = side.descriptors;
+    auto editable = side.copy();
+    side = mixed.right;
+    same_snapshot(side, mixed.right);
+    side = std::move(editable);
+    editable.descriptors.clear();
+    require(side.descriptors.size() == descriptors.size() && side.descriptors.data() != original,
+            "An external writable buffer was adopted into an immutable snapshot");
+    side = AlignmentFeatures{};
+    require(side.groups.empty() && descriptors.data() == original &&
+                descriptors.at(0).gradient.values == base.left.descriptors.front().gradient.values,
+            "An individually copied field was invalidated by reassignment");
+
+    const auto standalone = align_pair(a, b, config.base).left.descriptors;
+    require(standalone.size() == descriptors.size() && standalone.front().x == descriptors.front().x,
+            "Standalone pair features depend on the lifetime of a temporary result");
+}
 void feature_reuse() {
     RgbImage a{96, 72, std::vector<std::uint8_t>(96 * 72 * 3)}, b = a;
     std::uint32_t seed = 7;
@@ -243,14 +346,24 @@ void feature_reuse() {
     const auto direct = align_pair_adaptive(a, b, config);
     require(direct.attempts.size() == 3 && !direct.attempts.front().alignment.left.descriptors.empty(),
             "Need a textured pair with a richer retry");
+    feature_lifetime(a, b, config, direct);
+    detail::AdaptiveFeatureCache disabled(0);
+    const auto uncached = disabled.align(a, b, config);
+    same_pair(direct, uncached);
+    same_snapshot(uncached.attempts[0].alignment.left, uncached.attempts[1].alignment.left);
+    require(!disabled.size() && !disabled.retained_bytes(), "Disabled cache retained features");
     detail::AdaptiveFeatureCache cache;
     same_pair(direct, cache.align(a, b, config));
     const auto bytes = cache.retained_bytes();
     same_pair(align_pair_adaptive(b, a, config), cache.align(b, a, config));
     require(cache.size() == 4 && bytes && cache.retained_bytes() == bytes, "Retry profiles were not reused");
     detail::AdaptiveFeatureCache limited(bytes - 1);
-    same_pair(direct, limited.align(a, b, config));
-    same_pair(direct, limited.align(a, b, config));
+    const auto first_limited = limited.align(a, b, config), next_limited = limited.align(a, b, config);
+    same_pair(direct, first_limited);
+    same_pair(direct, next_limited);
+    same_snapshot(first_limited.attempts[0].alignment.left, next_limited.attempts[1].alignment.left);
+    require(&first_limited.attempts.back().alignment.right.get() != &next_limited.attempts.back().alignment.right.get(),
+            "An uncached retry was retained across pairs");
     require(limited.size() == 3 && limited.retained_bytes() < bytes, "Cache exceeded its storage budget");
 
     auto two = config;
@@ -280,6 +393,7 @@ void feature_reuse() {
             "Series shared features after the frame order changed");
 }
 void images() {
+    imported_reasons();
     feature_reuse();
     RgbImage texture{128, 96, std::vector<std::uint8_t>(128 * 96 * 3)};
     for (std::size_t y = 0; y < 96; ++y)
