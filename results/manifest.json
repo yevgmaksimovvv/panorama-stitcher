@@ -1,17 +1,10 @@
 {
   "snapshot_date": "2026-10-20",
   "source_code_commit": "0b10fbbe31b7990cd43de3f730f3a28a1dc08995",
-  "document_pages": 38,
-  "sections": 24,
   "figures": 30,
   "unmodified_copies": true,
   "graf_six_final_panorama_accepted": false,
   "files": [
-    {
-      "file": "Панорамы_пошагово_и_все_результаты.docx",
-      "bytes": 47921727,
-      "sha256": "e272ca7df2b7797615d0d9ee93364a983aacc250affc330a99d2acd9d4bea562"
-    },
     {
       "file": "01_Иллюстрации/рисунок-01.png",
       "bytes": 1446889,

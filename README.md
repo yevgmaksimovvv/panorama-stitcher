@@ -29,11 +29,11 @@
 ## Карта проекта
 
 - **[Методички к защите](docs/report/guides/)** · [Шесть индивидуальных разборов, 85 стр.](https://raw.githubusercontent.com/yevgmaksimovvv/panorama-stitcher/main/docs/report/guides/Panorama-Guides.pdf) · [С переходами к курсовой, 285 стр.](https://raw.githubusercontent.com/yevgmaksimovvv/panorama-stitcher/main/docs/report/guides/Panorama-Reader.pdf)
-- **Отчёт.** [Итоговая версия в PDF и Word](docs/report/) · [Технический отчёт о движке](results/panorama-engine-report-2026-11-30.docx) · [Исследование восстановления пропусков](results/panorama-gap-theory/panorama-gap-theory.pdf)
+- **Отчёты.** [Общий отчёт в PDF](docs/report/Panorama-Group.pdf) · [Общий отчёт в Word](docs/report/Panorama-Group.docx) · [Шесть индивидуальных отчётов НИП в Word и PDF](docs/report/individual-practice/)
 - **Примеры.** [Галерея и полноразмерные PNG](results/panoramas/) · [Параметры сцен и результаты проверки](results/panoramas/scenes.json) · [Этапы обработки в иллюстрациях](docs/RESULTS.md)
 - **Алгоритмы.** [Качество снимка](src/quality.cpp) → [Совмещение кадров](src/fisheye_pipeline.cpp) → [Выбор шва](src/seam.cpp) → [Сборка сферы](src/spherical_composition.cpp) → [Измерение покрытия](src/spherical_coverage.cpp)
 - **Разработка.** [Сборка и параметры запуска](docs/BUILDING.md) · [Интерфейсы C++](include/panorama/) · [Веб-просмотрщик](viewer/) · [Тесты](tests/) · [Сторонние компоненты](third_party/)
-- **История проекта.** [Результаты проверок](docs/CURRENT_STATUS.md) · [Журнал изменений](CHANGELOG.md) · [Ранние отчёты и иллюстрации](results/)
+- **История проекта.** [Результаты проверок](docs/CURRENT_STATUS.md) · [Журнал изменений](CHANGELOG.md)
 
 ## Быстрый старт
 
