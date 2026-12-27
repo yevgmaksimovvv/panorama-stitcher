@@ -1856,23 +1856,122 @@ struct StitchPublication {
     bool floor_seam_recovered=false;
 };
 
-StitchPublication write_export_report(
-const fs::path &publish,const Coverage &coverage,const Verification &proof,
-                                const FloorSelection &floor,bool registered_floor,bool measured_verified,
-                                bool opencv_sift,bool rectilinear,bool search_relative_rim,bool used_device_aperture,
-                                bool ring_horizon_requested,bool line_horizon_requested,std::size_t capture_count,bool dual_fisheye,
-                                std::span<const fs::path> originals,std::span<const std::size_t> reference_slots,
-                                bool bearing_profile_requested,bool bearing_profile_selected,
-                                const fs::path &selected_poses,const fs::path *duplicate_rig,const fs::path &certified_circles,
-                                DualOverlapMatcher dual_overlap,bool dual_optical_centres,bool separate_centres_selected,
-                                const std::optional<PublishedSeamProof> &selected_proof,
-                                const panorama::fisheye_cli::DisplayTransitionAudit *registered_observed_audit,
-                                const fs::path &coverage_projection,const fs::path *source_line_rig,
-                                std::optional<panorama::fisheye_cli::VerifiedHorizon> *selected_horizon,
-                                const FloorContourResiduals *contour_review,const DualSeamReview *dual_geometry) {
+struct CalibrationConfig {
+    bool opencv_sift=false;
+    bool rectilinear=false;
+    bool search_relative_rim=false;
+    std::optional<fs::path> device_reference;
+    bool rectangular_insets=false;
+    bool rotation_bundle=false;
+    bool rectangular_regions=false;
+    bool bearing_profile=false;
+    bool full_bearing_review=false;
+    bool dual_fisheye=false;
+    DualOverlapMatcher dual_overlap=DualOverlapMatcher::none;
+    bool dual_optical_centres=false;
+};
+
+enum class MultibandPolicy { standard, requested, automatic_floor };
+
+struct SeamConfig {
+    bool block_exposure=false;
+    bool coupled_seams=false;
+    bool verify_boundary_seams=false;
+    bool encoded_split_seams=false;
+    bool repair_sources=false;
+    MultibandPolicy multiband=MultibandPolicy::standard;
+    bool saturated_tone=false;
+    bool aligned_tone=false;
+    bool wide_seams=false;
+    bool dual_seam_geometry=false;
+};
+
+struct FloorConfig {
+    bool guard_floor_tone=false;
+    bool native_floor_samples=false;
+    bool cut_floor_grid=false;
+    bool floor_seam_geometry=false;
+    bool floor_seam_recovery=false;
+};
+
+struct ExportConfig {
+    std::size_t sphere_width=panorama::fisheye_cli::default_sphere_width;
+    bool preview_requested=false;
+    bool export_requested=false;
+    bool ring_horizon_requested=false;
+    bool line_horizon_requested=false;
+    bool source_line_horizon=false;
+    bool duplicate_review=false;
+    bool coverage_diagnostic=false;
+    bool print_result=true;
+};
+
+// CLI conflicts are diagnosed before creating the destination. Check the
+// resolved settings here as well, including routes that bypass the parser.
+struct StitchConfig {
+    CalibrationConfig calibration;
+    SeamConfig seams;
+    FloorConfig floor;
+    ExportConfig output;
+
+    void validate(bool has_exposures) const {
+        require(panorama::fisheye_cli::supported_sphere_width(output.sphere_width),"Unsupported stitch width");
+        require(!output.export_requested || output.preview_requested,"Export requires a preview");
+        require(!calibration.full_bearing_review || calibration.bearing_profile,"Missing bearing profile");
+        require(!calibration.bearing_profile || (calibration.opencv_sift && !calibration.rectilinear &&
+                output.export_requested && !seams.block_exposure),"Incompatible bearing profile");
+        require(!calibration.rotation_bundle || (calibration.rectilinear && calibration.opencv_sift),
+                "Rotation bundle requires rectilinear SIFT calibration");
+        require(!calibration.dual_fisheye || (calibration.opencv_sift && calibration.search_relative_rim &&
+                !calibration.rectilinear && !has_exposures),"Invalid dual-fisheye configuration");
+        require(calibration.dual_fisheye || (!seams.dual_seam_geometry && calibration.dual_overlap==DualOverlapMatcher::none),
+                "Dual geometry and overlap require a packed input");
+        require(!has_exposures || (calibration.search_relative_rim && calibration.rectangular_insets),
+                "Incomplete exposure calibration");
+        require(!output.ring_horizon_requested || calibration.device_reference || has_exposures,
+                "Missing aperture evidence for ring orientation");
+        require(!seams.verify_boundary_seams || seams.coupled_seams,"Missing coupled seams");
+        require(!seams.coupled_seams || (output.export_requested && !seams.block_exposure),
+                "Incompatible coupled seams");
+        require(!floor.cut_floor_grid || floor.native_floor_samples,"Floor grid requires native samples");
+        require(!floor.floor_seam_geometry || (calibration.full_bearing_review && output.line_horizon_requested),
+                "Missing floor geometry evidence");
+        require(!floor.floor_seam_recovery || (floor.floor_seam_geometry && seams.coupled_seams && !calibration.dual_fisheye),
+                "Incomplete floor recovery configuration");
+    }
+};
+
+// Non-owning view of the selected raster and its evidence for the duration of reporting.
+struct SelectedExport {
+    const Coverage &coverage;
+    const Verification &proof;
+    const FloorSelection &floor;
+    bool registered_floor;
+    bool measured_verified;
+    std::size_t capture_count;
+    std::span<const fs::path> originals;
+    std::span<const std::size_t> reference_slots;
+    const fs::path &rig;
+    const fs::path &aperture;
+    bool bearing_profile_selected;
+    bool separate_centres_selected;
+    const std::optional<PublishedSeamProof> &selected_proof;
+    const panorama::fisheye_cli::DisplayTransitionAudit *registered_observed_audit;
+    const FloorContourResiduals *contour_review;
+    const DualSeamReview *dual_geometry;
+};
+
+StitchPublication write_export_report(const fs::path &publish,const SelectedExport &selected,
+        const StitchConfig &config,std::optional<panorama::fisheye_cli::VerifiedHorizon> *selected_horizon) {
+    const auto &coverage=selected.coverage;
+    const auto &proof=selected.proof;
+    const auto &floor=selected.floor;
+    const auto &selected_proof=selected.selected_proof;
+    const auto &lens=config.calibration;
+    const auto &output=config.output;
     const auto bound=panorama::read_spherical_view_manifest(publish);
     const auto image=selected_image_name(publish);
-    require(!dual_geometry || dual_geometry->image==image,"Geometry review refers to a different selected PNG");
+    require(!selected.dual_geometry || selected.dual_geometry->image==image,"Geometry review refers to a different selected PNG");
     const auto selection=fs::path(image).stem().string();
     require(!selected_proof || selected_proof->image==image,
             "Selected seam proof refers to a different exported raster");
@@ -1933,10 +2032,10 @@ const fs::path &publish,const Coverage &coverage,const Verification &proof,
         edges.close();
         require(bool(edges),"Could not bind seam evidence to the selected panorama");
     }
-    else if (registered_observed_audit) {
-        require(registered_floor && inferred && image=="floor-transition-preview.png",
+    else if (selected.registered_observed_audit) {
+        require(selected.registered_floor && inferred && image=="floor-transition-preview.png",
                 "Observed seam audit refers to a different registered export");
-        for (const auto &edge:registered_observed_audit->residuals) {
+        for (const auto &edge:selected.registered_observed_audit->residuals) {
             require(edge.from<area && edge.to<area && !inferred->pixels[3*edge.from] && !inferred->pixels[3*edge.to] &&
                     view.at(edge.from)[3]==255 && view.at(edge.to)[3]==255,
                     "Observed seam audit escaped the verified layer in the registered export");
@@ -1944,8 +2043,8 @@ const fs::path &publish,const Coverage &coverage,const Verification &proof,
                 review.pixels[3*edge.from+1]=review.pixels[3*edge.to+1]=255;
         }
     }
-    else if(contour_review && contour_review->has_value()) {
-        for(const auto &[p,q]:**contour_review) {
+    else if(selected.contour_review && selected.contour_review->has_value()) {
+        for(const auto &[p,q]:**selected.contour_review) {
             require(p<area && q<area,"Contour floor witness escaped its export");
             review.pixels[3*p+1]=review.pixels[3*q+1]=255;
         }
@@ -1968,32 +2067,33 @@ const fs::path &publish,const Coverage &coverage,const Verification &proof,
     std::ofstream report(publish/"export-report.json");
     report<<"{\"image\":";
     write_json_text(report,image);
-    if (opencv_sift)
+    if (lens.opencv_sift)
         report<<",\"feature_provider\":\"opencv_sift\"";
-    if (opencv_sift)
-        write_export_original_matches(report,publish,proof.original_pairs,reference_slots);
-    if (!coverage_projection.empty())
-        write_coverage_diagnostic(report,publish,image,view,coverage,coverage_projection,reference_slots);
-    if (bearing_profile_requested)
+    if (lens.opencv_sift)
+        write_export_original_matches(report,publish,proof.original_pairs,selected.reference_slots);
+    if (output.coverage_diagnostic)
+        write_coverage_diagnostic(report,publish,image,view,coverage,selected.aperture/"source-map.png",selected.reference_slots);
+    if (lens.bearing_profile)
         report<<",\"bearing_profile_decision\":\"../logs/bearing-profile/selection.json\"";
-    const auto unconfirmed_geometry=bearing_profile_selected && !registered_floor && !floor.selected_frame && !inferred
-        ? write_unconfirmed_seam_coverage(report,publish,image,view,coverage,originals.size(),reference_slots,proof.original_pairs)
+    const auto unconfirmed_geometry=selected.bearing_profile_selected && !selected.registered_floor && !floor.selected_frame && !inferred
+        ? write_unconfirmed_seam_coverage(report,publish,image,view,coverage,selected.originals.size(),selected.reference_slots,proof.original_pairs)
         : 0;
-    const auto duplicates=duplicate_rig ? write_duplicate_export_review(report,publish,image,view,coverage,
-        originals,reference_slots,*duplicate_rig,certified_circles,inferred,registered_floor) : 0;
-    if (dual_geometry)
-        write_dual_seam_review(report,*dual_geometry);
-    if (dual_overlap!=DualOverlapMatcher::none)
-        report<<",\"overlap_matcher\":\""<<overlap_matcher_name(dual_overlap)<<'"';
-    if (dual_optical_centres)
-        report<<",\"dual_optical_centres\":{\"selected\":"<<std::boolalpha<<separate_centres_selected
+    const auto duplicates=output.duplicate_review ? write_duplicate_export_review(report,publish,image,view,coverage,
+        selected.originals,selected.reference_slots,selected.rig,lens.search_relative_rim ? selected.aperture/"circles.csv" : fs::path{},
+        inferred,selected.registered_floor) : 0;
+    if (selected.dual_geometry)
+        write_dual_seam_review(report,*selected.dual_geometry);
+    if (lens.dual_overlap!=DualOverlapMatcher::none)
+        report<<",\"overlap_matcher\":\""<<overlap_matcher_name(lens.dual_overlap)<<'"';
+    if (lens.dual_optical_centres)
+        report<<",\"dual_optical_centres\":{\"selected\":"<<std::boolalpha<<selected.separate_centres_selected
               <<",\"decision\":\"../logs/dual-optical-centres/selection.json\","
                 "\"selected_model\":\"../logs/selected-rig/metrics.json\"}";
-    if (rectilinear)
+    if (lens.rectilinear)
         report<<",\"lens_model\":\"rectilinear\"";
-    if (search_relative_rim)
+    if (lens.search_relative_rim)
         report<<",\"relative_rim_search\":true";
-    if (used_device_aperture)
+    if (fs::is_regular_file(selected.aperture/"device-apertures.csv"))
         report<<",\"uses_device_aperture\":true";
     if (fs::is_regular_file(publish/"rectangular-insets.csv"))
         report<<",\"rectangular_insets\":\"rectangular-insets.csv\"";
@@ -2004,8 +2104,8 @@ const fs::path &publish,const Coverage &coverage,const Verification &proof,
     const bool selected_exposures=fs::is_regular_file(publish/"exposure-selection.csv");
     if (selected_exposures)
         report<<",\"exposure_selection\":\"exposure-selection.csv\"";
-    if (selected_exposures || capture_count>panorama::default_fisheye_source_limit)
-        report<<",\"capture_input_frames\":"<<capture_count<<",\"render_input_frames\":"<<originals.size();
+    if (selected_exposures || selected.capture_count>panorama::default_fisheye_source_limit)
+        report<<",\"capture_input_frames\":"<<selected.capture_count<<",\"render_input_frames\":"<<selected.originals.size();
     report<<",\"width\":"<<coverage.width<<",\"height\":"<<coverage.height
           <<",\"coverage_mask\":\"export-coverage.png\",\"review_mask\":\"export-review.png\""
             ",\"basis_status\":\"status.json\",\"inferred_mask\":";
@@ -2020,7 +2120,7 @@ const fs::path &publish,const Coverage &coverage,const Verification &proof,
     auto horizon=ring_horizon ? ring_horizon : floor.down
         ? panorama::fisheye_cli::verify_horizon(raw,coverage.width,coverage.height,*floor.down) : std::nullopt;
     bool line_horizon_selected=false;
-    if (line_horizon_requested && horizon && !ring_horizon) {
+    if (output.line_horizon_requested && horizon && !ring_horizon) {
         const auto seed=panorama::fisheye_cli::horizon_down(*horizon);
         const auto refined=panorama::fisheye_cli::verify_horizon(raw,coverage.width,coverage.height,seed,true);
         if (refined && refined->refinement_heldout_after>refined->refinement_heldout_before) {
@@ -2028,24 +2128,24 @@ const fs::path &publish,const Coverage &coverage,const Verification &proof,
             line_horizon_selected=true;
         }
     }
-    const auto nominal_line_horizon=line_horizon_requested && !horizon && !ring_horizon_requested
+    const auto nominal_line_horizon=output.line_horizon_requested && !horizon && !output.ring_horizon_requested
         ? panorama::fisheye_cli::verify_nominal_line_horizon(raw,coverage.width,coverage.height) : std::nullopt;
     if (nominal_line_horizon)
         horizon=nominal_line_horizon;
     std::optional<panorama::fisheye_cli::SourceLineHorizon> source_line;
-    if (source_line_rig && !horizon) {
+    if (output.source_line_horizon && !horizon) {
         source_line=panorama::fisheye_cli::review_source_line_horizon(raw,coverage.width,coverage.height,
-            *source_line_rig,originals,reference_slots,publish/"source-line-horizon.csv");
+            selected.rig,selected.originals,selected.reference_slots,publish/"source-line-horizon.csv");
         horizon=source_line->horizon;
     }
     if(selected_horizon)*selected_horizon=horizon;
     const bool seams_verified=selected_proof
         ? selected_proof->audit.safe && selected_proof->audit.measured_cross_edges &&
           !selected_conflicts && selected_proof->audit.unmeasured_cross_edges.empty()
-        : measured_verified;
-    const bool verified_before_wide_review=seams_verified && (!ring_horizon_requested || ring_horizon) &&
+        : selected.measured_verified;
+    const bool verified_before_wide_review=seams_verified && (!output.ring_horizon_requested || ring_horizon) &&
         !uncovered && !partial && !estimated && !unconfirmed_geometry && !duplicates &&
-        (!separate_centres_selected || floor.selected_frame) && (!dual_geometry || dual_geometry->verified());
+        (!selected.separate_centres_selected || floor.selected_frame) && (!selected.dual_geometry || selected.dual_geometry->verified());
     const auto selected_status=verified_before_wide_review && (!wide || wide->conflicts.empty())
         ? "raster_and_seams_verified" : "review_required";
     report<<",\"observed_transition_mask\":"
@@ -2057,26 +2157,26 @@ const fs::path &publish,const Coverage &coverage,const Verification &proof,
           <<",\"source_map_for_measured_raster\":\"source-map.png\",\"source_legend\":\"sources.csv\""
             ",\"review_mask_channels\":[\"coverage_gap\",\"unresolved_measured_raster_witness\",\"inference_annotation\"]"
             ",\"floor_mode\":";
-    const auto floor_mode=registered_floor ? "registered_original_preview" : floor.selected_frame
+    const auto floor_mode=selected.registered_floor ? "registered_original_preview" : floor.selected_frame
         ? "verified_original" : estimated ? "inferred_preview" : "no_insert";
     write_json_text(report,floor_mode);
-    if (registered_floor && fs::is_regular_file(publish/"registered-floor-final-boundary.json"))
+    if (selected.registered_floor && fs::is_regular_file(publish/"registered-floor-final-boundary.json"))
         report<<",\"registered_floor_boundary\":\"registered-floor-final-boundary.json\"";
-    if (registered_floor && fs::is_regular_file(publish/"registered-observed-transition.json"))
+    if (selected.registered_floor && fs::is_regular_file(publish/"registered-observed-transition.json"))
         report<<",\"registered_observed_transition\":\"registered-observed-transition.json\"";
     report<<",\"floor_source_record\":";
-    if (registered_floor)
+    if (selected.registered_floor)
         report<<"\"nadir-registration.json\"";
     else if (floor.selected_frame)
         report<<"\"floor-mask.png\"";
     else
         report<<"null";
-    if (registered_floor && fs::is_regular_file(publish/"floor-grid-cut.json")) {
+    if (selected.registered_floor && fs::is_regular_file(publish/"floor-grid-cut.json")) {
         report<<",\"floor_grid_cut_report\":\"floor-grid-cut.json\"";
         if (fs::is_regular_file(publish/"floor-grid-cut-residuals.csv"))
             report<<",\"floor_grid_cut_residuals\":\"floor-grid-cut-residuals.csv\"";
     }
-    const auto provenance=registered_floor ? "registered_original" : estimated ? "inferred_or_retouched"
+    const auto provenance=selected.registered_floor ? "registered_original" : estimated ? "inferred_or_retouched"
         : floor.selected_frame ? "verified_original" : "none";
     report<<",\"floor_provenance\":{\"kind\":";
     write_json_text(report,provenance);
@@ -2088,7 +2188,7 @@ const fs::path &publish,const Coverage &coverage,const Verification &proof,
     else
         report<<"null";
     report<<",\"source_frame\":";
-    if (registered_floor)
+    if (selected.registered_floor)
         report<<floor.preview_guide->original_frame;
     else if (!estimated && floor.selected_frame)
         report<<*floor.selected_frame;
@@ -2112,24 +2212,24 @@ const fs::path &publish,const Coverage &coverage,const Verification &proof,
               <<(fs::is_regular_file(publish/"aligned-tone-mask.png") ? "\"aligned-tone-mask.png\"" : "null");
         if (fs::is_regular_file(publish/"aligned-tone-windows.csv")) {
             report<<",\"source_windows\":\"aligned-tone-windows.csv\",\"source_slot_to_original\":[";
-            for (std::size_t i=0;i<reference_slots.size();++i) {
+            for (std::size_t i=0;i<selected.reference_slots.size();++i) {
                 if (i) report<<',';
-                report<<reference_slots[i];
+                report<<selected.reference_slots[i];
             }
             report<<']';
         }
         report<<'}';
     }
-    if(contour_review && contour_review->has_value())
+    if(selected.contour_review && selected.contour_review->has_value())
         report<<",\"registered_contour_proof\":\"registered-contour-audit.json\""
                 ",\"observed_source_map_for_selected_image\":\"registered-observed-source-map.png\"";
     if (fs::is_regular_file(publish/"selected-source-map.png")) {
         report<<",\"source_map_for_selected_image\":\"selected-source-map.png\","
                   "\"source_repair_changes\":\"source-repair-changes.png\","
                   "\"source_repair_edits\":\"source-repair-edits.csv\",\"source_repair_slot_to_original\":[";
-        for (std::size_t i=0;i<reference_slots.size();++i) {
+        for (std::size_t i=0;i<selected.reference_slots.size();++i) {
             if (i) report<<',';
-            report<<reference_slots[i];
+            report<<selected.reference_slots[i];
         }
         report<<']';
     }
@@ -2160,10 +2260,10 @@ const fs::path &publish,const Coverage &coverage,const Verification &proof,
             std::ofstream splits(publish/"selected-split-seams.csv");
             splits<<"from,to,first_source,second_source,split,linear_rgb_gap,seam_excess\n"<<std::setprecision(17);
             for (const auto &edge:witnesses) {
-                require(edge.from<area && edge.to<area && edge.first_frame<reference_slots.size() &&
-                        edge.second_frame<reference_slots.size(),"Encoded split witness escaped its source grid");
-                splits<<edge.from<<','<<edge.to<<','<<reference_slots[edge.first_frame]<<','
-                      <<reference_slots[edge.second_frame]<<','<<edge.split<<','<<edge.colour_gap<<','
+                require(edge.from<area && edge.to<area && edge.first_frame<selected.reference_slots.size() &&
+                        edge.second_frame<selected.reference_slots.size(),"Encoded split witness escaped its source grid");
+                splits<<edge.from<<','<<edge.to<<','<<selected.reference_slots[edge.first_frame]<<','
+                      <<selected.reference_slots[edge.second_frame]<<','<<edge.split<<','<<edge.colour_gap<<','
                       <<edge.seam_excess<<'\n';
             }
             splits.close();
@@ -2174,12 +2274,12 @@ const fs::path &publish,const Coverage &coverage,const Verification &proof,
         report<<'}';
     }
     std::vector<std::size_t> located_dual;
-    if (dual_fisheye && capture_count>1)
-        located_dual=located_original_views(selected_poses,reference_slots);
+    if (lens.dual_fisheye && selected.capture_count>1)
+        located_dual=located_original_views(selected.rig/"poses.csv",selected.reference_slots);
     const bool one_lens_side=!located_dual.empty() && std::ranges::all_of(located_dual,[&](auto id) {
         return id%2==located_dual.front()%2;
     });
-    write_angular_coverage(report,alpha,registered_floor || !inferred ? nullptr : &*inferred,one_lens_side);
+    write_angular_coverage(report,alpha,selected.registered_floor || !inferred ? nullptr : &*inferred,one_lens_side);
     report<<",\"floor_frame_for_measured_raster\":";
     if (floor.selected_frame)
         report<<*floor.selected_frame;
@@ -2210,14 +2310,14 @@ const fs::path &publish,const Coverage &coverage,const Verification &proof,
                   <<",\"refinement_heldout_after\":"<<horizon->refinement_heldout_after;
         report<<'}';
     }
-    if (ring_horizon_requested)
+    if (output.ring_horizon_requested)
         report<<",\"ring_horizon\":\""<<(ring_horizon ? "verified" : floor.ring_orientation
                     ? "vertical_lines_unconfirmed" : "polar_depth_order_unconfirmed")<<'"';
-    if (line_horizon_requested)
+    if (output.line_horizon_requested)
         report<<",\"line_horizon\":\""<<(line_horizon_selected ? "refined" : ring_horizon ? "ring_orientation_kept"
                     : nominal_line_horizon ? "nominal_lines_verified"
                     : horizon ? "previous_orientation_kept" : "no_verified_seed")<<'"';
-    if (source_line_rig) {
+    if (output.source_line_horizon) {
         report<<",\"source_line_horizon\":{\"status\":\""
               <<(source_line ? source_line->status : "previous_orientation_kept")<<'"';
         if (source_line) {
@@ -2231,10 +2331,10 @@ const fs::path &publish,const Coverage &coverage,const Verification &proof,
         }
         report<<'}';
     }
-    if (dual_fisheye) {
-        report<<",\"dual_fisheye_input\":{\"manifest\":\"../dual-fisheye-input.csv\",\"views\":"<<2*capture_count;
-        if (capture_count>1)
-            report<<",\"captures\":"<<capture_count;
+    if (lens.dual_fisheye) {
+        report<<",\"dual_fisheye_input\":{\"manifest\":\"../dual-fisheye-input.csv\",\"views\":"<<2*selected.capture_count;
+        if (selected.capture_count>1)
+            report<<",\"captures\":"<<selected.capture_count;
         if (one_lens_side) {
             report<<",\"located_original_views\":[";
             for (std::size_t i=0;i<located_dual.size();++i) {
@@ -2244,7 +2344,7 @@ const fs::path &publish,const Coverage &coverage,const Verification &proof,
             }
             report<<"],\"unlocated_original_views\":[";
             bool first=true;
-            for (std::size_t i=0;i<originals.size();++i) {
+            for (std::size_t i=0;i<selected.originals.size();++i) {
                 if (std::ranges::binary_search(located_dual,i))
                     continue;
                 if (!first)
@@ -2258,9 +2358,9 @@ const fs::path &publish,const Coverage &coverage,const Verification &proof,
         }
         report<<'}';
     }
-    if (ring_horizon_requested && !registered_floor && !floor.selected_frame) {
-        const bool synchronized_capture=(originals.size()==capture_count || selected_exposures) &&
-            panorama::is_single_pro2_capture(originals);
+    if (output.ring_horizon_requested && !selected.registered_floor && !floor.selected_frame) {
+        const bool synchronized_capture=(selected.originals.size()==selected.capture_count || selected_exposures) &&
+            panorama::is_single_pro2_capture(selected.originals);
         if (ring_horizon) {
             constexpr double radius=12.;
             const auto threshold=std::cos(radius*std::numbers::pi/180.);
@@ -2375,18 +2475,18 @@ struct FloorRouteEvidence {
     FloorContourResiduals contour_review;
 };
 
-StitchPublication stitch(const fs::path &out,std::span<const fs::path> originals,bool preview_requested,
-            std::size_t sphere_width,bool block_exposure,bool export_requested,bool opencv_sift,bool coupled_seams,bool verify_boundary_seams,
-            bool rectilinear,bool search_relative_rim,const std::optional<fs::path> &device_reference,
-            bool ring_horizon_requested,bool line_horizon_requested,bool rectangular_insets,bool rotation_bundle,bool rectangular_regions,
-            bool bearing_profile,bool encoded_split_seams,bool guard_floor_tone,bool native_floor_samples,bool cut_floor_grid,
-            const panorama::DeviceExposureSelection *exposure_selection,bool dual_fisheye,bool repair_sources,
-            MultibandGuard guard,bool saturated_tone,bool full_bearing_review,bool duplicate_review,
-            DualOverlapMatcher dual_overlap,bool dual_optical_centres,bool coverage_diagnostic,bool source_line_horizon,
-            bool aligned_tone,FloorRouteEvidence *route_evidence=nullptr,bool print_result=true,bool wide_seams=false,
-            bool dual_seam_geometry=false,bool floor_seam_geometry=false,bool floor_seam_recovery=false) {
+StitchPublication stitch(const fs::path &out,std::span<const fs::path> originals,const StitchConfig &config,
+                         const panorama::DeviceExposureSelection *exposure_selection=nullptr,
+                         FloorRouteEvidence *route_evidence=nullptr) {
+    config.validate(exposure_selection!=nullptr);
+    const auto &lens=config.calibration;
+    const auto &blend=config.seams;
+    const auto &ground=config.floor;
+    const auto &output=config.output;
+    MultibandGuard guard{.requested=blend.multiband==MultibandPolicy::requested,
+                         .automatic=blend.multiband==MultibandPolicy::automatic_floor};
     const auto logs = out / "logs";
-    const auto capture_count=dual_fisheye ? originals.size()/2 :
+    const auto capture_count=lens.dual_fisheye ? originals.size()/2 :
         exposure_selection ? exposure_selection->exposures.size() : originals.size();
     fs::create_directory(logs);
     const auto exposure_record=logs/"exposure-selection.csv";
@@ -2406,50 +2506,50 @@ StitchPublication stitch(const fs::path &out,std::span<const fs::path> originals
     fs::create_directory(work.path);
     const auto review = work.path / "review";
     Arguments command{"panorama_fisheye_review", review.string()};
-    if (rectilinear)
+    if (lens.rectilinear)
         command.push_back("--rectilinear");
     else
         command.insert(command.end(),{"--refine-radial-profile","--isolate-inconsistent-view"});
-    if (bearing_profile)
+    if (lens.bearing_profile)
         command.emplace_back("--bearing-profile");
-    if (full_bearing_review)
+    if (lens.full_bearing_review)
         command.emplace_back("--full-bearing-review");
-    if (rotation_bundle)
+    if (lens.rotation_bundle)
         command.push_back("--rotation-bundle");
-    if (dual_optical_centres)
-        command.push_back(dual_fisheye ? "--refine-dual-optical-centres" : "--refine-separate-jpeg-centres");
+    if (lens.dual_optical_centres)
+        command.push_back(lens.dual_fisheye ? "--refine-dual-optical-centres" : "--refine-separate-jpeg-centres");
     command.push_back("--aperture-seams");
-    if (sphere_width!=panorama::fisheye_cli::default_sphere_width)
-        command.insert(command.end(),{"--sphere-width",std::to_string(sphere_width)});
-    if (export_requested)
+    if (output.sphere_width!=panorama::fisheye_cli::default_sphere_width)
+        command.insert(command.end(),{"--sphere-width",std::to_string(output.sphere_width)});
+    if (output.export_requested)
         command.insert(command.end(),{"--input-quality","--relative-aperture"});
-    if (search_relative_rim)
+    if (lens.search_relative_rim)
         command.push_back("--search-relative-rim");
-    if (rectangular_insets)
+    if (lens.rectangular_insets)
         command.push_back("--rectangular-insets");
-    if (rectangular_regions)
+    if (lens.rectangular_regions)
         command.push_back("--rectangular-regions");
-    if (device_reference)
-        command.insert(command.end(),{"--device-aperture",device_reference->string()});
+    if (lens.device_reference)
+        command.insert(command.end(),{"--device-aperture",lens.device_reference->string()});
     append_images(command, originals);
     fs::path chosen_rig;
-    const auto calibration=run_stage(logs,"calibration",std::move(command),[opencv_sift,rotation_bundle,dual_overlap,exposure_selection,&chosen_rig](int argc,char **argv) {
-        auto provider=opencv_sift ? panorama::fisheye_cli::match_opencv_sift : nullptr;
-        if (rotation_bundle)
+    const auto calibration=run_stage(logs,"calibration",std::move(command),[&lens,exposure_selection,&chosen_rig](int argc,char **argv) {
+        auto provider=lens.opencv_sift ? panorama::fisheye_cli::match_opencv_sift : nullptr;
+        if (lens.rotation_bundle)
             provider=panorama::fisheye_cli::match_opencv_sift_with_cycles;
-        if (dual_overlap==DualOverlapMatcher::full_ring)
+        if (lens.dual_overlap==DualOverlapMatcher::full_ring)
             provider=panorama::fisheye_cli::match_opencv_sift_dual_overlap;
-        else if (dual_overlap==DualOverlapMatcher::nearby)
+        else if (lens.dual_overlap==DualOverlapMatcher::nearby)
             provider=panorama::fisheye_cli::match_opencv_sift_dual_neighbourhood;
-        else if (dual_overlap==DualOverlapMatcher::recover)
+        else if (lens.dual_overlap==DualOverlapMatcher::recover)
             provider=panorama::fisheye_cli::match_opencv_sift_dual_recovery;
         const auto pairs=exposure_selection ? std::span<const panorama::BracketAperturePair>(
             exposure_selection->aperture_pairs) : std::span<const panorama::BracketAperturePair>{};
         return panorama::fisheye_cli::review(argc,argv,true,provider,pairs,&chosen_rig);
-    },export_requested);
-    if (export_requested) {
+    },output.export_requested);
+    if (output.export_requested) {
         keep_geometry_evidence(review,logs);
-        if (dual_optical_centres) {
+        if (lens.dual_optical_centres) {
             const auto from=review/"dual-optical-centres";
             const auto to=logs/"dual-optical-centres";
             fs::create_directory(to);
@@ -2517,13 +2617,13 @@ StitchPublication stitch(const fs::path &out,std::span<const fs::path> originals
     const auto rig = panorama::fisheye_cli::selected_rig(reference, &chosen_rig);
     const bool bearing_selected=rig.parent_path().filename()=="bearing-profile";
     const bool separate_centres_selected=rig.parent_path().filename()=="dual-optical-centres";
-    if (bearing_profile) {
+    if (lens.bearing_profile) {
         const auto directory=logs/"bearing-profile";
         fs::create_directory(directory);
         for (const auto *name:{"selection.json","attempts.csv","independent.csv","profile-training.csv"})
             if (const auto record=reference/"bearing-profile"/name; fs::is_regular_file(record))
                 fs::copy_file(record,directory/name);
-        if (full_bearing_review) {
+        if (lens.full_bearing_review) {
             const auto draft=review/"bearing-profile";
             for (const auto *name:{"full-proposal","prior-optics"})
                 if (fs::is_directory(draft/name)) fs::copy(draft/name,directory/name,fs::copy_options::recursive);
@@ -2541,13 +2641,13 @@ StitchPublication stitch(const fs::path &out,std::span<const fs::path> originals
     }
     const auto aperture = reference / "aperture";
     const auto seams = aperture / "seams";
-    if (export_requested) {
+    if (output.export_requested) {
         const auto exact=logs/"selected-rig";
         fs::create_directory(exact);
         for (const auto *name:{"poses.csv","sources.csv","metrics.json","radial-profile.csv"})
             if (fs::is_regular_file(rig/name))
                 fs::copy_file(rig/name,exact/name);
-        if (opencv_sift) {
+        if (lens.opencv_sift) {
             fs::copy_file(reference/"original-anchors.csv",exact/"original-anchors.csv");
             if (fs::is_regular_file(rig/"original-rgb.csv"))
                 fs::copy_file(rig/"original-rgb.csv",exact/"original-rgb.csv");
@@ -2556,7 +2656,7 @@ StitchPublication stitch(const fs::path &out,std::span<const fs::path> originals
             fs::copy_file(seams/"gains.csv",exact/"gains.csv");
     }
     const Arguments base{"--aperture", aperture.string(), "--seams", seams.string()};
-    if (export_requested) {
+    if (output.export_requested) {
         if (reference!=review)
             keep_geometry_evidence(reference,logs,"retained-");
         if (!fs::is_regular_file(seams/"seam-source-map.png")) {
@@ -2573,7 +2673,7 @@ StitchPublication stitch(const fs::path &out,std::span<const fs::path> originals
                 "No verified optical coverage. Inspect the per-frame apertures, pose graph and coverage image in logs.");
         }
     }
-    auto proof = replay(logs, "seam-proof", rig, reference_images, base,preview_requested);
+    auto proof = replay(logs, "seam-proof", rig, reference_images, base,output.preview_requested);
     const auto dim_rim=std::move(proof.dim_optical_rim);
     const auto alternate_rim=std::move(proof.alternate_optical_rim);
     auto final_raster = seams / "spherical-seam.png";
@@ -2585,7 +2685,7 @@ StitchPublication stitch(const fs::path &out,std::span<const fs::path> originals
     const auto rim = work.path / "rim";
     const auto colour_work = work.path / "colour";
     auto measured_colour=colour_work/"spherical-colour-test.png";
-    const bool floor_search_blocked=export_requested && proof.located_frames>=3 && !proof.located_without_aperture.empty();
+    const bool floor_search_blocked=output.export_requested && proof.located_frames>=3 && !proof.located_without_aperture.empty();
     if (floor_search_blocked) {
         // Ground charts require a measured aperture for every located
         // reference. The verified spherical raster is still usable for review.
@@ -2604,14 +2704,14 @@ StitchPublication stitch(const fs::path &out,std::span<const fs::path> originals
         require(bool(decision),"Could not write the floor search diagnosis");
     } else if (proof.located_frames >= 3) {
         Arguments search{"panorama_probe_fisheye_feature_charts",
-                         ring_horizon_requested ? "--ground-auto-patch-orientation" : "--ground-auto-patch",
+                         output.ring_horizon_requested ? "--ground-auto-patch-orientation" : "--ground-auto-patch",
                          review.string(), floor_work.string(), "--auto-seams"};
         append_images(search, originals);
         run_stage(logs, "floor-search", std::move(search), [&](int argc, char **argv) {
-            return panorama::fisheye_cli::ground(argc, argv, &floor, preview_requested, &rig);
+            return panorama::fisheye_cli::ground(argc, argv, &floor, output.preview_requested, &rig);
         });
         fs::copy_file(floor_work / "auto-floor.json", logs / "floor-selection.json");
-        if (export_requested)
+        if (output.export_requested)
             for (const auto &entry:fs::directory_iterator(floor_work))
                 if (entry.is_directory() && entry.path().filename().string().starts_with("frame-"))
                     for (const auto *name:{"native-floor.json","spherical-floor-patch.json"})
@@ -2714,7 +2814,7 @@ StitchPublication stitch(const fs::path &out,std::span<const fs::path> originals
     if (exposure_selection)
         fs::copy_file(exposure_record,publish/"exposure-selection.csv");
     const auto coverage = publish_images(publish, final_raster, seams, floor_mask, proof, floor, originals,
-                                         reference_slots,preview_requested,dim_rim,alternate_rim);
+                                         reference_slots,output.preview_requested,dim_rim,alternate_rim);
     GeometryDecision geometry;
     const bool colour_has_conflicts=proof.colour && std::ranges::any_of(proof.colour->residuals,
         [](const auto &edge){return !edge.subpixel_witness;});
@@ -2724,27 +2824,27 @@ StitchPublication stitch(const fs::path &out,std::span<const fs::path> originals
         geometry=try_local_geometry(logs,work.path,publish,rig,rim,measured_colour,
                                     reference_images,reference_slots,base,coverage,proof,floor_input);
     std::optional<panorama::fisheye_cli::DisplayTransitionAudit> display_transition;
-    if (preview_requested && proof.colour &&
+    if (output.preview_requested && proof.colour &&
         std::ranges::any_of(proof.colour->residuals,[](const auto &edge){return !edge.subpixel_witness;}))
         display_transition=try_display_transition(logs,work.path,publish,rig,rim,measured_colour,
                                                    reference_images,reference_slots,base,coverage,proof,geometry.centres>0,
-                                                   saturated_tone && guard.enabled() && !floor_input && floor.preview_guide);
-    const bool partial_blend=export_requested && coverage.full>0 && coverage.full<proof.checked_pixels;
-    const bool multiband_applicable=preview_requested && !floor_input && coverage.view=="panorama" &&
+                                                   blend.saturated_tone && guard.enabled() && !floor_input && floor.preview_guide);
+    const bool partial_blend=output.export_requested && coverage.full>0 && coverage.full<proof.checked_pixels;
+    const bool multiband_applicable=output.preview_requested && !floor_input && coverage.view=="panorama" &&
         (coverage.full==proof.checked_pixels || partial_blend) && proof.located_frames>=2;
     panorama::fisheye_cli::FloorContourSources contour_sources;
     const bool full_multiband=multiband_applicable &&
         try_full_multiband_view(logs,work.path,publish,rig,reference_images,base,coverage,
-                                display_transition.has_value(),block_exposure,partial_blend,coupled_seams || bearing_selected,verify_boundary_seams,
-                                (ring_horizon_requested && !partial_blend) || bearing_selected,bearing_selected,geometry.centres>0,
+                                display_transition.has_value(),blend.block_exposure,partial_blend,blend.coupled_seams || bearing_selected,blend.verify_boundary_seams,
+                                (output.ring_horizon_requested && !partial_blend) || bearing_selected,bearing_selected,geometry.centres>0,
                                 partial_blend && floor.preview_guide ? &contour_sources : nullptr,guard);
-    if (coupled_seams && !fs::is_regular_file(logs/"coupled-seams.json")) {
+    if (blend.coupled_seams && !fs::is_regular_file(logs/"coupled-seams.json")) {
         std::ofstream diagnostic(logs/"coupled-seams.json");
         diagnostic<<(multiband_applicable ? "{\"decision\":\"no_verified_candidate\"}\n" : "{\"decision\":\"not_applicable\"}\n");
         diagnostic.close();
         require(bool(diagnostic),"Could not write coupled seam decision");
     }
-    if (block_exposure && !fs::is_regular_file(logs/"opencv-block-exposure.json")) {
+    if (blend.block_exposure && !fs::is_regular_file(logs/"opencv-block-exposure.json")) {
         std::ofstream diagnostic(logs/"opencv-block-exposure.json");
         diagnostic << (multiband_applicable ? "{\"decision\":\"no_verified_candidate\"}\n"
                                            : "{\"decision\":\"not_applicable\"}\n");
@@ -2753,9 +2853,9 @@ StitchPublication stitch(const fs::path &out,std::span<const fs::path> originals
         ? std::optional(RegisteredObservedTransition{work.path/"display-transition"/"transition-raster.png",
                                                      *display_transition}) : std::nullopt;
     bool retained_registered_observed=false;
-    const bool registered_floor=preview_requested && !floor_input &&
+    const bool registered_floor=output.preview_requested && !floor_input &&
         try_registered_floor_view(publish,coverage,floor,full_multiband || display_transition.has_value(),
-                                  logs,export_requested,contour_sources,guard_floor_tone,native_floor_samples,cut_floor_grid,
+                                  logs,output.export_requested,contour_sources,ground.guard_floor_tone,ground.native_floor_samples,ground.cut_floor_grid,
                                   verified_observed,retained_registered_observed,
                                   route_evidence ? &route_evidence->overlay_boundary_verified : nullptr,
                                   route_evidence && !proof.unmeasured_edges ? &route_evidence->contour_review : nullptr);
@@ -2767,13 +2867,13 @@ StitchPublication stitch(const fs::path &out,std::span<const fs::path> originals
         log.close();
         require(bool(log),"Could not record guarded multiband decision");
     }
-    if (cut_floor_grid && !fs::is_regular_file(logs/"floor-grid-cut.json")) {
+    if (ground.cut_floor_grid && !fs::is_regular_file(logs/"floor-grid-cut.json")) {
         std::ofstream log(logs/"floor-grid-cut.json");
         log<<"{\"decision\":\"not_applicable\"}\n";
         log.close();
         require(bool(log),"Could not record floor grid cut applicability");
     }
-    const bool measured_floor_colour=preview_requested && floor_input && proof.conflicting_edges &&
+    const bool measured_floor_colour=output.preview_requested && floor_input && proof.conflicting_edges &&
         coverage.full==proof.checked_pixels &&
         try_measured_floor_colour_view(logs,work.path,publish,rig,reference_images,base,coverage,*floor_input,geometry.centres>0);
     if (!floor_donors.empty())
@@ -2867,9 +2967,9 @@ StitchPublication stitch(const fs::path &out,std::span<const fs::path> originals
     report<<"}\n";
     report.close();
     require(bool(report), "Could not finish the panorama status");
-    if (export_requested && !floor_mask.empty())
+    if (output.export_requested && !floor_mask.empty())
         fs::copy_file(floor_mask,publish/"floor-mask.png");
-    if (export_requested && !proof.floor_seam_conflicts.empty()) {
+    if (output.export_requested && !proof.floor_seam_conflicts.empty()) {
         std::ofstream conflicts(publish/"floor-seam-conflicts.csv");
         conflicts<<std::setprecision(17)<<"from_x,from_y,to_x,to_y,first_source,second_source,linear_rgb_excess\n";
         for (const auto &edge:proof.floor_seam_conflicts) {
@@ -2884,30 +2984,30 @@ StitchPublication stitch(const fs::path &out,std::span<const fs::path> originals
         require(bool(conflicts),"Could not write floor seam evidence");
     }
     std::optional<PublishedSeamProof> selected_proof;
-    const bool requested_selected_proof=ring_horizon_requested || bearing_selected || encoded_split_seams || repair_sources ||
-                                        aligned_tone;
-    if (export_requested && (requested_selected_proof || saturated_tone) &&
+    const bool requested_selected_proof=output.ring_horizon_requested || bearing_selected || blend.encoded_split_seams || blend.repair_sources ||
+                                        blend.aligned_tone;
+    if (output.export_requested && (requested_selected_proof || blend.saturated_tone) &&
         !registered_floor && !floor.selected_frame && coverage.view=="panorama" &&
-        (coverage.full==proof.checked_pixels || bearing_selected || encoded_split_seams || repair_sources || saturated_tone ||
-         aligned_tone) &&
+        (coverage.full==proof.checked_pixels || bearing_selected || blend.encoded_split_seams || blend.repair_sources || blend.saturated_tone ||
+         blend.aligned_tone) &&
         proof.rim_cells.empty()) {
         (void)panorama::read_spherical_view_manifest(publish);
         auto image=selected_image_name(publish);
         auto proposed=publish/image;
         const auto repair_directory=work.path/"selected-source-repair";
-        if (repair_sources || saturated_tone || aligned_tone) {
+        if (blend.repair_sources || blend.saturated_tone || blend.aligned_tone) {
             require(fs::create_directory(repair_directory),"Could not stage selected-panorama repair");
             proposed=repair_directory/"transition-preview.png";
             fs::copy_file(publish/image,proposed);
         }
         auto audit=verify_published_seam_colour(logs,"selected-seam-proof",rig,reference_images,base,
-            proposed,publish/"panorama.png",work.path,geometry.centres>0,false,false,encoded_split_seams,repair_sources,
-            saturated_tone,aligned_tone,wide_seams);
-        if (repair_sources && fs::is_regular_file(repair_directory/"source-repair-map.png")) {
+            proposed,publish/"panorama.png",work.path,geometry.centres>0,false,false,blend.encoded_split_seams,blend.repair_sources,
+            blend.saturated_tone,blend.aligned_tone,blend.wide_seams);
+        if (blend.repair_sources && fs::is_regular_file(repair_directory/"source-repair-map.png")) {
             publish_source_repair(repair_directory,publish,coverage,reference_slots);
             image="transition-preview.png";
         }
-        if (aligned_tone && fs::is_regular_file(repair_directory/"aligned-tone-mask.png")) {
+        if (blend.aligned_tone && fs::is_regular_file(repair_directory/"aligned-tone-mask.png")) {
             if (!fs::is_regular_file(repair_directory/"source-repair-map.png") &&
                 !fs::is_regular_file(repair_directory/"saturated-tone-changes.png"))
                 require(publish_observed_colour_view(repair_directory,publish,coverage,"aligned-tone-mask.png",true),
@@ -2916,7 +3016,7 @@ StitchPublication stitch(const fs::path &out,std::span<const fs::path> originals
                 fs::copy_file(repair_directory/"aligned-tone-mask.png",publish/"aligned-tone-mask.png");
             image="transition-preview.png";
         }
-        if (saturated_tone && fs::is_regular_file(repair_directory/"saturated-tone-changes.png")) {
+        if (blend.saturated_tone && fs::is_regular_file(repair_directory/"saturated-tone-changes.png")) {
             if (!fs::is_regular_file(repair_directory/"source-repair-map.png"))
                 require(publish_observed_colour_view(repair_directory,publish,coverage,"saturated-tone.json",true),
                         "Saturated tone repair changed the acquired coverage");
@@ -2927,18 +3027,18 @@ StitchPublication stitch(const fs::path &out,std::span<const fs::path> originals
         }
         if (requested_selected_proof || fs::is_regular_file(publish/"saturated-tone-changes.png"))
             selected_proof=PublishedSeamProof{std::move(image),std::move(audit)};
-    } else if (encoded_split_seams) {
+    } else if (blend.encoded_split_seams) {
         std::ofstream decision(logs/"encoded-split-seams.json");
         decision<<"{\"status\":\"unsupported_selected_source_provenance\"}\n";
         decision.close();
         require(bool(decision),"Could not report the selected split seam availability");
     }
-    if (repair_sources && !fs::is_regular_file(logs/"source-repair"/"source-repair.json")) {
+    if (blend.repair_sources && !fs::is_regular_file(logs/"source-repair"/"source-repair.json")) {
         fs::create_directory(logs/"source-repair");
         std::ofstream decision(logs/"source-repair"/"source-repair.json");
         decision<<"{\"status\":\"unsupported_selected_source_provenance\",\"changed_rgb\":0}\n";
     }
-    if (saturated_tone && !fs::is_regular_file(logs/"saturated-tone"/"saturated-tone.json")) {
+    if (blend.saturated_tone && !fs::is_regular_file(logs/"saturated-tone"/"saturated-tone.json")) {
         fs::create_directory(logs/"saturated-tone");
         std::ofstream decision(logs/"saturated-tone"/"saturated-tone.json");
         if (registered_floor && retained_registered_observed && display_transition && display_transition->flat_edges_refined)
@@ -2950,7 +3050,7 @@ StitchPublication stitch(const fs::path &out,std::span<const fs::path> originals
         decision.close();
         require(bool(decision),"Could not report saturated tone applicability");
     }
-    if (aligned_tone) {
+    if (blend.aligned_tone) {
         const auto audit=logs/"aligned-tone/audit.json";
         if (fs::is_regular_file(audit)) {
             fs::copy_file(audit,publish/"aligned-tone-review.json");
@@ -2963,27 +3063,24 @@ StitchPublication stitch(const fs::path &out,std::span<const fs::path> originals
         if (fs::is_regular_file(logs/"aligned-tone-windows.csv"))
             fs::copy_file(logs/"aligned-tone-windows.csv",publish/"aligned-tone-windows.csv");
     }
-    const auto dual_geometry=dual_seam_geometry
+    const auto dual_geometry=blend.dual_seam_geometry
         ? std::optional(review_selected_dual_seams(publish,rig,aperture/"circles.csv",reference_images,coverage,
                                                   !registered_floor && !floor.selected_frame && geometry.centres==0))
         : std::nullopt;
     std::optional<panorama::fisheye_cli::VerifiedHorizon> floor_seam_horizon;
-    auto publication=export_requested
-        ? write_export_report(publish,coverage,proof,floor,registered_floor,whole,opencv_sift,rectilinear,
-                              search_relative_rim,fs::is_regular_file(aperture/"device-apertures.csv"),
-                              ring_horizon_requested,line_horizon_requested,capture_count,dual_fisheye,originals,reference_slots,
-                              bearing_profile,bearing_selected,rig/"poses.csv",
-                              duplicate_review ? &rig : nullptr,
-                              duplicate_review && search_relative_rim ? aperture/"circles.csv" : fs::path{},
-                              dual_overlap,dual_optical_centres,separate_centres_selected,selected_proof,
-                              retained_registered_observed ? &*display_transition : nullptr,
-                              coverage_diagnostic ? aperture/"source-map.png" : fs::path{},
-                              source_line_horizon ? &rig : nullptr,route_evidence ? &route_evidence->horizon
-                                  : floor_seam_geometry ? &floor_seam_horizon : nullptr,
-                              route_evidence ? &route_evidence->contour_review : nullptr,
-                              dual_geometry ? &*dual_geometry : nullptr)
+    auto publication=output.export_requested
+        ? write_export_report(publish,{
+            .coverage=coverage, .proof=proof, .floor=floor, .registered_floor=registered_floor,
+            .measured_verified=whole, .capture_count=capture_count, .originals=originals,
+            .reference_slots=reference_slots, .rig=rig, .aperture=aperture,
+            .bearing_profile_selected=bearing_selected, .separate_centres_selected=separate_centres_selected,
+            .selected_proof=selected_proof,
+            .registered_observed_audit=retained_registered_observed ? &*display_transition : nullptr,
+            .contour_review=route_evidence ? &route_evidence->contour_review : nullptr,
+            .dual_geometry=dual_geometry ? &*dual_geometry : nullptr
+          },config,route_evidence ? &route_evidence->horizon : ground.floor_seam_geometry ? &floor_seam_horizon : nullptr)
         : StitchPublication{"panorama.png",status};
-    if (floor_seam_geometry) {
+    if (ground.floor_seam_geometry) {
         using namespace panorama::fisheye_cli;
         const auto trial=logs/"bearing-profile/full-proposal";
         const auto trial_seams=trial/"aperture/seams";
@@ -3009,7 +3106,7 @@ StitchPublication stitch(const fs::path &out,std::span<const fs::path> originals
                     *floor_seam_horizon,logs/"floor-seam-geometry",
                     has_trial ? trial.parent_path()/"full-proposal-windows.csv" : fs::path{});
                 std::string_view status="proposals_evaluated";
-                if (floor_seam_recovery && has_trial && !registered_floor && !floor.selected_frame) {
+                if (ground.floor_seam_recovery && has_trial && !registered_floor && !floor.selected_frame) {
                     const PanoramaRaster prior_raster(publish/publication.image,coverage,4);
                     bool incomplete=false;
                     for (std::size_t p=0;p<coverage.width*coverage.height;++p)
@@ -3078,7 +3175,7 @@ StitchPublication stitch(const fs::path &out,std::span<const fs::path> originals
             route_evidence->verified_floor_overlay=whole && route_evidence->overlay_boundary_verified &&
                 (!display_transition || !display_transition->unresolved_after);
         }
-    } else if (print_result) {
+    } else if (output.print_result) {
         std::cout << selected_status << ' ' << (out / "result" / selected) << '\n';
     }
     return publication;
@@ -3115,16 +3212,12 @@ void stitch_auto_packed_jpeg(const fs::path &output,std::span<const fs::path> or
         require(fs::remove(output/"logs"),"Could not clear empty factory log directory");
         const auto sensors=split_dual_fisheye(originals,output);
         stage="image_calibration_and_seams";
-        result=stitch(output,sensors,/*preview_requested*/true,width,/*block_exposure*/false,/*export_requested*/true,
-            /*opencv_sift*/true,/*coupled_seams*/false,/*verify_boundary_seams*/false,/*rectilinear*/false,
-            /*search_relative_rim*/true,std::nullopt,/*ring_horizon_requested*/false,/*line_horizon_requested*/false,
-            /*rectangular_insets*/false,/*rotation_bundle*/false,/*rectangular_regions*/false,/*bearing_profile*/false,
-            /*encoded_split_seams*/false,/*guard_floor_tone*/false,/*native_floor_samples*/false,/*cut_floor_grid*/false,
-            nullptr,/*dual_fisheye*/true,/*repair_sources*/false,/*guard*/{},
-            /*saturated_tone*/false,/*full_bearing_review*/false,/*duplicate_review*/false,
-            DualOverlapMatcher::nearby,/*dual_optical_centres*/false,/*coverage_diagnostic*/false,
-            /*source_line_horizon*/false,/*aligned_tone*/false,nullptr,/*print_result*/false,
-            /*wide_seams*/false,/*dual_seam_geometry*/true);
+        result=stitch(output,sensors,{
+            .calibration={.opencv_sift=true, .search_relative_rim=true, .dual_fisheye=true,
+                          .dual_overlap=DualOverlapMatcher::nearby},
+            .seams={.dual_seam_geometry=true},
+            .output={.sphere_width=width, .preview_requested=true, .export_requested=true, .print_result=false}
+        });
     } catch(const std::exception &error) {
         decision<<"{\"selected\":\"none\",\"attempted\":\"image_packed_capture\","
                  "\"factory\":\"trailer_absent\",\"failure_stage\":";
@@ -3173,17 +3266,12 @@ void stitch_auto_fisheye(const fs::path &output,std::span<const fs::path> origin
         };
         const auto render=[&](const fs::path &destination,const panorama::DeviceExposureSelection &brackets,
                               bool replacement) {
-            return stitch(destination,brackets.selected,/*preview_requested*/true,width,/*block_exposure*/false,
-                   /*export_requested*/true,/*opencv_sift*/true,/*coupled_seams*/false,
-                   /*verify_boundary_seams*/false,/*rectilinear*/false,/*search_relative_rim*/true,
-                   std::nullopt,/*ring_horizon_requested*/true,/*line_horizon_requested*/false,
-                   /*rectangular_insets*/true,/*rotation_bundle*/false,/*rectangular_regions*/false,
-                   /*bearing_profile*/false,/*encoded_split_seams*/false,/*guard_floor_tone*/false,
-                   /*native_floor_samples*/false,/*cut_floor_grid*/false,&brackets,/*dual_fisheye*/false,
-                   /*repair_sources*/false,/*guard*/{},/*saturated_tone*/false,
-                   /*full_bearing_review*/false,/*duplicate_review*/replacement,DualOverlapMatcher::none,
-                   /*dual_optical_centres*/false,/*coverage_diagnostic*/false,
-                   /*source_line_horizon*/false,/*aligned_tone*/false,nullptr,/*print_result*/false,/*wide_seams*/true);
+            return stitch(destination,brackets.selected,{
+                .calibration={.opencv_sift=true, .search_relative_rim=true, .rectangular_insets=true},
+                .seams={.wide_seams=true},
+                .output={.sphere_width=width, .preview_requested=true, .export_requested=true,
+                         .ring_horizon_requested=true, .duplicate_review=replacement, .print_result=false}
+            },&brackets);
         };
         const auto write_attempts=[&] {
             if (attempts.empty()) return;
@@ -3298,14 +3386,11 @@ void stitch_auto_fisheye(const fs::path &output,std::span<const fs::path> origin
             FloorRouteEvidence evidence;
             const auto ordered=panorama::fisheye_cli::order_floor_registration_inputs(originals);
             floor_order=ordered.uses_exif_datetime?"exif_datetime_then_sha256":"sha256";
-            stitch(legacy_dir,ordered.paths,/*preview_requested*/true,registration_width,/*block_exposure*/false,/*export_requested*/true,
-                   /*opencv_sift*/false,/*coupled_seams*/false,/*verify_boundary_seams*/false,/*rectilinear*/false,
-                   /*search_relative_rim*/false,std::nullopt,/*ring_horizon_requested*/false,/*line_horizon_requested*/false,
-                   /*rectangular_insets*/false,/*rotation_bundle*/false,/*rectangular_regions*/false,/*bearing_profile*/false,
-                   /*encoded_split_seams*/false,/*guard_floor_tone*/true,/*native_floor_samples*/false,/*cut_floor_grid*/false,
-                   nullptr,/*dual_fisheye*/false,/*repair_sources*/false,{.automatic=true},/*saturated_tone*/true,
-                   /*full_bearing_review*/false,/*duplicate_review*/false,DualOverlapMatcher::none,/*dual_optical_centres*/false,
-                   /*coverage_diagnostic*/false,/*source_line_horizon*/false,/*aligned_tone*/false,&evidence);
+            stitch(legacy_dir,ordered.paths,{
+                .seams={.multiband=MultibandPolicy::automatic_floor, .saturated_tone=true},
+                .floor={.guard_floor_tone=true},
+                .output={.sphere_width=registration_width, .preview_requested=true, .export_requested=true}
+            },nullptr,&evidence);
             legacy=std::move(evidence);
         } catch(const std::exception &error) {
             legacy_error=error.what();
@@ -3343,18 +3428,13 @@ void stitch_auto_fisheye(const fs::path &output,std::span<const fs::path> origin
         try {
             require(fs::create_directory(recovery_dir),"Could not stage floor seam recovery");
             const auto ordered=panorama::fisheye_cli::order_floor_registration_inputs(originals);
-            recovery=stitch(recovery_dir,ordered.paths,/*preview_requested*/true,width,/*block_exposure*/false,
-                /*export_requested*/true,/*opencv_sift*/true,/*coupled_seams*/true,/*verify_boundary_seams*/false,
-                /*rectilinear*/false,/*search_relative_rim*/false,std::nullopt,
-                /*ring_horizon_requested*/false,/*line_horizon_requested*/true,/*rectangular_insets*/false,
-                /*rotation_bundle*/false,/*rectangular_regions*/false,/*bearing_profile*/true,
-                /*encoded_split_seams*/false,/*guard_floor_tone*/false,/*native_floor_samples*/false,
-                /*cut_floor_grid*/false,nullptr,/*dual_fisheye*/false,/*repair_sources*/false,
-                /*guard*/{},/*saturated_tone*/false,/*full_bearing_review*/true,
-                /*duplicate_review*/false,DualOverlapMatcher::none,/*dual_optical_centres*/false,
-                /*coverage_diagnostic*/false,/*source_line_horizon*/false,/*aligned_tone*/false,
-                nullptr,/*print_result*/false,/*wide_seams*/false,/*dual_seam_geometry*/false,
-                /*floor_seam_geometry*/true,/*floor_seam_recovery*/true);
+            recovery=stitch(recovery_dir,ordered.paths,{
+                .calibration={.opencv_sift=true, .bearing_profile=true, .full_bearing_review=true},
+                .seams={.coupled_seams=true},
+                .floor={.floor_seam_geometry=true, .floor_seam_recovery=true},
+                .output={.sphere_width=width, .preview_requested=true, .export_requested=true,
+                         .line_horizon_requested=true, .print_result=false}
+            });
         } catch(const std::exception &error) {
             recovery_error=error.what();
         }
@@ -3732,11 +3812,35 @@ int main(int argc, char **argv) try {
                     selected.size()>panorama::default_fisheye_source_limit;
         if (!export_requested)
             require(fs::create_directory(output),"Output directory already exists");
-        stitch(output,selected,preview_requested,sphere_width,block_exposure,export_requested,opencv_sift,coupled_seams,verify_boundary_seams,
-               rectilinear,search_relative_rim || exposure_brackets || dual_fisheye,device_reference,ring_horizon_requested,line_horizon_requested,
-               rectangular_insets || exposure_brackets,rotation_bundle,rectangular_regions,bearing_profile,encoded_split_seams,guard_floor_tone,
-               native_floor_samples || cut_floor_grid,cut_floor_grid,exposures ? &*exposures : nullptr,dual_fisheye,repair_sources,{.requested=guard_full_multiband},saturated_tone,full_bearing_review,duplicate_review,dual_overlap,dual_optical_centres,coverage_diagnostic,source_line_horizon,aligned_tone,
-               nullptr,true,false,dual_seam_geometry,floor_seam_geometry,floor_seam_recovery);
+        const StitchConfig config{
+            .calibration={
+                .opencv_sift=opencv_sift, .rectilinear=rectilinear,
+                .search_relative_rim=search_relative_rim || exposure_brackets || dual_fisheye,
+                .device_reference=device_reference, .rectangular_insets=rectangular_insets || exposure_brackets,
+                .rotation_bundle=rotation_bundle, .rectangular_regions=rectangular_regions,
+                .bearing_profile=bearing_profile, .full_bearing_review=full_bearing_review,
+                .dual_fisheye=dual_fisheye, .dual_overlap=dual_overlap, .dual_optical_centres=dual_optical_centres
+            },
+            .seams={
+                .block_exposure=block_exposure, .coupled_seams=coupled_seams,
+                .verify_boundary_seams=verify_boundary_seams, .encoded_split_seams=encoded_split_seams,
+                .repair_sources=repair_sources,
+                .multiband=guard_full_multiband ? MultibandPolicy::requested : MultibandPolicy::standard,
+                .saturated_tone=saturated_tone, .aligned_tone=aligned_tone, .dual_seam_geometry=dual_seam_geometry
+            },
+            .floor={
+                .guard_floor_tone=guard_floor_tone, .native_floor_samples=native_floor_samples || cut_floor_grid,
+                .cut_floor_grid=cut_floor_grid, .floor_seam_geometry=floor_seam_geometry,
+                .floor_seam_recovery=floor_seam_recovery
+            },
+            .output={
+                .sphere_width=sphere_width, .preview_requested=preview_requested, .export_requested=export_requested,
+                .ring_horizon_requested=ring_horizon_requested, .line_horizon_requested=line_horizon_requested,
+                .source_line_horizon=source_line_horizon, .duplicate_review=duplicate_review,
+                .coverage_diagnostic=coverage_diagnostic
+            }
+        };
+        stitch(output,selected,config,exposures ? &*exposures : nullptr);
     } catch (const std::exception &error) {
         if (export_requested) {
             std::ofstream failed(output/"failure.json");
