@@ -1844,6 +1844,12 @@ if(PANORAMA_ENABLE_OPENCV_REFERENCE)
         panorama_fisheye_opencv_blending
         panorama_fisheye_ground_cli panorama_probe_fisheye_feature_charts panorama_fisheye)
     if(BUILD_TESTING)
+        add_executable(panorama_fisheye_cli_fixture tests/fisheye_cli_fixture.cpp)
+        target_link_libraries(panorama_fisheye_cli_fixture PRIVATE panorama_codecs)
+        list(APPEND panorama_targets panorama_fisheye_cli_fixture)
+        add_test(NAME fisheye_cli.options COMMAND "${CMAKE_COMMAND}"
+            "-DCLI=$<TARGET_FILE:panorama_fisheye>" "-DFIXTURE=$<TARGET_FILE:panorama_fisheye_cli_fixture>"
+            -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/test_fisheye_cli.cmake")
         add_test(NAME fisheye_ground.ring_with_poles COMMAND panorama_probe_fisheye_feature_charts --verify-ring-with-poles)
         add_test(NAME fisheye_ground.acquired_taps COMMAND panorama_probe_fisheye_feature_charts --verify-acquired-ground-taps)
         add_test(NAME fisheye_ground.line_profiles COMMAND panorama_probe_fisheye_feature_charts --verify-ground-lines)
