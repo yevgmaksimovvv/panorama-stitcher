@@ -6,6 +6,7 @@ struct SceneGeometryReview;
 struct PlanarMotionPairDiscovery;
 namespace detail {
 bool local_fitting_in_budget(std::size_t coarse, std::span<const PlanarMotionPairDiscovery> motions);
+std::string_view projective_review_status(const SceneGeometryReview &review, bool in_budget);
 std::uint64_t local_evidence_fingerprint(const SceneGeometryReview &review);
 
 // Scene review and export each request fresh evidence, even for an unsupported

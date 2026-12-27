@@ -95,6 +95,15 @@ bool detail::local_fitting_in_budget(std::size_t coarse, std::span<const PlanarM
     return coarse <= 4096;
 }
 
+std::string_view detail::projective_review_status(const SceneGeometryReview &review, bool in_budget) {
+    if (review.local_adopted)
+        return "supported_local_native_landmarks_not_spherical";
+    if (review.image_supported)
+        return review.native.image_alignment_supported ? "supported_planar_native_landmarks_not_spherical"
+                                                       : "supported_planar_supplemental_landmarks_not_spherical";
+    return in_budget ? "refused_planar_and_local_native_rgb" : "refused_planar_native_rgb_local_cohort_budget";
+}
+
 SceneGeometryReview review_scene_geometry(std::span<const RgbImage> images,
                                           std::span<const std::vector<Homography>> seeds,
                                           std::span<const Homography> sampling,
@@ -216,11 +225,7 @@ SceneGeometryReview review_scene_geometry(std::span<const RgbImage> images,
             }
         }
     }
-    out.status =
-        out.local_adopted?"supported_local_native_landmarks_not_spherical":
-        out.image_supported ? (out.native.image_alignment_supported ? "supported_planar_native_landmarks_not_spherical"
-            : "supported_planar_supplemental_landmarks_not_spherical") :
-        !in_budget?"refused_planar_native_rgb_local_cohort_budget":"refused_planar_and_local_native_rgb";
+    out.status = detail::projective_review_status(out, in_budget);
     if (out.local_refinement)
         out.local_evidence_fingerprint = detail::local_evidence_fingerprint(out);
     return out;

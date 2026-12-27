@@ -311,9 +311,6 @@ void write_scene_geometry_review(const std::filesystem::path &output, std::span<
         r.local_features.has_value() != r.local_refinement.has_value() ||
         r.local_evidence_fingerprint.has_value() != r.local_refinement.has_value())
         throw std::invalid_argument("Local source evidence is incomplete or duplicated");
-    if (r.projective && !r.image_supported && !r.local_refinement &&
-        detail::local_fitting_in_budget(base.matches.size(), r.motion_proposals))
-        throw std::invalid_argument("Missing local source review after global refusal");
     if (r.local_refinement) {
         const auto policy = rotation_camera_native_config();
         if (!r.projective || r.native.configuration != policy ||
@@ -330,6 +327,8 @@ void write_scene_geometry_review(const std::filesystem::path &output, std::span<
         if (!s.selected || unsigned(*s.selected) < 2 || r.rotation ||
             r.projective->proposed.size() != images.size() || r.projective->initial.size() != images.size() ||
             !same_pool(r.projective->matches, base.matches) || r.projective->reference != base.reference ||
+            !global_native.source_cameras.empty() || !global_native.source_camera_fingerprints.empty() ||
+            !global_native.source_meshes.empty() || !global_native.source_deformations.empty() ||
             global_native.source_projective_lenses.size() != images.size() ||
             !native_projective_lens_snapshot_matches(global_native) ||
             global_native.original_fingerprints.size() != images.size() ||
@@ -365,8 +364,15 @@ void write_scene_geometry_review(const std::filesystem::path &output, std::span<
         const bool has_supplement = r.local_adopted
             ? r.local_supplemental && r.local_supplemental->image_alignment_supported
             : supplemental && supplemental->image_alignment_supported;
-        if (r.image_supported != (r.native.image_alignment_supported || has_supplement))
+        if (r.image_supported != (r.native.image_alignment_supported || has_supplement) ||
+            (r.image_supported && !r.native.required_graph_connected))
             throw std::invalid_argument("Scene RGB decision changed");
+        const bool in_budget = detail::local_fitting_in_budget(base.matches.size(), r.motion_proposals);
+        const bool global_supported = global_native.image_alignment_supported ||
+                                      (supplemental && supplemental->image_alignment_supported);
+        if (r.local_refinement.has_value() != (!global_supported && in_budget) ||
+            r.status != detail::projective_review_status(r, in_budget))
+            throw std::invalid_argument("Scene planar review status or local attempt changed");
     }
     if (!r.motion_proposals.empty() && !r.projective)
         throw std::invalid_argument("Planar motion proposals have no selected projective lens context");

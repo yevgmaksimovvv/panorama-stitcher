@@ -101,7 +101,7 @@ void local_mesh_writer() {
         for (unsigned x = 14; x < size - 14; ++x)
             for (unsigned c = 0; c < 3; ++c)
                 image.pixels[3 * (size * y + x) + c] = std::uint8_t(rng() % 256);
-    const std::vector<RgbImage> images{image, image};
+    std::vector<RgbImage> images{image, image};
     const std::vector<Homography> poses{identity_homography, {1, 0, 2, 0, 1, 0, 0, 0, 1}};
     const std::vector<std::vector<Homography>> seeds{poses};
     const std::vector<NativeGeometryPair> pairs{{0, 1, true}};
@@ -177,6 +177,28 @@ void local_mesh_writer() {
     write_scene_geometry_review(path, images, review);
     require(std::filesystem::exists(path / "local-refinement/decision.json"), "Missing local mesh decision");
     std::filesystem::remove_all(path);
+
+    const std::vector<Homography> aligned_poses(2, identity_homography);
+    const std::vector<std::vector<Homography>> aligned_seeds{aligned_poses};
+    for (auto &match : matches)
+        match.points.right = match.points.left;
+    stale = review_scene_geometry(images, aligned_seeds, aligned_poses, pairs, matches, 0);
+    require(stale.projective && stale.image_supported && !stale.local_refinement,
+            "Expected global support without a local attempt");
+    write_scene_geometry_review(path, images, stale);
+    std::filesystem::remove_all(path);
+    stale.status = "supported_local_native_landmarks_not_spherical";
+    require(rejects(stale), "Unattempted local refinement was reported as selected");
+
+    for (auto &frame : images)
+        std::ranges::fill(frame.pixels, 128);
+    stale = review_scene_geometry(images, aligned_seeds, aligned_poses, pairs, matches, 0);
+    require(stale.local_refinement && !stale.local_refinement->mesh_proposal_available,
+            "Expected a local attempt without a mesh on flat RGB");
+    write_scene_geometry_review(path, images, stale);
+    std::filesystem::remove_all(path);
+    stale.native.source_camera_fingerprints.push_back(1);
+    require(rejects(stale), "Orphan camera fingerprint left partial planar evidence");
 }
 void writer() {
     const auto d = fixture(true);
