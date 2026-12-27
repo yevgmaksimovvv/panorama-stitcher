@@ -1,7 +1,9 @@
 #pragma once
 #include "panorama/filters.hpp"
 #include "panorama/matching.hpp"
+#include <memory>
 #include <optional>
+#include <string>
 
 namespace panorama {
 enum class OrientedDescriptor { intensity_patch, gradient_histogram };
@@ -47,9 +49,33 @@ struct OrientedPatch {
     GradientDescriptor gradient;
 };
 struct VariantRejection {
+    static constexpr std::string_view no_orientation = "no_orientation";
+    static constexpr std::string_view no_gradient = "unobservable_gradient_descriptor";
+    static constexpr std::string_view low_contrast = "low_contrast_or_boundary";
+
     std::size_t detection;
     double angle;
     std::string_view reason;
+
+    VariantRejection(std::size_t id = 0, double direction = 0, std::string_view text = {})
+        : detection(id), angle(direction) {
+        // Built-in codes have static storage. Keep any imported text alive
+        // even in a detached copy of one rejection or its enclosing vector.
+        for (auto code : {no_orientation, no_gradient, low_contrast})
+            if (text == code) {
+                reason = code;
+                return;
+            }
+        if (!text.empty()) {
+            storage_ = std::make_shared<const std::string>(text);
+            reason = *storage_;
+        }
+    }
+    VariantRejection(const VariantRejection &) = default;
+    VariantRejection &operator=(const VariantRejection &) = default;
+
+private:
+    std::shared_ptr<const std::string> storage_;
 };
 struct PyramidStats {
     double scale;

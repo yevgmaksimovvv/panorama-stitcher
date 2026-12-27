@@ -6,6 +6,7 @@
 #include <iostream>
 #include <limits>
 #include <stdexcept>
+#include <string>
 #include <type_traits>
 
 namespace {
@@ -240,6 +241,32 @@ void same_snapshot(const AlignmentFeatures &a, const AlignmentFeatures &b) {
                 a.descriptor == full.descriptor && a.selection == full.selection,
             "Feature snapshot was duplicated or its fields disagree with its owner");
 }
+void imported_reasons() {
+    const auto make = [] {
+        PairAlignment pair;
+        std::string local(128, 'a');
+        OrientedFeatures edited;
+        edited.rejected.push_back({0, 0, local});
+        edited.rejected.push_back({1, 0, std::string(128, 'b')});
+        edited.rejected.push_back({2, 0, "no_orientation"});
+        edited.rejected[2].reason = local;
+        pair.left = edited;
+        local.front() = 'x';
+        require(pair.left.rejected[0].reason.front() == 'a' && pair.left.rejected[2].reason.front() == 'a',
+                "Editing an external string changed a rejection in an imported snapshot");
+        return pair;
+    };
+    const auto rejected = make().left.rejected;
+    const auto copy = make().left.copy();
+    const auto single = make().left.rejected.back();
+    const std::vector<VariantRejection> detached = make().left.copy().rejected;
+    static_assert(std::is_same_v<decltype(*rejected.rbegin()), const VariantRejection &>);
+    require(rejected.cend() - rejected.cbegin() == 3 && rejected.rend() - rejected.rbegin() == 3 &&
+                rejected.crend() - rejected.crbegin() == 3 && rejected.crbegin()->reason == std::string(128, 'a') &&
+                copy.rejected[0].reason == std::string(128, 'a') && single.reason == std::string(128, 'a') &&
+                detached.at(1).reason == std::string(128, 'b'),
+            "Detached feature records lost the imported rejection text");
+}
 void feature_lifetime(const RgbImage &a, const RgbImage &b, const AdaptiveAlignmentConfig &config,
                       const AdaptivePairAlignment &direct) {
     using Side = decltype(PairAlignment::left);
@@ -366,6 +393,7 @@ void feature_reuse() {
             "Series shared features after the frame order changed");
 }
 void images() {
+    imported_reasons();
     feature_reuse();
     RgbImage texture{128, 96, std::vector<std::uint8_t>(128 * 96 * 3)};
     for (std::size_t y = 0; y < 96; ++y)
