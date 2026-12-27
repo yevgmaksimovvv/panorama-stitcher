@@ -1674,8 +1674,8 @@ bool refine_cut(const Model &m, const SeriesCompositionConfig &config, std::size
 }
 void repair_source_quality(Model &m, const SeriesCompositionConfig &config, std::vector<std::uint8_t> &labels,
                            SeriesComposition &out) {
-    const auto baseline = labels;
-    m.repair_reference = baseline;
+    m.repair_reference = labels;
+    const auto &baseline = m.repair_reference;
     m.repair_allowed.assign(labels.size(), 0);
     std::vector<std::uint8_t> eligible(labels.size());
     for (std::size_t p = 0; p < labels.size(); ++p)
