@@ -1,3 +1,6 @@
+add_executable(panorama_dense_normal_tests tests/test_dense_normal.cpp)
+target_link_libraries(panorama_dense_normal_tests PRIVATE panorama_core)
+add_test(NAME dense_normal.contract COMMAND panorama_dense_normal_tests)
 add_executable(panorama_rotation_camera_bundle_tests tests/test_rotation_camera_bundle.cpp)
 add_executable(panorama_division_lens_tests tests/test_division_lens.cpp)
 add_executable(panorama_projective_lens_tests tests/test_projective_lens.cpp)

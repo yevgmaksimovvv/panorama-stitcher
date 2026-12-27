@@ -1,5 +1,5 @@
 #include "panorama/rotation_camera_bundle.hpp"
-#include "panorama/detail/normal_rank.hpp"
+#include "panorama/detail/dense_normal.hpp"
 #include "panorama/division_lens.hpp"
 #include <algorithm>
 #include <cmath>
@@ -64,37 +64,6 @@ Homography intrinsic(PinholeIntrinsics k, bool inverse = false) {
 bool inside(Point2d p, const PinholeIntrinsics &k) {
     return std::isfinite(p.x) && std::isfinite(p.y) && p.x >= -.5 && p.y >= -.5 && p.x <= k.width - .5 &&
            p.y <= k.height - .5;
-}
-bool solve(std::vector<double> a, std::span<const double> g, std::vector<double> &step) {
-    const auto n = g.size();
-    for (std::size_t i = 0; i < n; ++i)
-        for (std::size_t j = 0; j <= i; ++j) {
-            double v = a[i * n + j];
-            for (std::size_t k = 0; k < j; ++k)
-                v -= a[i * n + k] * a[j * n + k];
-            if (i == j) {
-                if (!(v > 0) || !std::isfinite(v))
-                    return false;
-                a[i * n + j] = std::sqrt(v);
-            } else
-                a[i * n + j] = v / a[j * n + j];
-        }
-    step.resize(n);
-    for (std::size_t i = 0; i < n; ++i) {
-        double v = -g[i];
-        for (std::size_t j = 0; j < i; ++j)
-            v -= a[i * n + j] * step[j];
-        step[i] = v / a[i * n + i];
-    }
-    for (std::size_t i = n; i-- > 0;) {
-        double v = step[i];
-        for (std::size_t j = i + 1; j < n; ++j)
-            v -= a[j * n + i] * step[j];
-        step[i] = v / a[i * n + i];
-        if (!std::isfinite(step[i]))
-            return false;
-    }
-    return true;
 }
 struct Layout {
     std::size_t frames, reference;
@@ -447,7 +416,7 @@ RotationCameraBundle refine_rotation_cameras(std::span<const RotationCamera> ini
             for (std::size_t i = 0; i < n; ++i)
                 a[i * n + i] += damping;
             std::vector<double> step;
-            if (!solve(std::move(a), g, step)) {
+            if (!detail::solve_positive_normal(std::move(a), g, step)) {
                 damping *= 10;
                 out.steps.push_back({iteration, trial, damping, -1, 0, false, "unresolved_damped_system"});
                 continue;
