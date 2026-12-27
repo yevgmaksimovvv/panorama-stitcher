@@ -1,3 +1,4 @@
+#include "mixed_quality_oracle.hpp"
 #include "native_guard_diagnostics.hpp"
 #include "panorama/codecs.hpp"
 #include "panorama/native_image_geometry_io.hpp"
@@ -17,14 +18,7 @@
 #include <stdexcept>
 using namespace panorama;
 namespace fs = std::filesystem;
-void require(bool value, const char *message) { if (!value) throw std::runtime_error(message); }
-struct Capture { int x, y, quality; };
-constexpr std::array<Capture, 5> captures{{{16, 0, 70}, {0, 0, 0}, {32, 0, 10}, {8, 8, 95}, {24, 8, 40}}};
-double quantile(std::vector<double> values, double fraction) {
-    require(!values.empty(), "Empty independent geometry sample");
-    std::sort(values.begin(), values.end());
-    return values[std::size_t(fraction * (values.size() - 1))];
-}
+using namespace verification::mixed;
 void write_native_decision(const fs::path &root, std::span<const RgbImage> images,
                            const SeriesPipelineResult &initial, const SeriesMeshRegistration &native) {
     std::ostringstream log;
@@ -115,10 +109,13 @@ void write_native_decision(const fs::path &root, std::span<const RgbImage> image
 int main(int argc, char **argv) {
     try {
         require(argc == 3 || (argc == 4 && (std::string_view(argv[3]) == "--quality-only" ||
-                    std::string_view(argv[3]) == "--expect-colour-refusal")),
-                "Expected real photograph and evidence root [--quality-only|--expect-colour-refusal]");
+                    std::string_view(argv[3]) == "--expect-colour-refusal" ||
+                    std::string_view(argv[3]) == "--expect-geometry-refusal")),
+                "Expected real photograph and evidence root [--quality-only|--expect-colour-refusal|--expect-geometry-refusal]");
         const bool quality_only = argc == 4 && std::string_view(argv[3]) == "--quality-only";
         const bool expect_refusal = argc == 4 && std::string_view(argv[3]) == "--expect-colour-refusal";
+        const bool geometry_refusal = argc == 4 && std::string_view(argv[3]) == "--expect-geometry-refusal";
+        const auto &captures = quality_only || geometry_refusal ? stressed : mild;
         const auto photo = read_rgb8(argv[1]);
         require(photo.width >= 352 && photo.height >= 272, "Mixed-quality real photograph too small");
         const auto root = fs::path(argv[2]) / ("run-" + std::to_string(std::chrono::steady_clock::now().time_since_epoch().count()));
@@ -129,12 +126,23 @@ int main(int argc, char **argv) {
         std::vector<std::string> names;
         std::ofstream manifest(root / "input-qualities.csv");
         manifest << "slot,crop_x,crop_y,jpeg_quality,oracle_annotation_only\n";
+        const auto altered_block = [](std::size_t x, std::size_t y) { return (x / 32 + y / 32) % 4 == 0; };
         for (std::size_t f = 0; f < captures.size(); ++f) {
             const auto c = captures[f];
             RgbImage image{width, height, std::vector<std::uint8_t>(3 * width * height)};
             for (std::size_t y = 0; y < height; ++y)
                 std::copy_n(photo.pixels.begin() + std::ptrdiff_t(3 * ((base_y + c.y + y) * photo.width + base_x + c.x)),
                             3 * width, image.pixels.begin() + std::ptrdiff_t(3 * y * width));
+            // A known colour inconsistency, confined to the lossless crop.
+            // Validation membership is decided by the actual photometry fit.
+            if (expect_refusal && f == 1)
+                for (std::size_t y = 0; y < height; ++y)
+                    for (std::size_t x = 0; x < width; ++x)
+                        if (altered_block(x, y)) {
+                            auto &blue = image.pixels[3 * (y * width + x) + 2];
+                            const double changed = std::min(1., srgb_to_linear(blue / 255.) + .06);
+                            blue = std::uint8_t(std::lround(255 * linear_to_srgb(changed)));
+                        }
             const auto path = root / "input" / ("F" + std::to_string(f) + (c.quality ? ".jpg" : ".png"));
             if (c.quality) {
                 require(stbi_write_jpg(path.string().c_str(), int(width), int(height), 3, image.pixels.data(), c.quality),
@@ -223,6 +231,7 @@ int main(int argc, char **argv) {
         write_series_composition(root / "result/composition", quality, images.size(), config);
         std::ofstream state(root / "state.json");
         state << std::boolalpha << "{\"known_geometry_identity_colour_component_only\":" << quality_only
+              << (expect_refusal ? ",\"injected_blue_conflict_in_F1\":true" : "")
               << ",\"initial_geometry_supported\":" << initial.geometry_supported
               << ",\"initial_graph_accepted\":" << initial.initial.graph.accepted
               << ",\"native_geometry_supported\":" << native.geometry_supported
@@ -232,7 +241,11 @@ int main(int argc, char **argv) {
         state.close();
         std::cout << "Mixed-quality pipeline " << root << ": " << native.status << ", " << colour.status
                   << ", " << quality.status << std::endl;
-        require(native.geometry_supported, "Ordinary mixed-quality geometry was refused");
+        require(initial.initial.graph.accepted && initial.geometry_supported,
+                "Mixed-quality initial registration did not succeed");
+        if (!quality_only)
+            require(native.completed && quality.native_geometry_checked && native.audit.required_graph_connected,
+                    "Mixed-quality registration did not complete the required native audit");
         const auto reference = initial.initial.graph.reference;
         std::ofstream geometry_oracle(root / "geometry-oracle.csv");
         geometry_oracle << std::setprecision(17) << "slot,quality,samples,median_native_px,p95_native_px,maximum_native_px\n";
@@ -253,27 +266,55 @@ int main(int argc, char **argv) {
                     "Mixed-quality geometry failed independent original-coordinate accuracy gates");
         }
         geometry_oracle.close();
+        require(bool(geometry_oracle) && bool(state) && bool(manifest), "Incomplete mixed-quality diagnostic files");
+        if (!quality_only)
+            check_geometry(root, images, captures, native.audit, geometry_refusal ? Expect::compression : Expect::supported);
+        const auto candidate = root / "result/composition/planar-panorama.png";
+        if (geometry_refusal) {
+            require(!native.geometry_supported && !quality.native_geometry_supported &&
+                        !colour.supported && colour.status == "refused_geometry_not_supported" && colour.edges.empty() &&
+                        quality.status == "refused_series_geometry" && !series_panorama_permitted(quality) &&
+                        quality.panorama.pixels.empty() && !fs::exists(candidate),
+                    "Insufficient local evidence must stop publication before colour fitting");
+            std::cout << "Measured loss of local support retained at exact crop poses; colour not evaluated\n";
+            return 0;
+        }
+        require(native.geometry_supported && (quality_only || quality.native_geometry_supported),
+                "Ordinary mixed-quality geometry was refused");
         if (expect_refusal) {
-            require(!colour.supported && !series_panorama_permitted(quality) &&
-                        !fs::exists(root / "result/composition/planar-panorama.png"),
+            require(!colour.supported && colour.status == "refused_photometric_evidence" && colour.edges.size() == 10 &&
+                        quality.status == "refused_series_photometry" && !series_panorama_permitted(quality) &&
+                        quality.panorama.pixels.empty() && !fs::exists(candidate),
                     "Contradictory held-out colour was published as a supported panorama");
             std::size_t witnesses = 0;
             std::ofstream proof(root / "negative-colour-witness.csv");
-            proof << std::setprecision(17) << "edge,source,target,channel,training,validation,p95_source,p95_target,p95_limit,reason\n";
+            proof << std::setprecision(17) << "edge,source,target,channel,training,validation,p95_source,p95_target,p95_limit,altered_validation_over_limit,reason\n";
             for (std::size_t e = 0; e < colour.edges.size(); ++e)
                 for (std::size_t c = 0; c < 3; ++c) {
                     const auto &edge = colour.edges[e];
                     const auto &fit = edge.channels[c];
-                    if (fit.reason != "contradictory_validation_residual") continue;
-                    require(fit.candidate_available && fit.training >= photo_config.fit.minimum_training &&
+                    if (fit.reason != "contradictory_validation_residual" || c != 2 ||
+                        (edge.source != 1 && edge.target != 1)) continue;
+                    const auto p95 = fit.fitted_source_to_target ? fit.validation_p95_target : fit.validation_p95_source;
+                    const auto &errors = fit.fitted_source_to_target ? fit.target_residuals : fit.source_residuals;
+                    std::size_t altered = 0;
+                    for (std::size_t j = 0; j < edge.observations.size(); ++j) {
+                        const auto &point = edge.observations[j];
+                        const auto pos = edge.source == 1 ? point.source : point.target;
+                        if (point.validation && altered_block(std::size_t(pos.x), std::size_t(pos.y)) &&
+                            errors.at(j) > fit.validation_p95_limit) ++altered;
+                    }
+                    require(altered && edge.critical_conflict && !fit.supported && p95 > fit.validation_p95_limit &&
+                                fit.candidate_available && fit.training >= photo_config.fit.minimum_training &&
                                 fit.validation >= photo_config.fit.minimum_validation,
                             "Negative colour control passed through missing observations instead of a measured contradiction");
                     ++witnesses;
                     proof << e << ',' << edge.source << ',' << edge.target << ',' << c << ',' << fit.training
                           << ',' << fit.validation << ',' << fit.validation_p95_source << ',' << fit.validation_p95_target
-                          << ',' << fit.validation_p95_limit << ',' << fit.reason << '\n';
+                          << ',' << fit.validation_p95_limit << ',' << altered << ',' << fit.reason << '\n';
                 }
-            require(witnesses > 0, "Negative control has no measured held-out colour contradiction");
+            proof.close();
+            require(bool(proof) && witnesses > 0, "Negative control has no measured held-out colour contradiction");
             auto review_config = config;
             review_config.colour_policy = SeriesColourPolicy::original_colours_for_review;
             const auto review = compose_series(images, geometry, colour, review_config, {}, meshes, &native.audit);
@@ -289,7 +330,7 @@ int main(int argc, char **argv) {
             write_series_photometry(root / "result/fixed-overlap-colour-ablation", images, geometry, raw_colour, raw_config);
             std::cout << "Fixed-overlap colour ablation: " << raw_colour.status << std::endl;
         }
-        require(colour.supported && series_panorama_permitted(quality),
+        require(colour.supported && series_panorama_permitted(quality) && fs::is_regular_file(candidate),
                 "Ordinary mixed-quality pipeline did not produce a verified candidate");
         config.quality_aware = false;
         const auto disabled = compose_series(images, geometry, colour, config, {}, meshes,
