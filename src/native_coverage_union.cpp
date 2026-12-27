@@ -6,6 +6,7 @@
 #include <cmath>
 #include <limits>
 #include <numeric>
+#include <optional>
 #include <set>
 #include <stdexcept>
 
@@ -409,6 +410,78 @@ NativeCoverageUnion rasterize_native_coverage_union(std::span<const ForwardSourc
     out.acquired_union_area = double(sum);
     return out;
 }
+
+namespace {
+struct FragmentBounds {
+    std::size_t x0, y0, x1, y1;
+};
+class FragmentSelection {
+  public:
+    FragmentSelection(const NativeAreaRegion &r, std::span<const std::uint8_t> selected, const char *mask_error)
+        : region_(r), stride_(r.width + 1), prefix_(stride_ * (r.height + 1)) {
+        for (std::size_t y = 0; y < r.height; ++y)
+            for (std::size_t x = 0; x < r.width; ++x) {
+                const auto v = selected[y * r.width + x];
+                if (v > 1)
+                    throw std::invalid_argument(mask_error);
+                const auto i = y * stride_ + x;
+                prefix_[i + stride_ + 1] = v + prefix_[i + stride_] + prefix_[i + 1] - prefix_[i];
+            }
+    }
+    bool empty() const { return !prefix_.back(); }
+
+    // Keep the one-pixel margin for rounding at box boundaries. Only clipping
+    // determines actual coverage, and the entire candidate box costs queries.
+    std::optional<FragmentBounds> query(const std::array<Point2d, 4> &q) const {
+        double lx = q[0].x, rx = lx, ty = q[0].y, by = ty;
+        for (auto p : q) {
+            lx = std::min(lx, p.x);
+            rx = std::max(rx, p.x);
+            ty = std::min(ty, p.y);
+            by = std::max(by, p.y);
+        }
+        const auto &r = region_;
+        const FragmentBounds box{
+            std::size_t(std::clamp(std::floor(lx - r.x + .5) - 1, 0., double(r.width))),
+            std::size_t(std::clamp(std::floor(ty - r.y + .5) - 1, 0., double(r.height))),
+            std::size_t(std::clamp(std::ceil(rx - r.x + .5) + 1, 0., double(r.width))),
+            std::size_t(std::clamp(std::ceil(by - r.y + .5) + 1, 0., double(r.height)))};
+        const auto count = prefix_[box.y1 * stride_ + box.x1] + prefix_[box.y0 * stride_ + box.x0] -
+                           prefix_[box.y1 * stride_ + box.x0] - prefix_[box.y0 * stride_ + box.x1];
+        if (!count)
+            return {};
+        return box;
+    }
+
+  private:
+    NativeAreaRegion region_;
+    std::size_t stride_;
+    std::vector<std::uint32_t> prefix_;
+};
+
+std::array<double, 256> linear_rgb_lookup() {
+    std::array<double, 256> lookup{};
+    for (unsigned i = 0; i < lookup.size(); ++i)
+        lookup[i] = srgb_to_linear(i / 255.);
+    return lookup;
+}
+
+NativeAreaFragment make_fragment(const RgbImage &image, const std::array<double, 256> &lookup,
+                                 const Polygon &polygon, std::size_t pixel, std::size_t source,
+                                 std::size_t native_pixel) {
+    NativeAreaFragment fragment;
+    fragment.pixel = pixel;
+    fragment.source = source;
+    fragment.native_pixel = native_pixel;
+    fragment.vertices = polygon.size;
+    for (std::size_t i = 0; i < polygon.size; ++i)
+        fragment.polygon[i] = {double(polygon.points[i].x), double(polygon.points[i].y)};
+    for (unsigned c = 0; c < 3; ++c)
+        fragment.raw_linear_rgb[c] = lookup[image.pixels[3 * native_pixel + c]];
+    return fragment;
+}
+} // namespace
+
 std::vector<NativeAreaFragment>
 collect_native_area_fragments(const RgbImage &image, const ForwardSourceMesh &mesh, const NativeAreaRegion &r,
                               std::span<const std::uint8_t> selected, std::size_t source,
@@ -422,40 +495,11 @@ collect_native_area_fragments(const RgbImage &image, const ForwardSourceMesh &me
         !budget.maximum_contributions || !std::isfinite(r.x) || !std::isfinite(r.y) ||
         std::max(std::abs(r.x), std::abs(r.y)) > 1e9 || r.x + r.width > 1e9 || r.y + r.height > 1e9)
         throw std::invalid_argument("Invalid native fragment capture context or work budget");
-    std::vector<std::uint32_t> prefix((r.width + 1) * (r.height + 1));
-    for (std::size_t y = 0; y < r.height; ++y)
-        for (std::size_t x = 0; x < r.width; ++x) {
-            const auto v = selected[y * r.width + x];
-            if (v > 1)
-                throw std::invalid_argument("Invalid native fragment selection mask");
-            prefix[(y + 1) * (r.width + 1) + x + 1] = v + prefix[(y + 1) * (r.width + 1) + x] +
-                                                      prefix[y * (r.width + 1) + x + 1] -
-                                                      prefix[y * (r.width + 1) + x];
-        }
+    const FragmentSelection selection(r, selected, "Invalid native fragment selection mask");
+    if (selection.empty())
+        return {};
     std::vector<NativeAreaFragment> out;
-    if (!prefix.back())
-        return out;
-    const auto bounds = [&](const auto &q) {
-        double lx = q[0].x, rx = lx, ty = q[0].y, by = ty;
-        for (auto p : q) {
-            lx = std::min(lx, p.x);
-            rx = std::max(rx, p.x);
-            ty = std::min(ty, p.y);
-            by = std::max(by, p.y);
-        }
-        return std::array<std::size_t, 4>{
-            std::size_t(std::clamp(std::floor(lx - r.x + .5) - 1, 0., double(r.width))),
-            std::size_t(std::clamp(std::floor(ty - r.y + .5) - 1, 0., double(r.height))),
-            std::size_t(std::clamp(std::ceil(rx - r.x + .5) + 1, 0., double(r.width))),
-            std::size_t(std::clamp(std::ceil(by - r.y + .5) + 1, 0., double(r.height)))};
-    };
-    const auto relevant = [&](const auto &b) {
-        return prefix[b[3] * (r.width + 1) + b[2]] + prefix[b[1] * (r.width + 1) + b[0]] -
-               prefix[b[3] * (r.width + 1) + b[0]] - prefix[b[1] * (r.width + 1) + b[2]];
-    };
-    std::array<double, 256> lookup{};
-    for (unsigned i = 0; i < 256; ++i)
-        lookup[i] = srgb_to_linear(i / 255.);
+    const auto lookup = linear_rgb_lookup();
     const auto &d = mesh.domain();
     const auto vertices = mesh.vertices();
     const double sx = (d.right - d.left) / (d.columns - 1), sy = (d.bottom - d.top) / (d.rows - 1);
@@ -465,7 +509,7 @@ collect_native_area_fragments(const RgbImage &image, const ForwardSourceMesh &me
             const std::array<Point2d, 4> cell{
                 vertices[cy * d.columns + cx], vertices[cy * d.columns + cx + 1],
                 vertices[(cy + 1) * d.columns + cx + 1], vertices[(cy + 1) * d.columns + cx]};
-            if (!relevant(bounds(cell)))
+            if (!selection.query(cell))
                 continue;
             const auto left = d.left + cx * sx,
                        right = cx + 2 == d.columns ? d.right : d.left + (cx + 1) * sx, top = d.top + cy * sy,
@@ -489,11 +533,11 @@ collect_native_area_fragments(const RgbImage &image, const ForwardSourceMesh &me
                     if (rr <= l || b <= t)
                         continue;
                     const std::array<Point2d, 4> q{value(l, t), value(rr, t), value(rr, b), value(l, b)};
-                    const auto box = bounds(q);
-                    if (!relevant(box))
+                    const auto box = selection.query(q);
+                    if (!box)
                         continue;
-                    for (std::size_t yy = box[1]; yy < box[3]; ++yy)
-                        for (std::size_t xx = box[0]; xx < box[2]; ++xx) {
+                    for (std::size_t yy = box->y0; yy < box->y1; ++yy)
+                        for (std::size_t xx = box->x0; xx < box->x1; ++xx) {
                             if (++queries > budget.maximum_contributions)
                                 throw std::length_error("Native fragment output-query work budget exhausted");
                             const auto p = yy * r.width + xx;
@@ -526,18 +570,8 @@ collect_native_area_fragments(const RgbImage &image, const ForwardSourceMesh &me
                                 continue;
                             if (out.size() >= maximum_fragments)
                                 throw std::length_error("Native fragment allocation work budget exhausted");
-                            NativeAreaFragment fragment;
-                            fragment.pixel = p;
-                            fragment.source = source;
-                            fragment.native_pixel = y * image.width + x;
-                            fragment.vertices = polygon.size;
-                            for (std::size_t i = 0; i < polygon.size; ++i)
-                                fragment.polygon[i] = {double(polygon.points[i].x),
-                                                       double(polygon.points[i].y)};
-                            for (unsigned c = 0; c < 3; ++c)
-                                fragment.raw_linear_rgb[c] =
-                                    lookup[image.pixels[3 * fragment.native_pixel + c]];
-                            out.push_back(fragment);
+                            out.push_back(make_fragment(image, lookup, polygon, p, source,
+                                                        y * image.width + x));
                         }
                 }
         }
@@ -557,40 +591,11 @@ collect_native_area_fragments(const RgbImage &image, const NativeProjectiveSourc
         !std::isfinite(r.x) || !std::isfinite(r.y) || std::max(std::abs(r.x), std::abs(r.y)) > 1e9 ||
         r.x + r.width > 1e9 || r.y + r.height > 1e9)
         throw std::invalid_argument("Invalid projective fragment capture context or work budget");
-    std::vector<std::uint32_t> prefix((r.width + 1) * (r.height + 1));
-    for (std::size_t y = 0; y < r.height; ++y)
-        for (std::size_t x = 0; x < r.width; ++x) {
-            const auto v = selected[y * r.width + x];
-            if (v > 1)
-                throw std::invalid_argument("Invalid projective fragment mask");
-            prefix[(y + 1) * (r.width + 1) + x + 1] = v + prefix[(y + 1) * (r.width + 1) + x] +
-                                                      prefix[y * (r.width + 1) + x + 1] -
-                                                      prefix[y * (r.width + 1) + x];
-        }
+    const FragmentSelection selection(r, selected, "Invalid projective fragment mask");
+    if (selection.empty())
+        return {};
     std::vector<NativeAreaFragment> out;
-    if (!prefix.back())
-        return out;
-    const auto bounds = [&](const auto &q) {
-        double lx = q[0].x, rx = lx, ty = q[0].y, by = ty;
-        for (auto p : q) {
-            lx = std::min(lx, p.x);
-            rx = std::max(rx, p.x);
-            ty = std::min(ty, p.y);
-            by = std::max(by, p.y);
-        }
-        return std::array<std::size_t, 4>{
-            std::size_t(std::clamp(std::floor(lx - r.x + .5) - 1, 0., double(r.width))),
-            std::size_t(std::clamp(std::floor(ty - r.y + .5) - 1, 0., double(r.height))),
-            std::size_t(std::clamp(std::ceil(rx - r.x + .5) + 1, 0., double(r.width))),
-            std::size_t(std::clamp(std::ceil(by - r.y + .5) + 1, 0., double(r.height)))};
-    };
-    const auto relevant = [&](const auto &b) {
-        return prefix[b[3] * (r.width + 1) + b[2]] + prefix[b[1] * (r.width + 1) + b[0]] -
-               prefix[b[3] * (r.width + 1) + b[0]] - prefix[b[1] * (r.width + 1) + b[2]];
-    };
-    std::array<double, 256> lookup{};
-    for (unsigned i = 0; i < 256; ++i)
-        lookup[i] = srgb_to_linear(i / 255.);
+    const auto lookup = linear_rgb_lookup();
     std::size_t pieces = 0, queries = 0;
     for (std::size_t y = 0; y < image.height; ++y) {
         const std::array<Point2d, 4> row_quad{
@@ -598,17 +603,17 @@ collect_native_area_fragments(const RgbImage &image, const NativeProjectiveSourc
             *model.original_to_reference({double(image.width) - .5, double(y) - .5}),
             *model.original_to_reference({double(image.width) - .5, double(y) + .5}),
             *model.original_to_reference({-.5, double(y) + .5})};
-        if (!relevant(bounds(row_quad)))
+        if (!selection.query(row_quad))
             continue;
         for (std::size_t x = 0; x < image.width; ++x) {
             if (++pieces > budget.maximum_pieces)
                 throw std::length_error("Projective native-piece work budget exhausted");
             const auto world = model.native_pixel_relative_quad(x, y, {0, 0});
-            const auto box = bounds(world);
-            if (!relevant(box))
+            const auto box = selection.query(world);
+            if (!box)
                 continue;
-            for (std::size_t yy = box[1]; yy < box[3]; ++yy)
-                for (std::size_t xx = box[0]; xx < box[2]; ++xx) {
+            for (std::size_t yy = box->y0; yy < box->y1; ++yy)
+                for (std::size_t xx = box->x0; xx < box->x1; ++xx) {
                     if (++queries > budget.maximum_contributions)
                         throw std::length_error("Projective fragment output-query budget exhausted");
                     const auto p = yy * r.width + xx;
@@ -626,16 +631,8 @@ collect_native_area_fragments(const RgbImage &image, const NativeProjectiveSourc
                         continue;
                     if (out.size() >= maximum_fragments)
                         throw std::length_error("Projective fragment allocation budget exhausted");
-                    NativeAreaFragment fragment;
-                    fragment.pixel = p;
-                    fragment.source = source;
-                    fragment.native_pixel = y * image.width + x;
-                    fragment.vertices = polygon.size;
-                    for (std::size_t i = 0; i < polygon.size; ++i)
-                        fragment.polygon[i] = {double(polygon.points[i].x), double(polygon.points[i].y)};
-                    for (unsigned c = 0; c < 3; ++c)
-                        fragment.raw_linear_rgb[c] = lookup[image.pixels[3 * fragment.native_pixel + c]];
-                    out.push_back(fragment);
+                    out.push_back(make_fragment(image, lookup, polygon, p, source,
+                                                y * image.width + x));
                 }
         }
     }
