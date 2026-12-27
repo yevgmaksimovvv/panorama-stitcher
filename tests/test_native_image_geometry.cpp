@@ -191,6 +191,90 @@ void source_harris_grid() {
             "A cornerless image manufactured geometry or lost its cell attempts");
     std::cout << "Harris audit cells: source-only query placement frozen across pose/target changes; wrong drift and missing region refused\n";
 }
+// Independent red-channel descriptor for a translation (unit Jacobian).
+// Use the full 3x3 footprint and dense 7x7 sums, without sliding windows.
+std::array<double, 121> reference_window_descriptor(const RgbImage &image, Point2d centre) {
+    const auto filtered = [&](int x, int y) {
+        double sum = 0;
+        for (int j = -1; j <= 1; ++j)
+            for (int i = -1; i <= 1; ++i) {
+                const auto red = image.pixels.at(3 * ((y + j) * image.width + x + i));
+                sum += (i ? 1 : 6) * (j ? 1 : 6) * double(float(srgb_to_linear(red / 255.)));
+            }
+        return float(sum / 64);
+    };
+    const auto u = centre.x - std::floor(centre.x), v = centre.y - std::floor(centre.y);
+    std::array<double, 289> samples;
+    for (int j = 0; j < 17; ++j)
+        for (int i = 0; i < 17; ++i) {
+            const int x = int(centre.x) + i - 8, y = int(centre.y) + j - 8;
+            const auto upper = (1 - u) * filtered(x, y) + u * filtered(x + 1, y);
+            const auto lower = (1 - u) * filtered(x, y + 1) + u * filtered(x + 1, y + 1);
+            samples[17 * j + i] = (1 - v) * upper + v * lower;
+        }
+    std::array<double, 121> values{};
+    double mean = 0;
+    for (int y = 0; y < 11; ++y)
+        for (int x = 0; x < 11; ++x) {
+            auto &value = values[11 * y + x];
+            for (int j = y; j < y + 7; ++j)
+                for (int i = x; i < x + 7; ++i)
+                    value += samples[17 * j + i] / 49;
+            mean += value / values.size();
+        }
+    double squared = 0;
+    for (auto v : values) squared += (v - mean) * (v - mean);
+    for (auto &v : values) v = (v - mean) / std::sqrt(squared);
+    return values;
+}
+void translated_window_search(NativeImageGeometryConfig config) {
+    config.channel = 0;
+    const auto image = rich();
+    const Homography shift{1, 0, 1.25, 0, 1, -.75, 0, 0, 1};
+    const std::array<Point2d, 3> points{{{51.375, 48.25}, {10, 48}, {0, 0}}};
+    const auto measured = measure_native_pair_points(image, image, shift, points, config);
+    const auto &match = measured.at(0);
+    const auto source = reference_window_descriptor(image, points[0]);
+    const auto distance = [&](const RgbImage &target, Point2d p) {
+        const auto sampled = reference_window_descriptor(target, p);
+        double squared = 0;
+        for (std::size_t i = 0; i < source.size(); ++i)
+            squared += (sampled[i] - source[i]) * (sampled[i] - source[i]);
+        return std::sqrt(squared);
+    };
+    require(match.match_valid && std::abs(match.predicted_distance - distance(image, {52.625, 47.5})) < 1e-12 &&
+                std::abs(match.best_distance) < 1e-12 && std::abs(match.backward_distance) < 1e-12 &&
+                std::hypot(match.matched.x - points[0].x, match.matched.y - points[0].y) < 1e-10 &&
+                std::abs(match.roundtrip) < 1e-10,
+            "Fractional colour-window search disagrees with direct descriptor or reverse translation");
+    require(measured.at(1).status == "target_search_footprint_outside" && !measured[1].eligible &&
+                measured[1].best_distance == -1 && measured.at(2).status == "source_patch_outside",
+            "A missing descriptor or search halo became an observed distance");
+
+    const auto shifted = rich(image.width, image.height, .6, -.35);
+    const auto refined = measure_native_pair_points(image, shifted, shift, points, config).at(0);
+    require(refined.match_valid && refined.best_distance > 0 &&
+                std::abs(refined.best_distance - distance(shifted, refined.matched)) < 1e-12,
+            "Refined colour-window distance differs from dense resampling");
+
+    auto periodic = image;
+    for (std::size_t y = 0; y < periodic.height; ++y)
+        for (std::size_t x = 0; x < periodic.width; ++x)
+            periodic.pixels[3 * (y * periodic.width + x)] = 24 + 32 * (x % 4) + 35 * (y % 4);
+    const auto repeated = measure_native_pair_points(periodic, periodic, shift, points, config);
+    const auto &rival = repeated.at(0);
+    require(!rival.match_valid && rival.status == "ambiguous_local_match" &&
+                rival.best_distance >= 0 && rival.best_distance < 1e-12 &&
+                rival.second_distance >= 0 && rival.second_distance < 1e-12,
+            "Distinct periodic subpixel minima were merged or accepted");
+
+    config.search_support = NativeSearchSupport::acquired_translations;
+    const auto edge = measure_native_pair_points(image, image, identity_homography, points, config).at(1);
+    require(edge.match_valid && edge.forward_search_domain && edge.backward_search_domain &&
+                edge.forward_search_domain->left == -1 && edge.backward_search_domain->left == -1 &&
+                edge.forward_search_domain->acquisition_sides == 1 && std::abs(edge.roundtrip) < 1e-10,
+            "Edge translation ignored the acquired support or lost the reverse check");
+}
 void colour_window_means() {
     constexpr std::size_t side = 19, width = 13;
     std::vector<double> input(side * side), horizontal(side * width), output(width * width);
@@ -208,6 +292,7 @@ void colour_window_means() {
     Fixture f;
     f.config.sampling = NativePatchSampling::common_footprint;
     f.config.descriptor = NativePatchDescriptor::colour_window_means;
+    translated_window_search(f.config);
     const auto exact = f.run();
     require(exact.image_alignment_supported && exact.observations.size() == 96,
             "Mean-support geometry failed exact original-image identity");

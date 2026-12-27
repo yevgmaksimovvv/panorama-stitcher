@@ -78,16 +78,25 @@ FloatImage native_intensity(const RgbImage &image, std::optional<std::size_t> ch
         out.pixels()[p] = lut[image.pixels[3 * p + *channel]];
     return out;
 }
+struct InterpolationAxis {
+    std::size_t first, second;
+    double fraction;
+};
+InterpolationAxis interpolation_axis(double position, std::size_t extent, std::size_t stride) {
+    const auto index = std::size_t(position);
+    return {index * stride, std::min(index + 1, extent - 1) * stride, position - index};
+}
+double interpolate(std::span<const float> pixels, InterpolationAxis x, InterpolationAxis y) {
+    const auto u = x.fraction, v = y.fraction;
+    return (1 - u) * (1 - v) * pixels[y.first + x.first] + u * (1 - v) * pixels[y.first + x.second] +
+           (1 - u) * v * pixels[y.second + x.first] + u * v * pixels[y.second + x.second];
+}
 double interpolate(const FloatImage &im, Point2d p) {
     if (!std::isfinite(p.x) || !std::isfinite(p.y) || p.x < 0 || p.y < 0 || p.x > im.width() - 1 ||
         p.y > im.height() - 1)
         return std::numeric_limits<double>::quiet_NaN();
-    const auto x = std::size_t(p.x), y = std::size_t(p.y), xx = std::min(x + 1, im.width() - 1),
-               yy = std::min(y + 1, im.height() - 1);
-    const auto u = p.x - x, v = p.y - y;
-    const auto pixels = im.pixels();
-    return (1 - u) * (1 - v) * pixels[y * im.width() + x] + u * (1 - v) * pixels[y * im.width() + xx] +
-           (1 - u) * v * pixels[yy * im.width() + x] + u * v * pixels[yy * im.width() + xx];
+    return interpolate(im.pixels(), interpolation_axis(p.x, im.width(), 1),
+                       interpolation_axis(p.y, im.height(), im.width()));
 }
 std::optional<Point2d> normalized_patch_step(const Patch &patch, const FloatImage &target,
                                              std::span<const Point2d> points, Point2d shift) {
@@ -460,15 +469,17 @@ Search search(const Patch &patch, const FloatImage &target, std::span<const Poin
         (patch.filter_radius && (points.size() != input_side * input_side || patch.values.size() != output_side * output_side)))
         throw std::logic_error("Native descriptor source/target lattice differs");
     if (patch.filter_radius) horizontal.resize(input_side * output_side);
-    const auto cost = [&](Point2d shift) {
-        if(!observed(shift))return infinity;
-        double mean = 0;
+    const auto cost = [&](Point2d shift, std::span<const InterpolationAxis> xs = {},
+                          std::span<const InterpolationAxis> ys = {}) {
+        if (!observed(shift)) return infinity;
         for (std::size_t i = 0; i < points.size(); ++i) {
-            const auto value = interpolate(target, {points[i].x + shift.x, points[i].y + shift.y});
+            const auto value = xs.empty() ? interpolate(target, {points[i].x + shift.x, points[i].y + shift.y})
+                                          : interpolate(target.pixels(), xs[i], ys[i]);
             if (!std::isfinite(value))
                 return infinity;
             raw[i] = value;
         }
+        double mean = 0;
         if (patch.filter_radius) project_descriptor(patch, raw, input_side, horizontal, values);
         else std::copy(raw.begin(), raw.end(), values.begin());
         for (auto value : values) mean += value;
@@ -501,16 +512,41 @@ Search search(const Patch &patch, const FloatImage &target, std::span<const Poin
         grid_columns=xs.size();grid_rows=ys.size();
         for(auto y:ys)for(auto x:xs){const Point2d shift{x,y};const auto value=(x||y)?cost(shift):out.predicted;
             coarse.push_back({shift,value});if(value<out.best){out.best=value;out.shift=shift;}}
-    }else for (int dy = -radius * int(subdivisions); dy <= radius * int(subdivisions); ++dy)
-        for (int dx = -radius * int(subdivisions); dx <= radius * int(subdivisions); ++dx) {
-            const Point2d shift{double(dx) / subdivisions, double(dy) / subdivisions};
-            const auto value = (dx || dy) ? cost(shift) : out.predicted;
-            coarse.push_back({shift, value});
-            if (value < out.best) {
-                out.best = value;
-                out.shift = shift;
+    } else {
+        // Each point can have a different projected position. Reuse its exact
+        // shifted coordinates across the opposite axis, even on a warped grid.
+        // Keep only the current row of y weights. Refinement and clipped
+        // acquisition intervals continue to sample arbitrary shifts directly.
+        const auto limit = radius * int(subdivisions);
+        const bool inside = std::ranges::all_of(points, [&](Point2d p) {
+            return p.x - r >= 0 && p.x + r <= target.width() - 1 &&
+                   p.y - r >= 0 && p.y + r <= target.height() - 1;
+        });
+        std::vector<InterpolationAxis> xs, ys;
+        if (inside) {
+            xs.reserve((2 * limit + 1) * points.size());
+            ys.resize(points.size());
+            for (int dx = -limit; dx <= limit; ++dx)
+                for (auto p : points)
+                    xs.push_back(interpolation_axis(p.x + double(dx) / subdivisions, target.width(), 1));
+        }
+        for (int dy = -limit; dy <= limit; ++dy) {
+            for (std::size_t i = 0; i < ys.size(); ++i) {
+                const auto y = points[i].y + double(dy) / subdivisions;
+                ys[i] = interpolation_axis(y, target.height(), target.width());
+            }
+            for (int dx = -limit; dx <= limit; ++dx) {
+                const Point2d shift{double(dx) / subdivisions, double(dy) / subdivisions};
+                const auto column = std::span(xs).subspan((dx + limit) * ys.size(), ys.size());
+                const auto value = (dx || dy) ? cost(shift, column, ys) : out.predicted;
+                coarse.push_back({shift, value});
+                if (value < out.best) {
+                    out.best = value;
+                    out.shift = shift;
+                }
             }
         }
+    }
     if (!std::isfinite(out.best))
         return out;
     std::vector<double> coarse_costs;
