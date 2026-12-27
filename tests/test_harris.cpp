@@ -1,4 +1,5 @@
 #include "panorama/harris.hpp"
+#include "panorama/detail/oriented_harris.hpp"
 #include "local_maxima.hpp"
 #include "reference_harris.hpp"
 #include "step03_cli.hpp"
