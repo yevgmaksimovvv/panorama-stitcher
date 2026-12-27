@@ -2,13 +2,20 @@
 
 #include <algorithm>
 #include <cmath>
+#include <cstddef>
 #include <limits>
 #include <utility>
 #include <vector>
 
 namespace panorama::detail {
+inline bool has_normal_dimensions(std::size_t entries, std::size_t n) {
+    return (n == 0 || n <= std::numeric_limits<std::size_t>::max() / n) && entries == n * n;
+}
+
 // Pivoted elimination on the undamped, diagonally scaled symmetric normal.
 inline std::pair<std::size_t,double> normal_rank(std::vector<double> a, std::size_t n) {
+    if (!has_normal_dimensions(a.size(), n))
+        return {0, -1};
     double minimum = 1;
     const auto tolerance = 64*std::numeric_limits<double>::epsilon()*n;
     for (std::size_t k = 0; k < n; ++k) {
