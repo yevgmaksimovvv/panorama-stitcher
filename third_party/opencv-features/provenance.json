@@ -32,7 +32,7 @@
         "modules/core/src/batch_distance.cpp",
         "modules/features2d/src/matchers.cpp"
       ],
-      "changes": "Specialized CPU L2 matching to float descriptors, one training set, two neighbours and no mask."
+      "changes": "Adapted batchDistL2_ and BatchDistInvoker from batch_distance.cpp for float descriptors, one training set, two neighbours and no mask. The matchers.cpp reference identifies the upstream caller BFMatcher::knnMatchImpl only."
     },
     "mask_geometry.cpp": {
       "sha256": "a62381766bb7116b5a4c8d13ffc100cfe9b68f09e5274ecb09c9c159e394e8d7",
