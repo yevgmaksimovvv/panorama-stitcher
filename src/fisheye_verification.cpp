@@ -1,14 +1,18 @@
+// Extracted from tests/verify_fisheye_render.cpp and its includes.
+// Original implementation by MyWurger (687efbb), selection checks by
+// YevgMaksimov (2655b71). Keep the original-image replay independent of
+// the renderer and the fixed regression cases in the standalone tool.
+#include "verification/render_detail.hpp"
 #include "panorama/screened_gradient.hpp"
 #include "fisheye_mixed_export.hpp"
 #include "fisheye_commands.hpp"
 #include "fisheye_factory.hpp"
-#include "fisheye_factory_geometry.hpp"
 #include "fisheye_duplicate_audit.hpp"
 #include "fisheye_floor_recovery.hpp"
 #include "panorama/coupled_deformation.hpp"
 #include "panorama/detail/native_descriptor_filter.hpp"
-#include "native_probe_io.hpp"
-#include "fisheye_profile_io.hpp"
+#include "support/native_probe_io.hpp"
+#include "support/fisheye_profile_io.hpp"
 #include "panorama/detail/raster_canvas.hpp"
 #include "panorama/detail/dense_normal.hpp"
 #include "panorama/radiometry.hpp"
@@ -32,7 +36,6 @@
 
 #include <algorithm>
 #include <bit>
-#include <chrono>
 #include <iostream>
 #include <iomanip>
 #include <limits>
@@ -48,6 +51,7 @@
 #include <stb_image.h>
 
 #ifdef PANORAMA_HAVE_OPENCV_BLENDING
+#include "fisheye_factory_geometry.hpp"
 #include "blenders.hpp"
 #include <opencv2/imgproc.hpp>
 #ifdef PANORAMA_HAVE_OPENCV_EXPOSURE
@@ -55,31 +59,10 @@
 #endif
 #endif
 
-namespace {
+namespace verification::render_detail {
 using namespace panorama;
 using namespace verification::native_io;
-using Vector = std::array<double,3>;
-using Color = std::array<std::uint8_t,3>;
-using Axes = std::array<Vector,3>;
-constexpr double pi = std::numbers::pi;
 double dot(Vector a,Vector b) { return a[0]*b[0]+a[1]*b[1]+a[2]*b[2]; }
-struct Lens {
-    FisheyeProjection projection;
-    double focal,bend;
-    Point2d shift{};
-    bool fitted_shift = false;
-    double outer_bend = 0;
-    bool fitted_shape = false;
-    std::optional<FisheyeRadialProfile> profile=std::nullopt;
-    bool training_guard=false;
-    bool joint_profile=false;
-    bool bearing_profile=false;
-    std::optional<std::array<Point2d,2>> view_centres=std::nullopt;
-    Point2d centre(std::size_t view) const { return view_centres ? view_centres->at(view) : shift; }
-    bool equisolid() const { return projection==FisheyeProjection::equisolid; }
-    bool rectilinear() const { return projection==FisheyeProjection::rectilinear; }
-    double bound() const { return equisolid() ? 2. : pi; }
-};
 Lens optical_model(const fs::path &p) {
     require(fs::file_size(p) < 4096,"Fisheye report exceeds its metadata budget");
     std::ifstream metrics(p);
@@ -157,19 +140,6 @@ Axes rotation(const std::vector<std::string> &r) {
             "Fisheye pose has the wrong handedness");
     return columns;
 }
-struct Grid {
-    double width,height,work_w,work_h;
-    std::size_t view=0;
-};
-struct SensorAperture {
-    Point2d centre;
-    double measured,safe,step;
-    std::size_t black_level = 0;
-    double width = 0,height = 0;
-    bool rectangle = false;
-    double inset = 0;
-    std::span<const FisheyeApertureRegion> regions{};
-};
 struct LensApertureEvidence {
     Table summaries,traces;
     std::vector<std::optional<double>> transition_radii;
@@ -613,48 +583,6 @@ std::optional<Vector> unproject(Point2d p,const Grid &g,const Lens &lens) {
     const auto theta = lens.equisolid() ? 2*std::asin(radius) : pi*radius;
     return Vector{x*std::sin(theta)/r,y*std::sin(theta)/r,std::cos(theta)};
 }
-void verify_radial_profile_replay() {
-    const Grid g{1200,1000,600,500};
-    Lens lens{FisheyeProjection::equidistant,.2,0};
-    lens.shift={.002,-.003};
-    lens.profile=read_radial_profile(R"({"radial_profile":[1.8,0.31,-0.04,0.05,-0.08]})");
-    require(lens.profile.has_value(),"Missing replay fixture profile");
-    auto work=*lens.profile;
-    for (auto &v:work.coefficients)
-        v*=g.work_h;
-    const FisheyeSensor render({600,500},work,{lens.shift.x*g.work_h,lens.shift.y*g.work_h});
-    for (double theta:{0.,.23,.85,1.49,1.795}) {
-        const Vector u{.8*std::sin(theta),-.6*std::sin(theta),std::cos(theta)};
-        const auto reference=render.coordinate({u[0],u[1],u[2]});
-        const auto projected=project_ray(u,g,lens);
-        require(reference && projected && std::hypot(projected->x-(2*reference->x+.5),
-                                                     projected->y-(2*reference->y+.5))<1e-10,
-                "Profile replay did not follow the native projection");
-        const auto back=unproject(*projected,g,lens);
-        require(back && std::hypot((*back)[0]-u[0],(*back)[1]-u[1],(*back)[2]-u[2])<1e-12,
-                "Profile replay could not invert a diagnostic ray");
-    }
-    const Vector edge{std::sin(1.795),0,std::cos(1.795)};
-    const auto center=project_ray(edge,g,lens);
-    const SensorAperture aperture{{},0,0,0,0,g.width,g.height,true};
-    require(center && optical_cell(aperture,*center,g,lens,edge,.001) &&
-                !optical_cell(aperture,*center,g,lens,edge,.01),
-            "A partially outside profile cell was certified by its center");
-    require(!project_ray({std::sin(1.81),0,std::cos(1.81)},g,lens),
-            "Independent replay extrapolated past certified angle");
-
-    const Lens pinhole{FisheyeProjection::rectilinear,2.,0.};
-    const auto p=project_ray({.2,.1,1.},g,pinhole);
-    require(p && std::hypot(p->x-999.5,p->y-699.5)<1e-10 &&
-                !project_ray({.2,.1,-1.},g,pinhole),
-            "Independent pinhole replay accepts only front-facing projective coordinates");
-    const auto front=unproject(*p,g,pinhole);
-    require(front && std::abs((*front)[0]/(*front)[2]-.2)<1e-12 &&
-                std::abs((*front)[1]/(*front)[2]-.1)<1e-12 &&
-                optical_cell(aperture,*p,g,pinhole,*front,.02) &&
-                !optical_cell(aperture,*p,g,pinhole,*front,.15),
-            "Independent pinhole replay did not bound an acquired cell");
-}
 Vector local(const Axes &axes,Vector ray) {
     return {dot(axes[0],ray),dot(axes[1],ray),dot(axes[2],ray)};
 }
@@ -828,7 +756,7 @@ void review_native_baselines(const fs::path &anchor_path,const fs::path &out,con
     finish(rows);
     finish(cycles);
 }
-void close_native_tracks(const fs::path &out,const Table &sources,std::span<char *> paths,
+void close_native_tracks(const fs::path &out,const Table &sources,std::span<const fs::path> paths,
                          std::span<const CalibratedRayCamera> cameras,std::vector<NativeTrackAnchor> &anchors) {
     using namespace panorama::detail::native_fisheye;
     std::vector<SeriesFrame> frames;
@@ -1077,7 +1005,7 @@ void measure_local_mesh_anchors(const fs::path &out,std::span<const CalibratedRa
     }
     finish(attempts);
 }
-NativeOverlapMeshes audit_local_track_mesh(const fs::path &out,const Table &sources,std::span<char *> originals,
+NativeOverlapMeshes audit_local_track_mesh(const fs::path &out,const Table &sources,std::span<const fs::path> originals,
                              std::span<const CalibratedRayCamera> cameras,std::span<const SeriesFrame> sizes,
                              std::span<const std::size_t> frames,std::span<const SceneTrack> tracks,
                              std::span<const std::size_t> testing_pairs,std::span<const std::size_t> testing,
@@ -1232,7 +1160,7 @@ NativeOverlapMeshes audit_local_track_mesh(const fs::path &out,const Table &sour
 }
 NativeOverlapMeshes review_native_tracks(const fs::path &anchor_path,const fs::path &out,const Table &sources,const Table &claims,
                           const std::map<std::size_t,Axes> &poses,const Lens &lens,const LensApertureEvidence &aperture,
-                          std::span<char *> originals,bool close_tracks,bool refine_jointly,bool audit_local,bool measure_anchors) {
+                          std::span<const fs::path> originals,bool close_tracks,bool refine_jointly,bool audit_local,bool measure_anchors) {
     require(!fs::exists(out),"Native track audit output must be new");
     const auto original_cameras = native_ray_cameras(sources,poses,lens,aperture);
     auto anchors = read_native_track_anchors(anchor_path,claims,original_cameras);
@@ -1572,7 +1500,7 @@ double split_seam_excess(const Vector &display_a,const Vector &display_b,
 
 bool witnessed_seam_segment(const RgbImage &image,const SensorAperture &a,const Axes &pose,Grid g,const Lens &lens,
                             double x,double y,bool along_longitude,std::size_t width,std::size_t height,
-                            double centre=0,double radius=.5) {
+                            double centre,double radius) {
     const auto focal=native_rim_focal_bound(g,lens);
     const auto step=pi/height*(along_longitude ? std::sin((y+.5)*pi/height) : 1.);
     // Arc length bounds the ray separation throughout the interval. A 1D
@@ -1588,36 +1516,6 @@ bool witnessed_seam_segment(const RgbImage &image,const SensorAperture &a,const 
         return self(self,offset-half,half,depth-1) && self(self,offset+half,half,depth-1);
     };
     return cover(cover,centre,radius,6);
-}
-
-void verify_seam_segment_support() {
-    const Vector source_a{.28,.30,.32},source_b{.34,.36,.38};
-    const Vector split_a{.30,.32,.34},split_b{.31,.33,.35};
-    require(split_seam_excess(source_a,source_b,source_a,source_b,split_a,split_b)<.06,
-            "Measured coverage was rejected on the original seam");
-    require(split_seam_excess(source_a,Vector{.49,.51,.53},source_a,source_b,split_a,split_b)>.06,
-            "A source witness certified a different jump in the encoded raster");
-    RgbImage image{101,101,std::vector<std::uint8_t>(3*101*101,110)};
-    const Grid grid{101,101,101,101};
-    const Lens lens{FisheyeProjection::equidistant,.45,0};
-    const Axes front{{{1,0,0},{0,1,0},{0,0,1}}};
-    const SensorAperture circle{{50,50},32,5,1,0,101,101,false};
-    require(witnessed_seam_segment(image,circle,front,grid,lens,17.5,7.5,false,32,16),
-            "The seam proof lost a continuously observed optical rim");
-    const auto centre=project_ray(rim_direction(17.5,7.5,32,16),grid,lens);
-    require(centre.has_value(),"The seam control does not project");
-    const auto p=std::size_t(std::lround(centre->y))*image.width+std::size_t(std::lround(centre->x));
-    std::fill_n(image.pixels.begin()+3*p,3,0);
-    for (const auto y:{7.,8.}) {
-        const auto end=project_ray(rim_direction(17.5,y,32,16),grid,lens);
-        require(end && exposed_rim_sample(image,circle,*end),"The dark gap touched a seam endpoint");
-    }
-    require(!witnessed_seam_segment(image,circle,front,grid,lens,17.5,7.5,false,32,16),
-            "Two exposed endpoints certified a dark interval between them");
-    const Axes rear{{{-1,0,0},{0,1,0},{0,0,-1}}};
-    const SensorAperture whole{{50,50},0,0,1,0,101,101,true};
-    require(witnessed_seam_segment(image,whole,rear,grid,lens,31.5,7,true,32,16),
-            "A verified rectangular edge lost the longitude wrap");
 }
 
 Vector linear_sample(const RgbImage &image,double x,double y) {
@@ -1845,7 +1743,7 @@ RimExtensionReplay verify_rim_extension(const fs::path &dir,const SeamProjection
             "Rim transition residual did not replay");
     return result;
 }
-#include "verify_fisheye_rim_area.inc"
+#include "verification/verify_fisheye_rim_area.inc"
 
 struct RadialEvidence {
     double k2,k4,edge;
@@ -2008,18 +1906,6 @@ std::optional<std::pair<double,double>> reference_edge_agreement(
     if (endpoint>limit || gradient>limit)
         return std::nullopt;
     return std::pair{endpoint,gradient};
-}
-
-void verify_reference_edge_agreement() {
-    const Vector a{.18,.25,.3},b{.62,.50,.43};
-    const Vector same_a{.19,.24,.31},same_b{.60,.51,.42};
-    require(reference_edge_agreement(a,b,same_a,same_b).has_value(),
-            "The same observed step did not receive its third-camera witness");
-    require(!reference_edge_agreement(a,b,same_b,same_a),
-            "The witness authorized the reversed gradient of another feature");
-    const Vector left{.22,.25,.3},right{.58,.50,.43};
-    require(!reference_edge_agreement(a,b,left,right),
-            "Two separate RGB matches hid a larger gradient error");
 }
 
 struct SeamReplay {
@@ -2257,7 +2143,7 @@ SeamReplay verify_seam(const SeamProjectionEvidence &config,std::span<const std:
     return out;
 }
 void render_local_overlap(const fs::path &out,const NativeOverlapMeshes &meshes,const Table &sources,
-                          std::span<char *> originals,const std::vector<CalibratedRayCamera> &cameras,
+                          std::span<const fs::path> originals,const std::vector<CalibratedRayCamera> &cameras,
                           const SeamProjectionEvidence &seam,const SeamSamples &samples,
                           std::span<const Vector> directions,std::size_t w,std::size_t h) {
     using namespace panorama::detail::native_fisheye;
@@ -2433,7 +2319,7 @@ struct VerifiedLocalColourSample {
     Vector raw;
 };
 
-std::vector<std::size_t> verify_local_overlap_rendering(const fs::path &dir,const Table &sources,std::span<char *> originals,
+std::vector<std::size_t> verify_local_overlap_rendering(std::ostream &diagnostics, const fs::path &dir,const Table &sources,std::span<const fs::path> originals,
                                     const std::vector<CalibratedRayCamera> &cameras,const SeamProjectionEvidence &seam,
                                     const SeamSamples &samples,std::span<const Vector> rays,
                                     std::size_t width,std::size_t height,bool require_encoded_compatibility,
@@ -2620,7 +2506,7 @@ std::vector<std::size_t> verify_local_overlap_rendering(const fs::path &dir,cons
     require(index(metadata_field(reported,"changed_pixels"))==accepted.size() &&
                 index(metadata_field(reported,"audited_edges"))==edges,
             "Local panorama summary disagrees with verified pixels or edges");
-    std::cerr << "Local panorama replay checked " << area << " pixels, " << accepted.size()
+    diagnostics << "Local panorama replay checked " << area << " pixels, " << accepted.size()
               << " corrected originals and " << edges << " touched edges\n";
     std::vector<std::size_t> centres;
     centres.reserve(accepted.size());
@@ -2753,19 +2639,20 @@ void repair_frozen_seam_render(const fs::path &out,const SeamProjectionEvidence 
         finish(proof);
     }
 }
-#include "verify_fisheye_colour.inc"
+#include "verification/verify_fisheye_colour.inc"
+// The display guard also needs the original luminance gradient without OpenCV.
+#include "verification/factory-blend-edge-limits.inc"
+#include "verification/verify_fisheye_display_transition.inc"
+#include "verification/verify_fisheye_display_seams.inc"
+#include "verification/verify_fisheye_source_repair.inc"
 #ifdef PANORAMA_HAVE_OPENCV_BLENDING
-#include "factory-blend-edge-limits.inc"
+#include "verification/verify_fisheye_aligned_source.inc"
+#include "verification/verify_fisheye_aligned_tone.inc"
 #endif
-#include "verify_fisheye_display_transition.inc"
-#include "verify_fisheye_display_seams.inc"
-#include "verify_fisheye_source_repair.inc"
-#include "verify_fisheye_aligned_source.inc"
-#include "verify_fisheye_aligned_tone.inc"
-#include "verify_fisheye_saturated_tone.inc"
-#include "verify_fisheye_multiband.inc"
+#include "verification/verify_fisheye_saturated_tone.inc"
+#include "verification/verify_fisheye_multiband.inc"
 #ifdef PANORAMA_HAVE_OPENCV_BLENDING
-#include "verify_fisheye_floor_contours.inc"
+#include "verification/verify_fisheye_floor_contours.inc"
 #endif
 
 struct AnchorExample {
@@ -2932,7 +2819,7 @@ int verify_view_consistency(const fs::path &root,const fs::path &ledger,const Ta
     return chosen;
 }
 struct OpticalRefinementReplay { std::size_t prior = 0,gained = 0,lost = 0; bool selected = false; };
-RgbImage read_profile_photo(std::size_t frame,const Table &sources,std::span<char *> originals) {
+RgbImage read_profile_photo(std::size_t frame,const Table &sources,std::span<const fs::path> originals) {
     const auto &id=sources.at(frame);
     auto im=read_rgb8(originals[frame],maximum_resampling_source_pixels);
     require(im.width==index(id[1]) && im.height==index(id[2]) &&
@@ -2941,7 +2828,7 @@ RgbImage read_profile_photo(std::size_t frame,const Table &sources,std::span<cha
     return im;
 }
 std::size_t verify_rectilinear_anchor_ledger(const fs::path &path,const Table &sources,const Table &claims,
-        const std::map<std::size_t,Axes> &poses,const Lens &lens,std::span<char *> originals) {
+        const std::map<std::size_t,Axes> &poses,const Lens &lens,std::span<const fs::path> originals) {
     using Pair=std::pair<std::size_t,std::size_t>;
     const auto rows=csv(path,12,4'000'000);
     std::map<Pair,std::vector<const std::vector<std::string> *>> pairs;
@@ -3014,7 +2901,7 @@ std::size_t verify_rectilinear_anchor_ledger(const fs::path &path,const Table &s
 }
 
 std::vector<std::uint8_t> verify_boundary_seam_anchors(std::span<const DisplaySeamEdge> edges,
-        const SeamProjectionEvidence &seams,const Table &sources,std::span<char *> originals,
+        const SeamProjectionEvidence &seams,const Table &sources,std::span<const fs::path> originals,
         std::span<const CalibratedRayCamera> cameras,std::span<const Vector> rays) {
     std::vector<std::uint8_t> locked(rays.size(),1);
     std::map<std::pair<std::size_t,std::size_t>,std::vector<DisplaySeamEdge>> pairs;
@@ -3065,7 +2952,7 @@ bool inside_profile_photo(const RgbImage &im,Point2d p) {
 void verify_split_seams(SeamReplay &replay,const SeamProjectionEvidence &seams,
                         const SeamSamples &samples,const LensApertureEvidence &aperture,
                         const Table &sources,const std::map<std::size_t,Axes> &poses,const Lens &lens,
-                        std::span<char *> originals,std::size_t width,std::size_t height,bool measured_conflicts=false,
+                        std::span<const fs::path> originals,std::size_t width,std::size_t height,bool measured_conflicts=false,
                         std::span<const std::uint8_t> encoded={}) {
     using Pair=std::pair<std::size_t,std::size_t>;
     std::map<Pair,std::vector<Pair>> pairs;
@@ -3221,7 +3108,7 @@ double profile_rgb_gap(const RgbImage &source,Point2d p,const RgbImage &target,P
 }
 void verify_training_profile(const fs::path &parent,const Table &sources,const Table &training,
                              const std::map<std::size_t,Axes> &poses,const Lens &lens,
-                             std::span<char *> originals) {
+                             std::span<const fs::path> originals) {
     const auto report=csv(parent/"profile-training-guard.csv",7,4096);
     require(report.size()==8,"Profile backtracking changed the trial budget");
     const std::vector<std::string> *selected=nullptr;
@@ -3280,7 +3167,7 @@ void verify_training_profile(const fs::path &parent,const Table &sources,const T
 }
 std::size_t verify_profile_isolation(const fs::path &root,const Table &sources,const Table &rgb,
                                    const std::map<std::size_t,Axes> &poses,const Lens &lens,
-                                   std::span<char *> originals,const fisheye_cli::RigSelection &decision) {
+                                   std::span<const fs::path> originals,const fisheye_cli::RigSelection &decision) {
     const auto parent=root.parent_path();
     const auto anchors=csv(parent/"original-anchors.csv",12);
     const auto subset=csv(parent/"profile-training.csv",8);
@@ -3595,7 +3482,7 @@ FloorPatchReplay verify_spherical_floor_patch(const fs::path &dir,const fs::path
         const Lens &lens,const SeamProjectionEvidence &base,const SeamSamples &samples,
         std::span<const Vector> rays,std::size_t width,std::size_t height,
         const Table &sources,const std::map<std::size_t,Axes> &poses,const LensApertureEvidence &aperture,
-        std::span<char *> originals) {
+        std::span<const fs::path> originals) {
     const auto record = csv(dir/"spherical-floor-source.csv",5);
     require(record.size() == 1,"Missing replacement floor source");
     const auto &r = record.front();
@@ -4051,22 +3938,6 @@ void render_measured_floor_colour_view(const fs::path &output,const fs::path &co
     write_display_seam_view(output,"floor-colour-view.json",rgb,recorded,audit);
 }
 
-void verify_floor_geometry_protection() {
-    constexpr std::size_t w=8,h=4;
-    std::array<std::uint8_t,3*w*h> donors{};
-    std::array<std::uint8_t,w*h> pinned{},proposal{};
-    const std::size_t centre=w,diagonal=3*w-1,safe=w+4,encoding_failure=3*w+4;
-    donors[3*centre]=255;
-    protect_floor_donor_windows(w,h,donors,pinned);
-    require(std::ranges::count(pinned,std::uint8_t{1})==9 && pinned[diagonal],
-            "An original floor donor lost a diagonal sample across the longitude wrap");
-    pinned[encoding_failure]=1;
-    proposal[diagonal]=proposal[safe]=proposal[encoding_failure]=1;
-    const auto selected=select_isolated_spherical_patch(w,h,pinned,proposal);
-    require(!selected[diagonal] && selected[safe] && !selected[encoding_failure],
-            "Local geometry ignored a certified floor donor or an encoded edge exclusion");
-}
-
 std::vector<std::size_t> merge_verified_floor_and_local(const fs::path &out,const fs::path &floor,
         const fs::path &local,std::size_t width,std::size_t height,std::span<const std::uint8_t> encoding_exclusions={}) {
     require(!fs::exists(out),"Merged panorama output must be new");
@@ -4436,10 +4307,12 @@ PlaneReplay verify_plane(const fs::path &p,std::size_t attached,const Table &sou
     verify_floor_orientation(p,attached,sources,poses,lens,aperture,result);
     return result;
 }
-#include "verify_fisheye_floor_recovery.inc"
-} // namespace
+#include "verification/verify_fisheye_floor_recovery.inc"
+} // namespace verification::render_detail
 
-#include "verify_fisheye_floor_recovery_api.inc"
+using namespace verification::render_detail;
+
+#include "verification/verify_fisheye_floor_recovery_api.inc"
 
 panorama::fisheye_cli::MixedBlendEvidence panorama::fisheye_cli::select_mixed_colour(
         const fs::path &direct,const fs::path &scratch,const RgbImage &owners,
@@ -4470,7 +4343,7 @@ panorama::fisheye_cli::MixedBlendEvidence panorama::fisheye_cli::select_mixed_co
         for(std::size_t p=0;p<area;++p)
             if(const auto value=sample(f,p,w))
                 samples.set(f*area+p,{value->linear_rgb,1,value->optical_radius_squared});
-    const auto base=audit_colour_png(direct,seam,samples,w,h,{},{},{},true);
+    const auto base=audit_colour_png(std::cerr, direct,seam,samples,w,h,{},{},{},true);
     MixedBlendEvidence evidence{direct,base.conflicts_after,base.conflicts_after,0};
     render_full_multiband_view(scratch,direct,seam,samples,w,h,false,composition.covered<area,true,{},true);
     const auto path=scratch/"transition-preview.png";
@@ -4514,12 +4387,12 @@ panorama::fisheye_cli::MixedBlendEvidence panorama::fisheye_cli::select_mixed_co
         reference.rgba.reset(stbi_load(physical_reference.string().c_str(),&rw,&rh,&channels,4));
         require(reference.rgba && rw==int(w) && rh==int(h) && channels==4,
                 "Transport validation needs the original-colour projection");
-        const auto raw=audit_colour_png(physical_reference,reference,samples,w,h,{},{},{},true);
+        const auto raw=audit_colour_png(std::cerr, physical_reference,reference,samples,w,h,{},{},{},true);
         const auto guarded=scratch/"transport-checked.png";
         fs::copy_file(result.selected,guarded);
         const auto constrained=constrain_factory_blend_edges(guarded,reference,samples,w,h,true);
         const auto restored=restore_selected_details(guarded,reference,samples,w,h,{},{},{});
-        const auto final=audit_colour_png(guarded,reference,samples,w,h,{},{},{},true);
+        const auto final=audit_colour_png(std::cerr, guarded,reference,samples,w,h,{},{},{},true);
         const auto [checked,weak]=check_details(guarded,reference);
         result.transport_verified=final.safe && !weak && final.conflicts_after<=raw.conflicts_after &&
                                   raw.unmeasured_cross_edges==final.unmeasured_cross_edges;
@@ -4567,7 +4440,7 @@ panorama::fisheye_cli::MixedBlendEvidence panorama::fisheye_cli::select_mixed_co
     };
     if(!fs::is_regular_file(path))return verify_transfer(evidence,base);
     constrain_factory_blend_edges(path,seam,samples,w,h,true);
-    const auto result=audit_colour_png(path,seam,samples,w,h,{},{},{},true);
+    const auto result=audit_colour_png(std::cerr, path,seam,samples,w,h,{},{},{},true);
     const auto [checked,weakened]=check_details(path,seam);
     const bool adopt=result.safe && result.conflicts_after<base.conflicts_after &&
         result.unmeasured_cross_edges==base.unmeasured_cross_edges && !weakened;
@@ -4598,9 +4471,9 @@ panorama::fisheye_cli::MixedBlendEvidence panorama::fisheye_cli::select_mixed_co
     try {
         const auto frozen=read_tone_reference(tone_base);
         fs::create_directory(stage);
-        render_display_transition({stage,std::nullopt,true},evidence.selected,selected,frozen,samples,w,h,{},{},{});
-        tone=audit_colour_png(candidate,frozen,samples,w,h,{},{},{},true);
-        const auto direct_check=audit_colour_png(candidate,seam,samples,w,h,{},{},{},true);
+        render_display_transition(std::cerr, {stage,std::nullopt,true},evidence.selected,selected,frozen,samples,w,h,{},{},{});
+        tone=audit_colour_png(std::cerr, candidate,frozen,samples,w,h,{},{},{},true);
+        const auto direct_check=audit_colour_png(std::cerr, candidate,seam,samples,w,h,{},{},{},true);
         const auto [relative_details,relative_weak]=check_details(candidate,frozen);
         const auto [direct_details,direct_weak]=check_details(candidate,seam);
         tone_details=relative_details;
@@ -4638,14 +4511,14 @@ panorama::fisheye_cli::MixedBlendEvidence panorama::fisheye_cli::select_mixed_co
                 const auto aligned_candidate=aligned_stage/"candidate.png";
                 // The solver proposes a colour field. Its PNG must pass the
                 // guards even when the unconstrained field was rejected.
-                (void)try_aligned_tone(aligned_stage,evidence.selected,seam,samples,w,h,{},*final_proof,eligible,{});
+                (void)try_aligned_tone(std::cerr, aligned_stage,evidence.selected,seam,samples,w,h,{},*final_proof,eligible,{});
                 if(fs::is_regular_file(aligned_candidate)) {
                     const auto previous=read_tone_reference(evidence.selected);
                     constrain_factory_blend_edges(aligned_candidate,previous,samples,w,h,true);
-                    aligned_proof=audit_colour_png(aligned_candidate,previous,samples,w,h,{},{},{},true);
-                    const auto direct_check=audit_colour_png(aligned_candidate,seam,samples,w,h,{},{},{},true);
+                    aligned_proof=audit_colour_png(std::cerr, aligned_candidate,previous,samples,w,h,{},{},{},true);
+                    const auto direct_check=audit_colour_png(std::cerr, aligned_candidate,seam,samples,w,h,{},{},{},true);
                     const auto first=read_tone_reference(tone_base);
-                    const auto cumulative=audit_colour_png(aligned_candidate,first,samples,w,h,{},{},{},true);
+                    const auto cumulative=audit_colour_png(std::cerr, aligned_candidate,first,samples,w,h,{},{},{},true);
                     const auto [relative_details,relative_weak]=check_details(aligned_candidate,previous);
                     const auto [direct_details,direct_weak]=check_details(aligned_candidate,seam);
                     const auto [cumulative_details,cumulative_weak]=check_details(aligned_candidate,first);
@@ -4754,7 +4627,7 @@ panorama::fisheye_cli::FactoryBlendAudit panorama::fisheye_cli::blend_factory_ca
             require(std::abs(int(encoded[c])-int(rgba[c])) <= 1,
                     "Recorded factory RGB did not reproduce from the selected source");
     }
-    auto prior = audit_colour_png(direct, seam, samples, w, h, {}, {}, {}, true);
+    auto prior = audit_colour_png(std::cerr, direct, seam, samples, w, h, {}, {}, {}, true);
     const auto initial = prior.conflicts_after;
     const auto partial = composition.covered < area;
     render_full_multiband_view(blend_directory, direct, seam, samples, w, h, false, partial, true);
@@ -4771,7 +4644,7 @@ panorama::fisheye_cli::FactoryBlendAudit panorama::fisheye_cli::blend_factory_ca
                     alpha[p]=recorded[4*p+3]/255.;
                 write_fractional_coverage_png(path,rgb,alpha);
                 const auto restored=constrain_factory_blend_edges(path,seam,samples,w,h,true);
-                auto corrected=audit_colour_png(path,seam,samples,w,h,{},{},{},true);
+                auto corrected=audit_colour_png(std::cerr, path,seam,samples,w,h,{},{},{},true);
                 const auto detail=audit_factory_local_tone(path,seam,samples,w,h,blend_directory/"direct-tone-mask.png");
                 const bool take=corrected.safe && !detail.weakened_details && !detail.unsupported_pixels &&
                     corrected.unmeasured_cross_edges.size()<=prior.unmeasured_cross_edges.size() &&
@@ -4795,7 +4668,7 @@ panorama::fisheye_cli::FactoryBlendAudit panorama::fisheye_cli::blend_factory_ca
         }
         return {std::move(prior), initial, std::nullopt, 0, false, std::nullopt, false,"multiband_rejected_before_encoding"};
     }
-    auto candidate = audit_colour_png(candidate_path, seam, samples, w, h, {}, {}, {}, true);
+    auto candidate = audit_colour_png(std::cerr, candidate_path, seam, samples, w, h, {}, {}, {}, true);
     const auto trial_conflicts = candidate.conflicts_after;
     const auto limited_path = blend_directory/"edge-limited.png";
     std::optional<ColourAudit> limited;
@@ -4805,7 +4678,7 @@ panorama::fisheye_cli::FactoryBlendAudit panorama::fisheye_cli::blend_factory_ca
         try {
             fs::copy_file(candidate_path, limited_path);
             limited_restored = constrain_factory_blend_edges(limited_path, seam, samples, w, h);
-            limited = audit_colour_png(limited_path, seam, samples, w, h, {}, {}, {}, true);
+            limited = audit_colour_png(std::cerr, limited_path, seam, samples, w, h, {}, {}, {}, true);
         } catch (const std::exception &error) {
             decision = "could_not_verify_edge_projection";
             std::cerr << "Factory edge projection: " << error.what() << '\n';
@@ -4814,7 +4687,7 @@ panorama::fisheye_cli::FactoryBlendAudit panorama::fisheye_cli::blend_factory_ca
     const auto restored = candidate.safe ? 0 :
         restore_selected_details(candidate_path, seam, samples, w, h, {}, {}, {});
     if (restored)
-        candidate = audit_colour_png(candidate_path, seam, samples, w, h, {}, {}, {}, true);
+        candidate = audit_colour_png(std::cerr, candidate_path, seam, samples, w, h, {}, {}, {}, true);
     const bool take = candidate.safe && candidate.unmeasured_cross_edges.size() <= prior.unmeasured_cross_edges.size() &&
                       candidate.conflicts_after < initial && candidate.worsened_internal_edges.empty();
     const auto limited_conflicts=limited ? std::optional(limited->conflicts_after) : std::nullopt;
@@ -4880,290 +4753,127 @@ panorama::fisheye_cli::read_duplicate_audit_cameras(const fs::path &rig,const fs
     return cameras;
 }
 
-int panorama::fisheye_cli::verify(int argc,char **argv,Verification *result,bool measure_dim_rim,
-                                 const DisplayTransitionRequest *display,FloorContourSources *contour_sources) try {
-    if (argc==2 && std::string_view(argv[1])=="--verify-local-colour-models") {
-        verify_local_colour_models();
-        return 0;
-    }
-    if (argc==2 && std::string_view(argv[1])=="--verify-reference-edge") {
-        verify_reference_edge_agreement();
-        return 0;
-    }
-    if (argc==2 && std::string_view(argv[1])=="--verify-colour-rim-protection") {
-        verify_colour_rim_protection();
-        return 0;
-    }
-    if (argc==2 && std::string_view(argv[1])=="--verify-seam-segment-support") {
-        verify_seam_segment_support();
-        return 0;
-    }
-    if (argc==2 && std::string_view(argv[1])=="--verify-radial-profile-replay") {
-        verify_radial_profile_replay();
-        return 0;
-    }
-    if (argc==2 && std::string_view(argv[1])=="--verify-floor-geometry-protection") {
-        verify_floor_geometry_protection();
-        return 0;
-    }
-#ifdef PANORAMA_HAVE_OPENCV_BLENDING
-    if (argc==2 && std::string_view(argv[1])=="--verify-full-multiband-precision") {
-        verify_full_multiband_precision();
-        return 0;
-    }
-    if (argc==2 && std::string_view(argv[1])=="--verify-factory-direct-fallback") {
-        constexpr std::size_t w=128, h=64;
-        const auto stamp=std::chrono::steady_clock::now().time_since_epoch().count();
-        const auto work=fs::temp_directory_path()/("panorama-factory-fallback-"+std::to_string(stamp));
-        require(fs::create_directory(work),"Could not create isolated factory test directory");
-        struct TemporaryDirectory {
-            fs::path path;
-            ~TemporaryDirectory() {
-                std::error_code error;
-                fs::remove_all(path,error);
-            }
-        } temporary{work};
+namespace {
+// Reject inconsistent options before loading evidence or creating any files.
+// Direct callers can construct states that the command parser never emits.
+void validate_verification_request(const panorama::fisheye_cli::VerificationRequest &request) {
+    using panorama::fisheye_cli::VerificationMode;
+    const bool inspect_candidate = request.mode == VerificationMode::inspect_candidate;
+    const auto &seams = request.seam_path;
+    require(inspect_candidate || request.mode == VerificationMode::strict,"Unknown verification mode");
 
-        const RgbImage rgb{w,h,std::vector<std::uint8_t>(3*w*h,96)};
-        const RgbImage alpha{w,h,std::vector<std::uint8_t>(3*w*h,255)};
-        RgbImage owner{w,h,std::vector<std::uint8_t>(3*w*h)};
-        SphericalComposition basis;
-        basis.owner.resize(w*h);
-        basis.covered=w*h;
-        basis.applied_gains={{1.,1.,1.},{1.,1.,1.}};
-        for (std::size_t p=0;p<w*h;++p) {
-            basis.owner[p]=(p%w)>=w/2;
-            owner.pixels[3*p+1]=basis.owner[p]+1;
-        }
-        const auto colour=srgb_to_linear(96./255.);
-        const SphericalSourceSampler sample=[&](std::size_t,std::size_t,std::size_t) {
-            return SphericalSourceSample{{colour,colour,colour},0.};
-        };
-        const auto direct=work/"direct.png";
-        const auto blend=work/"blend";
-        write_coverage_png(direct,rgb,alpha);
-        const auto selected=blend_factory_capture(direct,blend,owner,basis,sample);
-        require(!selected.used_multiband && !selected.initial_blend_conflicts &&
-                !fs::exists(blend/"transition-preview.png") && fs::is_regular_file(direct) &&
-                selected.selected.safe && selected.selected.conflicts_after==0 &&
-                selected.selected.measured_cross_edges==2*h,
-                "A withheld multiband candidate must preserve the audited direct factory export");
-        return 0;
-    }
+    const int variants = request.block_exposure + request.partial_multiband + request.private_multiband_proposal;
+    require(variants <= 1,"Multiband modes are mutually exclusive");
+    require(!variants || request.multiband_view.has_value(),"Multiband mode requires an output and a reference");
+    require(!request.coupled_seams || (request.multiband_view && !request.block_exposure),"Coupled seams require an ordinary multiband reference");
+    require(!request.verify_boundary_seams || (request.coupled_seams && request.partial_multiband),"Verified boundary seams require partial multiband");
+    require(!request.floor_contours || request.partial_multiband,"Floor contours require partial multiband");
+    require(!request.contour_sources || request.floor_contours,"Contour sources require floor contour repair");
+    require(!request.multiband_view || (seams && !request.floor_patch),
+            "Full multiband requires complete verified projections");
+    require(!request.describe_regression || request.example.has_value(),"Anchor regression requires an example output");
+    require(!request.plane_frame || request.plane_path.has_value(),"Plane frame requires a plane directory");
+    require(!request.plane_path || request.plane_frame < request.originals.size(),"Plane frame is outside the original images");
+    require(request.originals.size() >= 2,"Two original fisheye views are required for replay");
+    require(!request.native_baseline_audit || request.aperture_path.has_value(),"Native baseline audit requires verified optical apertures");
+    require(!request.native_track_audit || request.aperture_path.has_value(),"Native track audit requires verified optical apertures");
+    require(!request.close_native_track_edges || request.native_track_audit.has_value(),"Native track closure requires a track audit");
+    require(!request.joint_native_track_bundle || request.native_track_audit.has_value(),"Native joint refinement requires a track audit");
+    require(!request.local_native_track_mesh || request.native_track_audit.has_value(),"Native local geometry requires a track audit");
+    require(!request.measure_native_mesh_anchors || request.local_native_track_mesh,"Native RGB anchors require a local mesh audit");
+    require(!(request.rim_preview || request.seam_path) || request.aperture_path.has_value(),"Rim or seam replay requires the aperture review");
+    require(!request.measure_dim_rim || (inspect_candidate && seams),"Optical falloff needs a verified spherical source map");
+    if (request.local_overlap_output)
+        require(seams && request.native_track_audit,"Local panorama rendering requires a frozen seam and a track audit output");
+    require(!request.local_overlap_proof || seams.has_value(),"Local panorama proof requires the frozen original seam");
+    require(!request.frozen_seam_output || seams.has_value(),"Frozen seam repair requires a verified panorama");
+    require(!(request.frozen_colour_output || request.frozen_colour_proof) || seams.has_value(),
+            "Frozen colour requires a verified original seam");
+    require(!(request.frozen_colour_output && request.frozen_colour_proof),
+            "Render or verify frozen colour in separate runs");
+    require(!request.selected_seam_proof || (inspect_candidate && seams && !request.floor_patch && !request.frozen_colour_output && !request.frozen_colour_proof),
+            "Selected seam proof requires frozen ownership and a published base raster");
+    require(!request.restore_selected_candidate || request.selected_seam_proof.has_value(),
+            "Restoration requires a private selected seam candidate");
+    require(!request.repair_selected_boundaries || request.restore_selected_candidate,
+            "Selected boundary follow-up requires the detail restoration guard");
+    require(!request.verify_wide_seams || request.selected_seam_proof.has_value(),"Wide seam proof needs the selected export");
+    require(!request.verify_encoded_split_seams || request.selected_seam_proof.has_value(),
+            "Encoded split seams require an exact selected PNG");
+    require(!request.saturated_tone_output || request.selected_seam_proof.has_value(),
+            "Saturated tone repair requires an exact selected PNG");
+    require(!request.aligned_tone_output || request.selected_seam_proof.has_value(),
+            "Aligned tone repair requires an exact rectilinear selected PNG");
+    require(!request.source_repair_output || request.selected_seam_proof.has_value(),
+            "Source repair requires an exact selected PNG");
+    require(!request.harmonize_frozen_seams || request.frozen_colour_output.has_value(),
+            "Seam harmonization requires --render-frozen-colour");
+    require(!request.merge_local_floor_output || (request.local_overlap_proof && request.floor_patch),
+            "Merged panorama requires both local overlap and floor patch proofs");
+    require(!request.measured_rim || seams.has_value(),"Optical rim replay requires the frozen seam output");
+    const bool area_rim=request.rim_area_output || request.rim_area_proof;
+    require(!area_rim || seams.has_value(),"Fractional rim requires a verified frozen seam");
+    require(!(request.rim_area_output && request.rim_area_proof),"Render and verify the partial rim in separate invocations");
+    if (request.display)
+        require(inspect_candidate && request.frozen_colour_proof && !request.floor_patch,"Display transition needs a verified colour panorama");
+    require(!request.merge_verified_geometry || request.rim_area_merge.has_value(),
+            "Verified geometry merge requires an output directory");
+    require(!request.merge_verified_floor_geometry || request.merge_local_floor_output.has_value(),
+            "Verified floor geometry merge requires an output directory");
+    if (request.merge_verified_geometry)
+        require(request.local_overlap_proof && request.frozen_colour_proof,
+                "Verified geometry merge requires independent native and colour proof");
+    else
+        require(!request.rim_area_merge || request.rim_area_proof.has_value(),"Merged rim requires an independent area proof");
+    require(!request.floor_patch || seams.has_value(),"Floor-patch replay requires the frozen panorama seams");
+    require(!request.previous_seam_path || seams.has_value(),"Seam comparison requires a candidate seam");
+    require(!request.native_radial || seams.has_value(),"Missing native-matched radial photometric proposal");
+    require(!request.floor_colour_view || (request.floor_patch &&
+                bool(request.local_overlap_proof)==request.merge_verified_floor_geometry),
+            "Floor colour needs independently replayed floor and geometry");
+#ifndef PANORAMA_HAVE_OPENCV_BLENDING
+    require(!request.aligned_tone_output,"Aligned seam tone needs the OpenCV build");
+    if (request.multiband_view)
+        throw std::invalid_argument("Full multiband needs the OpenCV build");
 #endif
-    if (argc==2 && std::string_view(argv[1])=="--verify-rim-area-weights") {
-        verify_rim_area_weights();
-        return 0;
-    }
-    require(argc >= 4,"Supply FISHEYE_RUN [--anchor-example PNG | --anchor-regression PNG] [--plane DIR FRAME] [--view-consistency DIR] [--aperture DIR [--native-baseline-audit OUTPUT] [--native-track-audit OUTPUT [--close-native-tracks] [--joint-native-tracks] [--local-native-tracks [--measure-native-mesh-anchors]]] [--rim-preview PNG] [--seams DIR [--render-local-overlap OUTPUT] [--local-overlap-proof DIR] [--repair-frozen-seam OUTPUT] [--render-frozen-colour OUTPUT | --verify-frozen-colour PNG] [--against-seams DIR] [--native-radial] [--measured-rim DIR] [--render-rim-area DIR | --verify-rim-area DIR [--merge-rim-area DIR]] [--floor-patch DIR ADDITIONAL_JPEG [--render-floor-colour-view OUTPUT PNG]] [--merge-local-floor OUTPUT]]] followed by the exact original photos");
-    const fs::path root(argv[1]);
-    std::optional<fs::path> example,plane_path,aperture_path,rim_preview,seam_path,previous_seam_path,view_consistency;
-    std::optional<fs::path> measured_rim,rim_area_output,rim_area_proof,rim_area_merge;
-    std::optional<fs::path> native_baseline_audit;
-    std::optional<fs::path> native_track_audit;
-    std::optional<fs::path> local_overlap_output;
-    std::optional<fs::path> local_overlap_proof;
-    std::optional<fs::path> frozen_seam_output;
-    std::optional<fs::path> frozen_colour_output,frozen_colour_proof;
-    std::optional<std::pair<fs::path,fs::path>> selected_seam_proof;
-    bool restore_selected_candidate=false;
-    bool repair_selected_boundaries=false;
-    bool verify_encoded_split_seams=false,verify_wide_seams=false;
-    std::optional<fs::path> source_repair_output,saturated_tone_output,aligned_tone_output;
-    std::optional<std::pair<fs::path,fs::path>> multiband_view;
-    bool block_exposure=false,partial_multiband=false,floor_contours=false,coupled_seams=false;
-    bool private_multiband_proposal=false;
-    bool verify_boundary_seams=false;
-    std::optional<std::pair<fs::path,fs::path>> floor_colour_view;
-    bool harmonize_frozen_seams=false,merge_verified_geometry=false;
-    std::optional<fs::path> merge_local_floor_output;
-    bool merge_verified_floor_geometry=false;
-    bool close_native_track_edges = false;
-    bool joint_native_track_bundle = false;
-    bool local_native_track_mesh = false;
-    bool measure_native_mesh_anchors = false;
-    std::optional<std::pair<fs::path,fs::path>> floor_patch;
-    bool describe_regression = false;
-    bool native_radial = false;
-    std::size_t plane_frame = 0;
-    int first_photo = 2;
-    for (;first_photo < argc;++first_photo) {
-        const std::string_view option(argv[first_photo]);
-        if ((option == "--anchor-example" || option == "--anchor-regression") && first_photo+1 < argc) {
-            example = argv[++first_photo];
-            describe_regression = option == "--anchor-regression";
-        } else if (option == "--plane" && first_photo+2 < argc) {
-            plane_path = argv[++first_photo];
-            plane_frame = index(argv[++first_photo]);
-        } else if (option == "--view-consistency" && first_photo+1 < argc) {
-            view_consistency = argv[++first_photo];
-        } else if (option == "--aperture" && first_photo+1 < argc) {
-            aperture_path = argv[++first_photo];
-        } else if (option == "--native-baseline-audit" && first_photo+1 < argc) {
-            native_baseline_audit = argv[++first_photo];
-        } else if (option == "--native-track-audit" && first_photo+1 < argc) {
-            native_track_audit = argv[++first_photo];
-        } else if (option == "--close-native-tracks") {
-            close_native_track_edges = true;
-        } else if (option == "--joint-native-tracks") {
-            joint_native_track_bundle = true;
-        } else if (option == "--local-native-tracks") {
-            local_native_track_mesh = true;
-        } else if (option == "--measure-native-mesh-anchors") {
-            measure_native_mesh_anchors = true;
-        } else if (option == "--rim-preview" && first_photo+1 < argc) {
-            rim_preview = argv[++first_photo];
-        } else if (option == "--seams" && first_photo+1 < argc) {
-            seam_path = argv[++first_photo];
-        } else if (option == "--render-local-overlap" && first_photo+1 < argc) {
-            local_overlap_output = argv[++first_photo];
-        } else if (option == "--local-overlap-proof" && first_photo+1 < argc) {
-            local_overlap_proof = argv[++first_photo];
-        } else if (option=="--render-floor-colour-view" && first_photo+2<argc) {
-            floor_colour_view.emplace(argv[first_photo+1],argv[first_photo+2]);
-            first_photo+=2;
-        } else if (option=="--coupled-seam-repair") {
-            coupled_seams=true;
-        } else if (option=="--verify-boundary-seams") {
-            verify_boundary_seams=true;
-        } else if (option=="--repair-floor-contours") {
-            floor_contours=true;
-        } else if ((option=="--render-full-multiband" || option=="--propose-full-multiband" ||
-                    option=="--render-block-exposure" ||
-                    option=="--render-partial-multiband") && first_photo+2<argc) {
-            block_exposure=option=="--render-block-exposure";
-            private_multiband_proposal=option=="--propose-full-multiband";
-            partial_multiband=option=="--render-partial-multiband";
-            multiband_view.emplace(argv[first_photo+1],argv[first_photo+2]);
-            first_photo+=2;
-        } else if (option == "--repair-frozen-seam" && first_photo+1 < argc) {
-            frozen_seam_output = argv[++first_photo];
-        } else if (option == "--render-frozen-colour" && first_photo+1 < argc) {
-            frozen_colour_output = argv[++first_photo];
-        } else if (option=="--verify-selected-seams" && first_photo+2<argc) {
-            selected_seam_proof.emplace(argv[first_photo+1],argv[first_photo+2]);
-            first_photo+=2;
-        } else if (option=="--restore-selected-details") {
-            restore_selected_candidate=true;
-        } else if (option=="--repair-selected-boundaries") {
-            repair_selected_boundaries=true;
-        } else if (option=="--verify-wide-seams") {
-            verify_wide_seams=true;
-        } else if (option=="--verify-encoded-split-seams") {
-            verify_encoded_split_seams=true;
-        } else if (option=="--repair-saturated-seam-tone" && first_photo+1<argc) {
-            require(!saturated_tone_output,"Repeated saturated tone output");
-            saturated_tone_output=argv[++first_photo];
-        } else if (option=="--repair-aligned-seam-tone" && first_photo+1<argc) {
-            require(!aligned_tone_output,"Repeated aligned tone output");
-            aligned_tone_output=argv[++first_photo];
-        } else if (option=="--repair-selected-sources" && first_photo+1<argc) {
-            require(!source_repair_output,"Repeated source repair output");
-            source_repair_output=argv[++first_photo];
-        } else if (option == "--harmonize-frozen-seams") {
-            harmonize_frozen_seams=true;
-        } else if (option == "--verify-frozen-colour" && first_photo+1 < argc) {
-            frozen_colour_proof = argv[++first_photo];
-        } else if ((option=="--merge-local-floor" || option=="--merge-verified-floor-geometry") && first_photo+1<argc) {
-            require(!merge_local_floor_output,"Repeated local floor merge output");
-            merge_verified_floor_geometry=option=="--merge-verified-floor-geometry";
-            merge_local_floor_output=argv[++first_photo];
-        } else if (option == "--measured-rim" && first_photo+1 < argc) {
-            measured_rim = argv[++first_photo];
-        } else if (option == "--render-rim-area" && first_photo+1 < argc) {
-            rim_area_output=argv[++first_photo];
-        } else if (option == "--verify-rim-area" && first_photo+1 < argc) {
-            rim_area_proof=argv[++first_photo];
-        } else if ((option=="--merge-rim-area" || option=="--merge-verified-layers") && first_photo+1<argc) {
-            require(!rim_area_merge,"Repeated verified merge output");
-            merge_verified_geometry=option=="--merge-verified-layers";
-            rim_area_merge=argv[++first_photo];
-        } else if (option == "--against-seams" && first_photo+1 < argc) {
-            previous_seam_path = argv[++first_photo];
-        } else if (option == "--floor-patch" && first_photo+2 < argc) {
-            floor_patch.emplace(argv[first_photo+1],argv[first_photo+2]);
-            first_photo += 2;
-        } else if (option == "--native-radial") {
-            native_radial = true;
-        } else
-            break;
-    }
-    require(!coupled_seams || (multiband_view && !block_exposure),"Coupled seams require an ordinary multiband reference");
-    require(!verify_boundary_seams || (coupled_seams && partial_multiband),"Verified boundary seams require partial multiband");
-    require(argc-first_photo >= 2,"Two original fisheye views are required for replay");
+}
+} // namespace
+
+panorama::fisheye_cli::Verification panorama::fisheye_cli::verify_render(
+        const VerificationRequest &request, std::ostream &report, std::ostream &diagnostics) {
+    validate_verification_request(request);
+    Verification result;
+    const auto &root = request.root;
+    const std::span<const fs::path> originals = request.originals;
+    const bool measure_dim_rim = request.measure_dim_rim;
+    const auto &display = request.display;
+
     const auto sources = csv(root/"sources.csv",6),poses = csv(root/"poses.csv",10),claims = csv(root/"claims.csv",10);
-    require(sources.size() == std::size_t(argc-first_photo),"Fisheye source count changed");
+    require(sources.size() == originals.size(),"Fisheye source count changed");
     require(sources.size()<=maximum_spherical_sources,"Spherical replay received an oversized working set");
     const auto lens = optical_model(root/"metrics.json");
-    require(!lens.view_centres || (sources.size()==2 && poses.size()==2 && !floor_patch && !plane_path),
+    require(!request.aligned_tone_output || lens.projection==FisheyeProjection::rectilinear,
+            "Aligned tone repair requires an exact rectilinear selected PNG");
+    require(!lens.view_centres || (sources.size()==2 && poses.size()==2 && !request.floor_patch && !request.plane_path),
             "Separate optical centres require their original two-view replay");
     int w = 0,h = 0,channels = 0;
     const auto base_nominal=root/"nominal-spherical-rgb.png";
-    const auto aperture_nominal=aperture_path ? *aperture_path/"nominal-spherical-rgb.png" : fs::path{};
-    const auto nominal=aperture_path && fs::is_regular_file(aperture_nominal) ? aperture_nominal : base_nominal;
+    const auto aperture_nominal=request.aperture_path ? *request.aperture_path/"nominal-spherical-rgb.png" : fs::path{};
+    const auto nominal=request.aperture_path && fs::is_regular_file(aperture_nominal) ? aperture_nominal : base_nominal;
     std::unique_ptr<stbi_uc,decltype(&stbi_image_free)> png(
         stbi_load(nominal.string().c_str(),&w,&h,&channels,4),stbi_image_free);
     require(png && w>0 && h==w/2 && supported_sphere_width(std::size_t(w)) && channels==4,
             "Fisheye review is not a supported 2:1 RGBA sphere");
     const auto count = std::size_t(w)*h;
-    const auto aperture = aperture_path
-        ? std::optional(load_aperture(*aperture_path,sources.size(),w,h)) : std::nullopt;
-    require(!native_baseline_audit || aperture.has_value(),"Native baseline audit requires verified optical apertures");
-    require(!native_track_audit || aperture.has_value(),"Native track audit requires verified optical apertures");
-    require(!close_native_track_edges || native_track_audit.has_value(),"Native track closure requires a track audit");
-    require(!joint_native_track_bundle || native_track_audit.has_value(),"Native joint refinement requires a track audit");
-    require(!local_native_track_mesh || native_track_audit.has_value(),"Native local geometry requires a track audit");
-    require(!measure_native_mesh_anchors || local_native_track_mesh,"Native RGB anchors require a local mesh audit");
-    require(!(rim_preview || seam_path) || aperture.has_value(),"Rim or seam replay requires the aperture review");
-    const auto seams = seam_path ? std::optional(load_seam(*seam_path,sources.size(),w,h)) : std::nullopt;
-    require(!measure_dim_rim || (result && seams),"Optical falloff needs a verified spherical source map");
-    if (local_overlap_output) {
-        require(seams && native_track_audit,"Local panorama rendering requires a frozen seam and a track audit output");
-        local_native_track_mesh = measure_native_mesh_anchors = true;
-    }
-    require(!local_overlap_proof || seams.has_value(),"Local panorama proof requires the frozen original seam");
-    require(!frozen_seam_output || seams.has_value(),"Frozen seam repair requires a verified panorama");
-    require(!(frozen_colour_output || frozen_colour_proof) || seams.has_value(),
-            "Frozen colour requires a verified original seam");
-    require(!(frozen_colour_output && frozen_colour_proof),
-            "Render or verify frozen colour in separate runs");
-    require(!selected_seam_proof || (result && seams && !floor_patch && !frozen_colour_output && !frozen_colour_proof),
-            "Selected seam proof requires frozen ownership and a published base raster");
-    require(!restore_selected_candidate || selected_seam_proof.has_value(),
-            "Restoration requires a private selected seam candidate");
-    require(!repair_selected_boundaries || restore_selected_candidate,
-            "Selected boundary follow-up requires the detail restoration guard");
-    require(!verify_wide_seams || selected_seam_proof.has_value(),"Wide seam proof needs the selected export");
-    require(!verify_encoded_split_seams || selected_seam_proof.has_value(),
-            "Encoded split seams require an exact selected PNG");
-    require(!saturated_tone_output || selected_seam_proof.has_value(),
-            "Saturated tone repair requires an exact selected PNG");
-    require(!aligned_tone_output || (selected_seam_proof.has_value() && lens.projection==FisheyeProjection::rectilinear),
-            "Aligned tone repair requires an exact rectilinear selected PNG");
-    require(!source_repair_output || selected_seam_proof.has_value(),
-            "Source repair requires an exact selected PNG");
-    require(!harmonize_frozen_seams || frozen_colour_output.has_value(),
-            "Seam harmonization requires --render-frozen-colour");
-    require(!merge_local_floor_output || (local_overlap_proof && floor_patch),
-            "Merged panorama requires both local overlap and floor patch proofs");
-    require(!measured_rim || seams.has_value(),"Optical rim replay requires the frozen seam output");
-    const bool area_rim=rim_area_output || rim_area_proof;
-    require(!area_rim || seams.has_value(),"Fractional rim requires a verified frozen seam");
-    require(!(rim_area_output && rim_area_proof),"Render and verify the partial rim in separate invocations");
-    if (display)
-        require(result && frozen_colour_proof && !floor_patch,"Display transition needs a verified colour panorama");
-    if (merge_verified_geometry)
-        require(local_overlap_proof && frozen_colour_proof,
-                "Verified geometry merge requires independent native and colour proof");
-    else
-        require(!rim_area_merge || rim_area_proof.has_value(),"Merged rim requires an independent area proof");
-    require(!floor_patch || seams.has_value(),"Floor-patch replay requires the frozen panorama seams");
-    require(!previous_seam_path || seams.has_value(),"Seam comparison requires a candidate seam");
-    const auto previous_seams = previous_seam_path
-        ? std::optional(load_seam(*previous_seam_path,sources.size(),w,h)) : std::nullopt;
-    const auto radial = seam_path ? load_radial_colour(*seam_path,sources.size(),w,h,native_radial) : std::nullopt;
-    require(!native_radial || radial.has_value(),"Missing native-matched radial photometric proposal");
-    if (native_radial)
+    const auto aperture = request.aperture_path
+        ? std::optional(load_aperture(*request.aperture_path,sources.size(),w,h)) : std::nullopt;
+    const bool area_rim=request.rim_area_output || request.rim_area_proof;
+    const auto seams = request.seam_path ? std::optional(load_seam(*request.seam_path,sources.size(),w,h)) : std::nullopt;
+    const auto previous_seams = request.previous_seam_path
+        ? std::optional(load_seam(*request.previous_seam_path,sources.size(),w,h)) : std::nullopt;
+    const auto radial = request.seam_path ? load_radial_colour(*request.seam_path,sources.size(),w,h,request.native_radial) : std::nullopt;
+    require(!request.native_radial || radial.has_value(),"Missing native-matched radial photometric proposal");
+    if (request.native_radial)
         verify_radial_training(root,*radial,*aperture,sources,claims);
     SeamSamples seam_samples(seams ? count*sources.size() : 0);
     auto seam_segments=seams ? pending_seam_segments(seams->sources) : std::vector<SeamSegmentSupport>{};
@@ -5172,12 +4882,12 @@ int panorama::fisheye_cli::verify(int argc,char **argv,Verification *result,bool
     std::vector<FractionalRimObservation> rim_area(area_rim ? count : 0);
     std::optional<OffCentreRim> off_centre;
     std::vector<std::uint8_t> off_centre_neighbourhood;
-    if (rim_area_output || (rim_area_proof &&
-            metadata(*rim_area_proof/"rim-area.json").find("\"off_centre_candidates\":")!=std::string::npos)) {
+    if (request.rim_area_output || (request.rim_area_proof &&
+            metadata(*request.rim_area_proof/"rim-area.json").find("\"off_centre_candidates\":")!=std::string::npos)) {
         off_centre.emplace();
         off_centre_neighbourhood.resize(count);
     }
-    if (measured_rim || area_rim) {
+    if (request.measured_rim || area_rim) {
         rim_extension.extra.resize(sources.size());
         rim_extension.candidate.resize(count);
         rim_extension.axis.resize(count,-2);
@@ -5227,7 +4937,7 @@ int panorama::fisheye_cli::verify(int argc,char **argv,Verification *result,bool
                         std::sin(colatitude)*std::cos(longitude)});
     }
     std::map<std::size_t,Axes> located;
-    std::vector<std::optional<SensorAperture>> source_repair_apertures(source_repair_output ? sources.size() : 0);
+    std::vector<std::optional<SensorAperture>> source_repair_apertures(request.source_repair_output ? sources.size() : 0);
     std::vector<std::size_t> located_without_aperture;
     for (const auto &r : poses) {
         const auto f = index(r[0]);
@@ -5235,12 +4945,12 @@ int panorama::fisheye_cli::verify(int argc,char **argv,Verification *result,bool
         require(located.emplace(f,columns).second,"Duplicate fitted fisheye frame");
         const auto &s = sources.at(f);
         require(index(s[0]) == f,"Fisheye source IDs changed");
-        const auto image = read_rgb8(argv[f+first_photo],maximum_resampling_source_pixels);
+        const auto image = read_rgb8(originals[f],maximum_resampling_source_pixels);
         require(index(s[1]) == image.width && index(s[2]) == image.height &&
                     std::stoull(s[5]) == rgb8_fingerprint(image,maximum_resampling_source_pixels),
                 "Fisheye review replay was given a different acquired image");
-        const auto circle = aperture ? verify_optical_rim(*aperture,f,image,argv[f+first_photo],true) : std::nullopt;
-        if (source_repair_output && circle && !circle->rectangle)
+        const auto circle = aperture ? verify_optical_rim(*aperture,f,image,originals[f],true) : std::nullopt;
+        if (request.source_repair_output && circle && !circle->rectangle)
             source_repair_apertures.at(f)=*circle;
         if (aperture && !circle)
             located_without_aperture.push_back(f);
@@ -5310,7 +5020,7 @@ int panorama::fisheye_cli::verify(int argc,char **argv,Verification *result,bool
                 else if (!dim)
                     usable_alternate[i]=true;
             }
-            if ((measured_rim || area_rim) && rim_neighbourhood[i] && !safe && witnessed_rim_box(image,*circle,*p,0)) {
+            if ((request.measured_rim || area_rim) && rim_neighbourhood[i] && !safe && witnessed_rim_box(image,*circle,*p,0)) {
                 rim_extension.extra[f].emplace_back(i,linear_sample(image,p->x,p->y));
                 if (!aperture->ownership.pixels[3*i+1] && (area_rim || r[2]>rim_extension.axis[i])) {
                     const bool complete=witnessed_rim_cell(image,*circle,columns,g,lens,i,w,h);
@@ -5364,12 +5074,12 @@ int panorama::fisheye_cli::verify(int argc,char **argv,Verification *result,bool
         for (std::size_t f = 0; f < sources.size(); ++f) {
             if (located.contains(f))
                 continue;
-            const auto image = read_rgb8(argv[f+first_photo],maximum_resampling_source_pixels);
+            const auto image = read_rgb8(originals[f],maximum_resampling_source_pixels);
             const auto &s = sources.at(f);
             require(index(s[1]) == image.width && index(s[2]) == image.height &&
                         std::stoull(s[5]) == rgb8_fingerprint(image,maximum_resampling_source_pixels),
                     "Aperture replay was given a different unlocated photo");
-            (void)verify_optical_rim(*aperture,f,image,argv[f+first_photo],false);
+            (void)verify_optical_rim(*aperture,f,image,originals[f],false);
         }
     std::size_t emitted = 0;
     std::size_t aperture_visible = 0,changed_source = 0,removed = 0,bounded_cells = 0;
@@ -5377,7 +5087,7 @@ int panorama::fisheye_cli::verify(int argc,char **argv,Verification *result,bool
     std::size_t rim_supported = 0,rim_multiple_sources = 0;
     int maximum_error = 0;
     int aperture_rgb_error = 0;
-    RgbImage rim_rgb{std::size_t(w),std::size_t(h),std::vector<std::uint8_t>(rim_preview ? 3*count : 0)},
+    RgbImage rim_rgb{std::size_t(w),std::size_t(h),std::vector<std::uint8_t>(request.rim_preview ? 3*count : 0)},
              rim_mask = rim_rgb;
     for (std::size_t i = 0; i < count; ++i) {
         const bool visible = nearest[i] > -2;
@@ -5406,7 +5116,7 @@ int panorama::fisheye_cli::verify(int argc,char **argv,Verification *result,bool
                 rim_multiple_sources += rim_sources[i] > 1;
             }
             bounded_cells += certified[i] != 0;
-            if (rim_preview && (covered || rim_sources[i])) {
+            if (request.rim_preview && (covered || rim_sources[i])) {
                 const auto &pixel = covered ? aperture_colours[i] : rim_colour[i];
                 std::copy(pixel.begin(),pixel.end(),rim_rgb.pixels.begin()+3*i);
                 std::fill_n(rim_mask.pixels.begin()+3*i,3,255);
@@ -5423,62 +5133,62 @@ int panorama::fisheye_cli::verify(int argc,char **argv,Verification *result,bool
                                                         seam_segments)) : std::nullopt;
     if (seam && !seam->unresolved.empty())
         verify_split_seams(*seam,*seams,seam_samples,*aperture,sources,located,lens,
-                           std::span(argv+first_photo,sources.size()),w,h);
+                           originals,w,h);
     if (seam && !seam->observed_conflicts.empty())
         verify_split_seams(*seam,*seams,seam_samples,*aperture,sources,located,lens,
-                           std::span(argv+first_photo,sources.size()),w,h,true);
+                           originals,w,h,true);
     std::vector<std::size_t> local_geometry_centres;
     std::vector<std::uint8_t> local_geometry_exclusions;
     std::vector<VerifiedLocalColourSample> local_display_colours;
-    if (local_overlap_proof)
-        local_geometry_centres=verify_local_overlap_rendering(*local_overlap_proof,sources,
-            std::span(argv+first_photo,sources.size()),native_ray_cameras(sources,located,lens,*aperture),
-            *seams,seam_samples,rays,w,h,merge_verified_geometry,
-            merge_verified_floor_geometry ? &local_geometry_exclusions : nullptr,
-            floor_colour_view ? &local_display_colours : nullptr);
-    if (frozen_seam_output)
-        repair_frozen_seam_render(*frozen_seam_output,*seams,seam_samples,w,h,local_overlap_proof);
+    if (request.local_overlap_proof)
+        local_geometry_centres=verify_local_overlap_rendering(diagnostics, *request.local_overlap_proof,sources,
+            originals,native_ray_cameras(sources,located,lens,*aperture),
+            *seams,seam_samples,rays,w,h,request.merge_verified_geometry,
+            request.merge_verified_floor_geometry ? &local_geometry_exclusions : nullptr,
+            request.floor_colour_view ? &local_display_colours : nullptr);
+    if (request.frozen_seam_output)
+        repair_frozen_seam_render(*request.frozen_seam_output,*seams,seam_samples,w,h,request.local_overlap_proof);
     std::vector<RimCell> verified_rim;
     if (area_rim)
-        audit_fractional_rim(rim_area_proof ? *rim_area_proof : *rim_area_output,
-                             rim_area_proof.has_value(),*seams,seam_samples,rim_extension,rim_area,off_centre,w,h,
+        audit_fractional_rim(diagnostics, request.rim_area_proof ? *request.rim_area_proof : *request.rim_area_output,
+                             request.rim_area_proof.has_value(),*seams,seam_samples,rim_extension,rim_area,off_centre,w,h,
                              &verified_rim);
     std::optional<ColourAudit> colour;
-    if (frozen_colour_output) {
-        colour=render_frozen_colour(*frozen_colour_output,*seams,seam_samples,
+    if (request.frozen_colour_output) {
+        colour=render_frozen_colour(diagnostics, *request.frozen_colour_output,*seams,seam_samples,
                                     native_ray_cameras(sources,located,lens,*aperture),rays,w,h,
-                                    local_overlap_proof,verified_rim,seam->subpixel_conflict_witnesses,
-                                    harmonize_frozen_seams);
-        if (!result)
+                                    request.local_overlap_proof,verified_rim,seam->subpixel_conflict_witnesses,
+                                    request.harmonize_frozen_seams);
+        if (request.mode == VerificationMode::strict)
             require(colour->safe,"Encoded colour candidate failed fixed seam or protection checks");
     }
-    if (frozen_colour_proof) {
-        colour=audit_colour_png(*frozen_colour_proof,*seams,seam_samples,w,h,local_overlap_proof,verified_rim,
+    if (request.frozen_colour_proof) {
+        colour=audit_colour_png(diagnostics, *request.frozen_colour_proof,*seams,seam_samples,w,h,request.local_overlap_proof,verified_rim,
                                 seam->subpixel_conflict_witnesses);
         require(colour->safe,"Encoded colour candidate failed fixed seam or protection checks");
     }
-    if (selected_seam_proof) {
-        const auto &[selected,comparison]=*selected_seam_proof;
+    if (request.selected_seam_proof) {
+        const auto &[selected,comparison]=*request.selected_seam_proof;
         int cw=0,ch=0,channels=0;
         SeamProjectionEvidence prior{seams->sources,{nullptr,stbi_image_free},seams->gains};
         prior.rgba.reset(stbi_load(comparison.string().c_str(),&cw,&ch,&channels,4));
         require(prior.rgba && cw==w && ch==h && channels==4,
                 "The selected seam proof has a different published base raster");
-        colour=audit_colour_png(selected,prior,seam_samples,w,h,local_overlap_proof,verified_rim,
+        colour=audit_colour_png(diagnostics, selected,prior,seam_samples,w,h,request.local_overlap_proof,verified_rim,
                                 seam->subpixel_conflict_witnesses,true);
-        if (restore_selected_candidate && !colour->safe) {
-            const auto restored=restore_selected_details(selected,prior,seam_samples,w,h,local_overlap_proof,
+        if (request.restore_selected_candidate && !colour->safe) {
+            const auto restored=restore_selected_details(selected,prior,seam_samples,w,h,request.local_overlap_proof,
                 verified_rim,seam->subpixel_conflict_witnesses);
             if (restored) {
-                colour=audit_colour_png(selected,prior,seam_samples,w,h,local_overlap_proof,verified_rim,
+                colour=audit_colour_png(diagnostics, selected,prior,seam_samples,w,h,request.local_overlap_proof,verified_rim,
                                         seam->subpixel_conflict_witnesses,true);
                 colour->restored_detail_pixels=restored;
             }
         }
-        if (repair_selected_boundaries)
-            finish_selected_boundaries(selected,prior,seam_samples,w,h,local_overlap_proof,verified_rim,
+        if (request.repair_selected_boundaries)
+            finish_selected_boundaries(diagnostics, selected,prior,seam_samples,w,h,request.local_overlap_proof,verified_rim,
                                        seam->subpixel_conflict_witnesses,*colour);
-        if (verify_encoded_split_seams) {
+        if (request.verify_encoded_split_seams) {
             SeamReplay gaps;
             for (const auto &[a,b]:colour->unmeasured_cross_edges)
                 gaps.unresolved.emplace_back(a,b);
@@ -5488,10 +5198,10 @@ int panorama::fisheye_cli::verify(int argc,char **argv,Verification *result,bool
                     stbi_load(selected.string().c_str(),&ew,&eh,&ec,4),stbi_image_free);
                 require(encoded && ew==w && eh==h && ec==4,"Cannot replay selected split seams on the exported PNG");
                 verify_split_seams(gaps,*seams,seam_samples,*aperture,sources,located,lens,
-                                   std::span(argv+first_photo,sources.size()),w,h,false,
+                                   originals,w,h,false,
                                    std::span(encoded.get(),4*count));
                 if (!gaps.witnesses.empty()) {
-                    auto verified=audit_colour_png(selected,prior,seam_samples,w,h,local_overlap_proof,verified_rim,
+                    auto verified=audit_colour_png(diagnostics, selected,prior,seam_samples,w,h,request.local_overlap_proof,verified_rim,
                                                    seam->subpixel_conflict_witnesses,true,gaps.witnesses);
                     require(verified.measured_cross_edges==colour->measured_cross_edges+gaps.witnesses.size() &&
                             verified.unmeasured_cross_edges.size()+gaps.witnesses.size()==colour->unmeasured_cross_edges.size(),
@@ -5503,10 +5213,10 @@ int panorama::fisheye_cli::verify(int argc,char **argv,Verification *result,bool
             }
             colour->encoded_split_witnesses=std::move(gaps.witnesses);
         }
-        if (saturated_tone_output)
-            colour=repair_saturated_seam_tone(*saturated_tone_output,selected,*seams,seam_samples,w,h,
-                local_overlap_proof,verified_rim,seam->subpixel_conflict_witnesses,std::move(*colour));
-        if (source_repair_output) {
+        if (request.saturated_tone_output)
+            colour=repair_saturated_seam_tone(diagnostics, *request.saturated_tone_output,selected,*seams,seam_samples,w,h,
+                request.local_overlap_proof,verified_rim,seam->subpixel_conflict_witnesses,std::move(*colour));
+        if (request.source_repair_output) {
             if (verified_rim.empty()) {
                 const SourceRepairApertureDistance distance=[&](std::size_t frame,std::size_t pixel)
                         ->std::optional<double> {
@@ -5522,20 +5232,21 @@ int panorama::fisheye_cli::verify(int argc,char **argv,Verification *result,bool
                     return std::min(rim,border)/std::min(g.width,g.height);
                 };
                 const auto tone=selected.parent_path()/"saturated-tone-changes.png";
-                const auto protect=saturated_tone_output && fs::is_regular_file(tone)
+                const auto protect=request.saturated_tone_output && fs::is_regular_file(tone)
                     ? std::optional(tone) : std::nullopt;
-                colour=repair_selected_sources(*source_repair_output,selected,*seams,seam_samples,w,h,
-                    local_overlap_proof,seam->subpixel_conflict_witnesses,std::move(*colour),distance,protect);
+                colour=repair_selected_sources(diagnostics, *request.source_repair_output,selected,*seams,seam_samples,w,h,
+                    request.local_overlap_proof,seam->subpixel_conflict_witnesses,std::move(*colour),distance,protect);
             } else {
-                require(fs::create_directory(*source_repair_output),"Source repair output already exists");
-                std::ofstream decision(*source_repair_output/"source-repair.json");
+                require(fs::create_directory(*request.source_repair_output),"Source repair output already exists");
+                std::ofstream decision(*request.source_repair_output/"source-repair.json");
                 decision<<"{\"status\":\"verified_rim_protected\",\"changed_rgb\":0}\n";
             }
         }
-        if (aligned_tone_output) {
+#ifdef PANORAMA_HAVE_OPENCV_BLENDING
+        if (request.aligned_tone_output) {
             const auto refuse=[&](std::string_view status) {
-                require(fs::create_directory(*aligned_tone_output),"Aligned tone output exists");
-                std::ofstream decision(*aligned_tone_output/"audit.json");
+                require(fs::create_directory(*request.aligned_tone_output),"Aligned tone output exists");
+                std::ofstream decision(*request.aligned_tone_output/"audit.json");
                 decision<<"{\"status\":\""<<status<<"\",\"edits\":0}\n";
                 finish(decision);
             };
@@ -5545,68 +5256,67 @@ int panorama::fisheye_cli::verify(int argc,char **argv,Verification *result,bool
                 refuse("no_residuals");
             } else {
                 const auto aligned=aligned_seam_geometry::automatic_windows(root,
-                    std::span<char* const>(argv+first_photo,sources.size()),*colour,w,h,
-                    aligned_tone_output->parent_path()/"aligned-tone-windows.csv");
+                    originals,*colour,w,h,
+                    request.aligned_tone_output->parent_path()/"aligned-tone-windows.csv");
                 if (aligned.empty()) {
                     refuse("no_geometrically_supported_seam");
-                } else if (auto updated=try_aligned_tone(*aligned_tone_output,selected,*seams,seam_samples,w,h,
-                               local_overlap_proof,*colour,aligned,seam->subpixel_conflict_witnesses)) {
-                    fs::copy_file(*aligned_tone_output/"candidate.png",selected,fs::copy_options::overwrite_existing);
-                    fs::copy_file(*aligned_tone_output/"tone-mask.png",selected.parent_path()/"aligned-tone-mask.png");
+                } else if (auto updated=try_aligned_tone(diagnostics, *request.aligned_tone_output,selected,*seams,seam_samples,w,h,
+                               request.local_overlap_proof,*colour,aligned,seam->subpixel_conflict_witnesses)) {
+                    fs::copy_file(*request.aligned_tone_output/"candidate.png",selected,fs::copy_options::overwrite_existing);
+                    fs::copy_file(*request.aligned_tone_output/"tone-mask.png",selected.parent_path()/"aligned-tone-mask.png");
                     colour=std::move(*updated);
                 }
             }
         }
-        if(verify_wide_seams)
+#endif
+        if(request.verify_wide_seams)
             colour->wide_seams=audit_wide_seams(selected,prior,seam_samples,w,h);
     }
-    if (rim_area_merge)
-        merge_verified_rim_area(*rim_area_merge,*seams,rim_area_proof,local_overlap_proof,frozen_colour_proof,w,h);
+    if (request.rim_area_merge)
+        merge_verified_rim_area(*request.rim_area_merge,*seams,request.rim_area_proof,request.local_overlap_proof,request.frozen_colour_proof,w,h);
     if (display) {
         require(fs::create_directory(display->output),"Display transition output must be new");
         const auto prior=display->output/"base";
-        merge_verified_rim_area(prior,*seams,rim_area_proof,local_overlap_proof,frozen_colour_proof,w,h);
-        const auto transition=render_display_transition(*display,prior/"spherical-rim-merged.png",*colour,
-            *seams,seam_samples,w,h,local_overlap_proof,verified_rim,seam->subpixel_conflict_witnesses);
+        merge_verified_rim_area(prior,*seams,request.rim_area_proof,request.local_overlap_proof,request.frozen_colour_proof,w,h);
+        const auto transition=render_display_transition(diagnostics, *display,prior/"spherical-rim-merged.png",*colour,
+            *seams,seam_samples,w,h,request.local_overlap_proof,verified_rim,seam->subpixel_conflict_witnesses);
         require(transition.conflicts_before==colour->conflicts_after,
                 "Verified display base and measured colour conflicts disagree");
-        result->display_transition=transition;
+        result.display_transition=transition;
     }
-    if (multiband_view) {
 #ifdef PANORAMA_HAVE_OPENCV_BLENDING
-        require(seams.has_value() && !floor_patch,"Full multiband requires complete verified projections");
+    if (request.multiband_view) {
         VerifyDisplayBoundary boundary;
-        if (verify_boundary_seams) {
+        if (request.verify_boundary_seams) {
             auto cameras=native_ray_cameras(sources,located,lens,*aperture);
             boundary=[&,cameras=std::move(cameras)](std::span<const DisplaySeamEdge> edges) {
                 return verify_boundary_seam_anchors(edges,*seams,sources,
-                    std::span(argv+first_photo,sources.size()),cameras,rays);
+                    originals,cameras,rays);
             };
         }
-        const auto audit=render_full_multiband_view(multiband_view->first,multiband_view->second,*seams,seam_samples,w,h,
-                                   block_exposure,partial_multiband,coupled_seams,boundary,private_multiband_proposal);
-        if (partial_multiband && floor_contours) {
-            const auto &directory=multiband_view->first;
+        const auto audit=render_full_multiband_view(request.multiband_view->first,request.multiband_view->second,*seams,seam_samples,w,h,
+                                   request.block_exposure,request.partial_multiband,request.coupled_seams,boundary,request.private_multiband_proposal);
+        if (request.partial_multiband && request.floor_contours) {
+            const auto &directory=request.multiband_view->first;
             const auto blended=directory/"transition-preview.png";
+            auto *contour_sources = request.contour_sources;
             if(contour_sources)
                 contour_sources->verified_multiband_base=fs::is_regular_file(blended) && audit.measured &&
                     !audit.conflicts_after && !audit.new_conflicts && !audit.worsened;
-            render_floor_contour_base(directory,fs::is_regular_file(blended) ? blended : multiband_view->second,
+            render_floor_contour_base(directory,fs::is_regular_file(blended) ? blended : request.multiband_view->second,
                                       *seams,seam_samples,w,h,contour_sources);
         }
-#else
-        throw std::invalid_argument("Full multiband needs the OpenCV build");
-#endif
     }
-    const auto extension = measured_rim ? std::optional(verify_rim_extension(*measured_rim,*seams,seam_samples,
+#endif
+    const auto extension = request.measured_rim ? std::optional(verify_rim_extension(*request.measured_rim,*seams,seam_samples,
                                                                                rim_extension,cameras,w,h)) : std::nullopt;
     const auto radial_checks = radial ? std::optional(verify_radial_overlap(*radial,photometric_samples)) : std::nullopt;
     if (radial)
         require(radial->adopted == (radial_checks->supported && radial_checks->retains_previous &&
                                   !seam->radial_new_clips && !seam->radial_worse_edges),
                 "Radial correction acceptance bypassed original overlap or full-output guards");
-    if (rim_preview)
-        write_coverage_png(*rim_preview,rim_rgb,rim_mask);
+    if (request.rim_preview)
+        write_coverage_png(*request.rim_preview,rim_rgb,rim_mask);
     const auto rgb = csv(root/"original-rgb.csv",9);
     std::set<std::size_t> trials;
     std::size_t passed = 0;
@@ -5627,42 +5337,40 @@ int panorama::fisheye_cli::verify(int argc,char **argv,Verification *result,bool
         const bool valid=matched && within_position && colour>=0 && colour<=.06;
         require(index(r[7]) == std::size_t(valid),"Native audit passed beyond the fixed 2 px or RGB limit");
         passed += valid;
-        if (result) {
-            auto &pair=original_pairs.try_emplace(std::pair{a,b},OriginalPairAudit{a,b}).first->second;
-            if (!matched)
-                ++pair.unmatched;
-            else if (!within_position)
-                ++pair.outside_position_limit;
-            else if (!valid)
-                ++pair.outside_colour_limit;
-            else
-                ++pair.passed;
-        }
+        auto &pair=original_pairs.try_emplace(std::pair{a,b},OriginalPairAudit{a,b}).first->second;
+        if (!matched)
+            ++pair.unmatched;
+        else if (!within_position)
+            ++pair.outside_position_limit;
+        else if (!valid)
+            ++pair.outside_colour_limit;
+        else
+            ++pair.passed;
     }
     for (const auto &c : claims)
         require(trials.contains(index(c[0])) == (c[7] == "1" && located.contains(index(c[1])) && located.contains(index(c[2]))),
                 "Native audit omitted a held-out point inside the located component");
     const auto anchors = fs::exists(root/"fixed-original-anchors.csv")
         ? std::optional(verify_anchors(root,sources,claims,located,lens)) : std::nullopt;
-    const auto originals=std::span(argv+first_photo,sources.size());
     auto track_anchors=root.parent_path()/"original-anchors.csv";
-    if ((native_baseline_audit || native_track_audit) && !anchors && lens.rectilinear()) {
+    if ((request.native_baseline_audit || request.native_track_audit) && !anchors && lens.rectilinear()) {
         track_anchors=root/"original-anchors.csv";
         const auto count=verify_rectilinear_anchor_ledger(track_anchors,sources,claims,located,lens,originals);
         require(count>0,"Rectilinear native audit requires original measured anchors");
-        std::cout<<"Replayed "<<count<<" rectilinear native anchors from original JPEGs\n";
+        report<<"Replayed "<<count<<" rectilinear native anchors from original JPEGs\n";
     }
-    if (native_baseline_audit) {
+    if (request.native_baseline_audit) {
         require(anchors.has_value() || lens.rectilinear(),"Native baseline audit requires original measured anchors");
-        review_native_baselines(track_anchors,*native_baseline_audit,sources,claims,located,lens,*aperture);
+        review_native_baselines(track_anchors,*request.native_baseline_audit,sources,claims,located,lens,*aperture);
     }
-    if (native_track_audit) {
+    if (request.native_track_audit) {
         require(anchors.has_value() || lens.rectilinear(),"Native track audit requires original measured anchors");
-        const auto bank = review_native_tracks(track_anchors,*native_track_audit,sources,claims,located,lens,*aperture,
-                                               originals,close_native_track_edges,joint_native_track_bundle,
-                                               local_native_track_mesh,measure_native_mesh_anchors);
-        if (local_overlap_output)
-            render_local_overlap(*local_overlap_output,bank,sources,originals,
+        const auto bank = review_native_tracks(track_anchors,*request.native_track_audit,sources,claims,located,lens,*aperture,
+                                               originals,request.close_native_track_edges,request.joint_native_track_bundle,
+                                               request.local_native_track_mesh || request.local_overlap_output,
+                                               request.measure_native_mesh_anchors || request.local_overlap_output);
+        if (request.local_overlap_output)
+            render_local_overlap(*request.local_overlap_output,bank,sources,originals,
                                  native_ray_cameras(sources,located,lens,*aperture),*seams,seam_samples,rays,w,h);
     }
     const bool refined_lens = lens.fitted_shift || lens.fitted_shape || lens.profile || lens.view_centres;
@@ -5670,40 +5378,40 @@ int panorama::fisheye_cli::verify(int argc,char **argv,Verification *result,bool
     const auto decision = refined_lens
         ? std::optional(fisheye_cli::read_rig_selection(root.parent_path()/"selection.json")) : std::nullopt;
     const auto profile_overlaps=lens.profile ? std::optional(verify_profile_isolation(
-        root,sources,rgb,located,lens,std::span(argv+first_photo,sources.size()),*decision))
+        root,sources,rgb,located,lens,originals,*decision))
                                              : std::nullopt;
     const auto optics = refined_lens ? std::optional(verify_optical_selection(root,rgb,*anchors,*decision,profile_overlaps,lens.bearing_profile))
                                      : std::nullopt;
     const auto supplemental = fs::exists(root.parent_path()/"supplemental-anchors.csv")
         ? std::optional(verify_supplemental(root,sources,claims,rgb,located,lens)) : std::nullopt;
     std::optional<PlaneReplay> plane;
-    if (plane_path) {
-        const auto &s = sources.at(plane_frame);
-        const auto im = read_rgb8(argv[plane_frame+first_photo],maximum_resampling_source_pixels);
+    if (request.plane_path) {
+        const auto &s = sources.at(request.plane_frame);
+        const auto im = read_rgb8(originals[request.plane_frame],maximum_resampling_source_pixels);
         require(im.width == index(s[1]) && im.height == index(s[2]) &&
                     std::stoull(s[5]) == rgb8_fingerprint(im,maximum_resampling_source_pixels),
                 "Unlocated plane image differs from the original");
-        plane = verify_plane(*plane_path,plane_frame,sources,claims,located,lens,aperture ? &*aperture : nullptr);
+        plane = verify_plane(*request.plane_path,request.plane_frame,sources,claims,located,lens,aperture ? &*aperture : nullptr);
     }
-    if (example) {
+    if (request.example) {
         const auto proof = plane ? plane->example
-                                 : anchors ? (describe_regression ? anchors->regression : anchors->example) : std::nullopt;
+                                 : anchors ? (request.describe_regression ? anchors->regression : anchors->example) : std::nullopt;
         require(proof.has_value(),"No original anchor matching the requested illustration");
         const auto f = proof->target;
-        const auto im = read_rgb8(argv[f+first_photo],maximum_resampling_source_pixels);
+        const auto im = read_rgb8(originals[f],maximum_resampling_source_pixels);
         require(std::stoull(sources.at(f)[5]) == rgb8_fingerprint(im,maximum_resampling_source_pixels),
                 "Original RGB changed before rendering the native anchor illustration");
-        draw_anchor_example(*proof,im,*example);
+        draw_anchor_example(*proof,im,*request.example);
     }
-    const auto isolated = view_consistency
-        ? std::optional(verify_view_consistency(root,*view_consistency,sources,claims,located,lens)) : std::nullopt;
-    auto floor = floor_patch
-        ? std::optional(verify_spherical_floor_patch(floor_patch->first,floor_patch->second,lens,*seams,
-                            seam_samples,rays,w,h,sources,located,*aperture,std::span(argv+first_photo,sources.size())))
+    const auto isolated = request.view_consistency
+        ? std::optional(verify_view_consistency(root,*request.view_consistency,sources,claims,located,lens)) : std::nullopt;
+    auto floor = request.floor_patch
+        ? std::optional(verify_spherical_floor_patch(request.floor_patch->first,request.floor_patch->second,lens,*seams,
+                            seam_samples,rays,w,h,sources,located,*aperture,originals))
         : std::nullopt;
-    auto witnesses=seam ? seam->witnesses : std::vector<SeamWitness>{};
+    auto witnesses=seam ? std::move(seam->witnesses) : std::vector<SeamWitness>{};
     if (floor && !witnesses.empty()) {
-        const auto replaced=read_rgb8(floor_patch->first/"spherical-floor-mask.png");
+        const auto replaced=read_rgb8(request.floor_patch->first/"spherical-floor-mask.png");
         std::erase_if(witnesses,[&](const auto &edge) {
             return replaced.pixels[3*edge.from] || replaced.pixels[3*edge.to];
         });
@@ -5711,56 +5419,50 @@ int panorama::fisheye_cli::verify(int argc,char **argv,Verification *result,bool
     const auto raw_unmeasured=floor ? floor->remaining_unmeasured : seam ? seam->after_unknown : 0;
     require(witnesses.size()<=raw_unmeasured,"Additional seam proof exceeds the unknown edge count");
     const auto unmeasured=raw_unmeasured-witnesses.size();
-    if (merge_local_floor_output)
-        local_geometry_centres=merge_verified_floor_and_local(*merge_local_floor_output,floor_patch->first,
-            *local_overlap_proof,w,h,local_geometry_exclusions);
-    if (floor_colour_view) {
-        require(floor.has_value() && bool(local_overlap_proof)==merge_verified_floor_geometry,
-                "Floor colour needs independently replayed floor and geometry");
+    if (request.merge_local_floor_output)
+        local_geometry_centres=merge_verified_floor_and_local(*request.merge_local_floor_output,request.floor_patch->first,
+            *request.local_overlap_proof,w,h,local_geometry_exclusions);
+    if (request.floor_colour_view) {
         std::erase_if(local_display_colours,[&](const auto &sample) {
             return !std::ranges::binary_search(local_geometry_centres,sample.pixel);
         });
-        render_measured_floor_colour_view(floor_colour_view->first,floor_colour_view->second,
-            floor_patch->first,*seams,seam_samples,w,h,merge_local_floor_output,local_display_colours);
+        render_measured_floor_colour_view(request.floor_colour_view->first,request.floor_colour_view->second,
+            request.floor_patch->first,*seams,seam_samples,w,h,request.merge_local_floor_output,local_display_colours);
     }
     const auto floor_conflicts=floor ? floor->remaining_conflicts.size() : 0;
-    if (result) {
-        result->original_pairs.clear();
-        for (const auto &entry:original_pairs)
-            result->original_pairs.push_back(entry.second);
-        result->isolated_frame=isolated.value_or(-1);
-        result->checked_pixels=count;
-        result->verified_centres=aperture_visible;
-        result->baseline_full_cells=bounded_cells;
-        result->conflicting_edges=floor ? floor_conflicts : seam ? seam->after_conflict : 0;
-        result->floor_seam_conflicts.clear();
-        if (floor)
-            result->floor_seam_conflicts=std::move(floor->remaining_conflicts);
-        if (seam && !floor)
-            result->subpixel_seam_witnesses=seam->subpixel_conflict_witnesses;
-        result->unmeasured_edges=unmeasured;
-        result->located_frames=located.size();
-        result->located_without_aperture=std::move(located_without_aperture);
-        result->floor_replaced_pixels=floor ? floor->replaced : 0;
-        result->floor_donor_centres=floor ? floor->donor_centres : std::nullopt;
-        result->floor_gain_replayed=floor && floor->gain_replayed;
-        result->seam_witnesses=witnesses;
-        result->rim_cells=std::move(verified_rim);
-        result->colour=colour;
-        result->local_geometry_centres=std::move(local_geometry_centres);
-        for (std::size_t p=0;p<dim_rim.size();++p)
-            if (usable_alternate[p])
-                dim_rim[p]=0;
-        result->dim_optical_rim=std::move(dim_rim);
-        result->alternate_optical_rim=std::move(usable_alternate);
-    }
-    std::cout << "{\"rgba_centres_checked\":" << count << ",\"nominal_centres_checked\":" << emitted
+    for (const auto &entry:original_pairs)
+        result.original_pairs.push_back(entry.second);
+    result.isolated_frame=isolated.value_or(-1);
+    result.checked_pixels=count;
+    result.nominal_centres=emitted;
+    result.maximum_rgb_code_error=maximum_error;
+    result.native_rows_checked=trials.size();
+    result.native_rgb_pass=passed;
+    result.verified_centres=aperture_visible;
+    result.baseline_full_cells=bounded_cells;
+    result.conflicting_edges=floor ? floor_conflicts : seam ? seam->after_conflict : 0;
+    if (floor)
+        result.floor_seam_conflicts=std::move(floor->remaining_conflicts);
+    result.unmeasured_edges=unmeasured;
+    result.located_frames=located.size();
+    result.located_without_aperture=std::move(located_without_aperture);
+    result.floor_replaced_pixels=floor ? floor->replaced : 0;
+    result.floor_donor_centres=floor ? floor->donor_centres : std::nullopt;
+    result.floor_gain_replayed=floor && floor->gain_replayed;
+    result.rim_cells=std::move(verified_rim);
+    result.local_geometry_centres=std::move(local_geometry_centres);
+    for (std::size_t p=0;p<dim_rim.size();++p)
+        if (usable_alternate[p])
+            dim_rim[p]=0;
+    result.dim_optical_rim=std::move(dim_rim);
+    result.alternate_optical_rim=std::move(usable_alternate);
+    report << "{\"rgba_centres_checked\":" << count << ",\"nominal_centres_checked\":" << emitted
               << ",\"maximum_rgb_code_error\":" << maximum_error << ",\"native_rows_checked\":" << trials.size()
               << ",\"native_rgb_pass\":" << passed;
     if (isolated)
-        std::cout << ",\"view_consistency_outlier\":" << *isolated;
+        report << ",\"view_consistency_outlier\":" << *isolated;
     if (floor)
-        std::cout << std::setprecision(17) << ",\"floor_centres_replayed\":" << floor->replaced
+        report << std::setprecision(17) << ",\"floor_centres_replayed\":" << floor->replaced
                   << ",\"floor_support_witnesses_replayed\":" << floor->support_witnesses
                   << ",\"floor_centres_filled\":" << floor->filled
                   << ",\"floor_centres_unchanged\":" << floor->unchanged
@@ -5768,32 +5470,32 @@ int panorama::fisheye_cli::verify(int argc,char **argv,Verification *result,bool
                   << ",\"floor_maximum_seam_excess\":" << floor->maximum_excess
                   << ",\"floor_rgb_code_error\":" << floor->rgb_error;
     if (floor)
-        std::cout << ",\"remaining_original_seam_conflicts\":" << floor_conflicts
+        report << ",\"remaining_original_seam_conflicts\":" << floor_conflicts
                   << ",\"remaining_original_unmeasured_seams\":" << floor->remaining_unmeasured;
     if (floor && floor->local_aperture)
-        std::cout << ",\"floor_local_aperture_proof\":true";
+        report << ",\"floor_local_aperture_proof\":true";
     if (floor && floor->donor_centres)
-        std::cout << ",\"floor_donors_checked\":" << *floor->donor_centres;
+        report << ",\"floor_donors_checked\":" << *floor->donor_centres;
     if (floor && floor->gain_replayed)
-        std::cout << ",\"floor_gain_replayed\":true";
+        report << ",\"floor_gain_replayed\":true";
     if (!witnesses.empty())
-        std::cout << ",\"seam_additional_witnesses\":" << witnesses.size()
+        report << ",\"seam_additional_witnesses\":" << witnesses.size()
                   << ",\"seam_split_witnesses\":" << std::ranges::count_if(witnesses,
                         [](const auto &edge){return edge.first_frame!=edge.second_frame;})
                   << ",\"seam_unmeasured_after_witnesses\":" << unmeasured;
     if (colour)
-        std::cout << ",\"colour_raster_conflicts_before\":" << colour->conflicts_before
+        report << ",\"colour_raster_conflicts_before\":" << colour->conflicts_before
                   << ",\"colour_raster_conflicts_after\":" << colour->conflicts_after
                   << ",\"colour_changed_pixels\":" << colour->changed_pixels
                   << ",\"colour_candidate_safe\":" << std::boolalpha << colour->safe;
     if (anchors)
-        std::cout << ",\"fixed_original_anchors_checked\":" << anchors->checked
+        report << ",\"fixed_original_anchors_checked\":" << anchors->checked
                   << ",\"fixed_anchors_within_2px_before\":" << anchors->before
                   << ",\"fixed_anchors_within_2px_after\":" << anchors->after;
     if (optics) {
         const std::string_view prefix = lens.joint_profile ? "joint_radial_profile" :
             lens.fitted_shape ? "radial_shape" : "shifted_optical_centre";
-        std::cout << std::setprecision(17)
+        report << std::setprecision(17)
                   << ",\"" << prefix << "_prior_rgb\":" << optics->prior
                   << ",\"" << prefix << "_new_rgb\":" << optics->gained
                   << ",\"" << prefix << "_lost_rgb\":" << optics->lost
@@ -5801,14 +5503,14 @@ int panorama::fisheye_cli::verify(int argc,char **argv,Verification *result,bool
                   << ",\"" << prefix << "_selected\":" << std::boolalpha << optics->selected;
     }
     if (plane)
-        std::cout << ",\"plane_claims_replayed\":" << plane->trials
+        report << ",\"plane_claims_replayed\":" << plane->trials
                   << ",\"plane_working_heldout_inliers\":" << plane->working_heldout_inliers
                   << ",\"plane_original_rgb_pass\":" << plane->native_pass
                   << ",\"plane_refit_fixed_anchors_checked\":" << plane->original_anchors
                   << ",\"plane_refit_rgb_trials_checked\":" << plane->refit_rgb_trials
                   << ",\"plane_refit_rgb_pass\":" << plane->refit_rgb_pass;
     if (plane && plane->raster_turn)
-        std::cout << ",\"plane_raster_quarter_turn\":" << *plane->raster_turn
+        report << ",\"plane_raster_quarter_turn\":" << *plane->raster_turn
                   << ",\"plane_orientation_fixed_anchors\":" << plane->orientation_fixed
                   << ",\"plane_orientation_rgb_pass\":" << plane->orientation_rgb_pass
                   << ",\"plane_orientation_lost_rgb\":" << plane->orientation_rgb_lost
@@ -5821,13 +5523,13 @@ int panorama::fisheye_cli::verify(int argc,char **argv,Verification *result,bool
                   << ",\"plane_gap_supporting_views\":" << plane->gap_supporting_views
                   << ",\"plane_nearest_support_px\":" << plane->nearest_original_support;
     if (supplemental)
-        std::cout << ",\"supplemental_training_anchors_checked\":" << supplemental->training
+        report << ",\"supplemental_training_anchors_checked\":" << supplemental->training
                   << ",\"supplemental_candidate_window_overlaps\":" << supplemental->overlaps
                   << ",\"previous_native_rgb_passes\":" << supplemental->prior_rgb
                   << ",\"supplemental_native_rgb_gained\":" << supplemental->gained
                   << ",\"supplemental_native_rgb_lost\":" << supplemental->lost;
     if (aperture)
-        std::cout << ",\"aperture_rays_checked\":" << aperture->traces.size()
+        report << ",\"aperture_rays_checked\":" << aperture->traces.size()
                   << ",\"aperture_visible_centres\":" << aperture_visible
                   << ",\"aperture_changed_source_centres\":" << changed_source
                   << ",\"aperture_removed_centres\":" << removed
@@ -5839,7 +5541,7 @@ int panorama::fisheye_cli::verify(int argc,char **argv,Verification *result,bool
                   << ",\"last_removed_row\":" << (removed ? int(last_removed_row) : -1)
                   << ",\"aperture_maximum_rgb_code_error\":" << aperture_rgb_error;
     if (seam)
-        std::cout << ",\"seam_prior_edges_checked\":" << seam->before
+        report << ",\"seam_prior_edges_checked\":" << seam->before
                   << ",\"seam_final_edges_checked\":" << seam->after
                   << ",\"seam_prior_conflicts\":" << seam->before_conflict
                   << ",\"seam_final_conflicts\":" << seam->after_conflict
@@ -5860,26 +5562,27 @@ int panorama::fisheye_cli::verify(int argc,char **argv,Verification *result,bool
                   << ",\"seam_maximum_best_rim_gap\":" << seam->maximum_best_rim_gap
                   << ",\"seam_rgb_code_error\":" << seam->rgb_error;
     if (previous_seams)
-        std::cout << ",\"previous_repair_conflicts\":" << seam->previous_conflicts
+        report << ",\"previous_repair_conflicts\":" << seam->previous_conflicts
                   << ",\"changed_since_previous_repair\":" << seam->changed_since_previous
                   << ",\"restored_highlight_channels\":" << seam->restored_highlight_channels
                   << ",\"new_saturated_original_channels\":0";
     if (extension)
-        std::cout << ",\"rim_restored_cells_verified\":" << extension->restored
+        report << ",\"rim_restored_cells_verified\":" << extension->restored
                   << ",\"rim_unchanged_rgba_centres\":" << extension->unchanged
                   << ",\"rim_new_source_edges_verified\":" << extension->edges
                   << ",\"rim_maximum_verified_excess\":" << extension->max_excess;
     if (radial)
-        std::cout << ",\"radial_heldout_checks_replayed\":" << radial_checks->checks
+        report << ",\"radial_heldout_checks_replayed\":" << radial_checks->checks
                   << ",\"radial_native_training_points_checked\":" << radial->native_training
                   << ",\"radial_raw_p95_failures\":" << radial_checks->raw_failures
                   << ",\"radial_corrected_p95_failures\":" << radial_checks->corrected_failures
                   << ",\"radial_new_clip_centres\":" << seam->radial_new_clips
                   << ",\"radial_worse_seam_edges\":" << seam->radial_worse_edges
                   << ",\"radial_correction_adopted\":" << std::boolalpha << radial->adopted;
-    std::cout << ",\"panorama_permitted\":false}\n";
-    return 0;
-} catch (const std::exception &e) {
-    std::cerr << e.what() << '\n';
-    return 1;
+    report << ",\"panorama_permitted\":false}\n";
+    if (seam && !floor)
+        result.subpixel_seam_witnesses=std::move(seam->subpixel_conflict_witnesses);
+    result.seam_witnesses=std::move(witnesses);
+    result.colour=std::move(colour);
+    return result;
 }

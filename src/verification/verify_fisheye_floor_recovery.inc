@@ -440,10 +440,10 @@ auto render_recovery(const RecoveryMap &map,const fs::path &seams,const fs::path
     const auto render=out/"render";
     render_full_multiband_view(render,out/"primary.png",seam,samples,w,h,false,false,true);
     const auto encoded=render/"transition-preview.png";
-    auto colour=audit_colour_png(encoded,seam,samples,w,h,{},{},{},true);
+    auto colour=audit_colour_png(std::cerr, encoded,seam,samples,w,h,{},{},{},true);
     const auto restored=colour.safe ? 0 : restore_selected_details(encoded,seam,samples,w,h,{},{},{});
     if (restored)
-        colour=audit_colour_png(encoded,seam,samples,w,h,{},{},{},true);
+        colour=audit_colour_png(std::cerr, encoded,seam,samples,w,h,{},{},{},true);
     std::ofstream audit(out/"colour.json");
     audit<<"{\"measured_edges\":"<<colour.measured_cross_edges<<",\"conflicts\":"<<colour.conflicts_after
          <<",\"unmeasured\":"<<colour.unmeasured_cross_edges.size()<<",\"worsened_internal\":"

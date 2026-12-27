@@ -10,33 +10,6 @@ int full_band_output(short value) {
     return int(std::lround(double(value)/multiband_colour_scale));
 }
 
-void verify_full_multiband_precision() {
-    constexpr int width=256,height=128;
-    cv::Mat rgb(height,width,CV_16SC3);
-    for (int y=0;y<height;++y)
-        for (int x=0;x<width;++x) {
-            const auto code=std::uint8_t(32+(3*x+7*y)%180);
-            rgb.at<cv::Vec3s>(y,x)={full_band_input(code),full_band_input(code),full_band_input(code)};
-        }
-    panorama::ported_cv_blend::MultiBandBlender blender(0,5,CV_32F);
-    blender.prepare(cv::Rect(0,0,width,height));
-    for (int input=0;input<2;++input) {
-        cv::Mat mask(height,width,CV_8UC1,cv::Scalar::all(0));
-        mask(cv::Rect(input*width/2,0,width/2,height)).setTo(255);
-        blender.feed(rgb,mask,{});
-    }
-    cv::Mat result,mask;
-    blender.blend(result,mask);
-    require(cv::countNonZero(mask)==width*height,"Multiband identity changed coverage");
-    for (int y=0;y<height;++y)
-        for (int x=0;x<width;++x) {
-            const auto a=rgb.at<cv::Vec3s>(y,x),b=result.at<cv::Vec3s>(y,x);
-            for (int c=0;c<3;++c)
-                require(std::abs(full_band_output(a[c])-full_band_output(b[c]))<=1,
-                        "Multiband changed the brightness of identical source samples");
-        }
-}
-
 // Multiband filtering needs RGB just beyond each aperture. Extend the colour
 // of the nearest acquired pixel there, while leaving the source mask intact.
 void extend_spherical_layer(cv::Mat &rgb,const cv::Mat &acquired) {

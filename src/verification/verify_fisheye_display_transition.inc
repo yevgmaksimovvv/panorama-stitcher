@@ -1,4 +1,4 @@
-panorama::fisheye_cli::DisplayTransitionAudit render_display_transition(
+panorama::fisheye_cli::DisplayTransitionAudit render_display_transition(std::ostream &diagnostics,
         const panorama::fisheye_cli::DisplayTransitionRequest &request,const fs::path &verified_base,
         const panorama::fisheye_cli::ColourAudit &proof,const SeamProjectionEvidence &base,
         const SeamSamples &samples,std::size_t w,std::size_t h,
@@ -586,7 +586,7 @@ panorama::fisheye_cli::DisplayTransitionAudit render_display_transition(
             require(std::equal(display[at].begin(),display[at].end(),exact.get()+4*at),
                     "Encoded flat tone does not match the source-rechecked RGB");
     }
-    auto checked=audit_colour_png(raster,previous,samples,w,h,local,rim,subpixel,false,{},rechecked_pixels);
+    auto checked=audit_colour_png(diagnostics, raster,previous,samples,w,h,local,rim,subpixel,false,{},rechecked_pixels);
     require(checked.safe,"Independent transition image replay found a colour or coverage regression");
     require(checked.conflicts_before==before_conflicts && checked.conflicts_after==count_conflicts(display),
             "Independent transition image replay disagrees with the measured seam counts");

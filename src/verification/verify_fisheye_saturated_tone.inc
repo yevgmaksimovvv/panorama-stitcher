@@ -1,6 +1,6 @@
 // Tone repair uses only the established owners and recorded original taps.
 // The offset field leaves the underlying image gradients as the default.
-panorama::fisheye_cli::ColourAudit repair_saturated_seam_tone(
+panorama::fisheye_cli::ColourAudit repair_saturated_seam_tone(std::ostream &diagnostics,
         const fs::path &logs,const fs::path &selected,const SeamProjectionEvidence &seam,
         const SeamSamples &samples,std::size_t width,std::size_t height,
         const std::optional<fs::path> &local,std::span<const panorama::fisheye_cli::RimCell> rim,
@@ -182,7 +182,7 @@ panorama::fisheye_cli::ColourAudit repair_saturated_seam_tone(
     const auto candidate=logs/"candidate.png";
     write_coverage_png(candidate,rgb,alpha);
     const auto split=before.encoded_split_witnesses.value_or(std::vector<panorama::fisheye_cli::SeamWitness>{});
-    auto after=audit_colour_png(candidate,basis,samples,width,height,local,rim,measured,true,split);
+    auto after=audit_colour_png(diagnostics, candidate,basis,samples,width,height,local,rim,measured,true,split);
     const bool accepted=after.safe && after.conflicts_after<before.conflicts_after &&
         after.seam_energy_after<after.seam_energy_before;
     report<<"{\"status\":\""<<(accepted?"adopted":"encoded_verification_rejected")

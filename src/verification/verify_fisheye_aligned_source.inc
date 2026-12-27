@@ -98,7 +98,7 @@ std::optional<Peak> compare_masked(const Tangent &a,const Tangent &b,int offset)
     return {};
 }
 
-std::vector<RepairEdge> automatic_windows(const fs::path &root, std::span<char* const> inputs,
+std::vector<RepairEdge> automatic_windows(const fs::path &root, std::span<const fs::path> inputs,
         const panorama::fisheye_cli::ColourAudit &prior,std::size_t w,std::size_t h,const fs::path &ledger) {
     const auto cameras=read_duplicate_audit_cameras(root);
     require(cameras.size()==inputs.size(),"Source window rig differs from inputs");
