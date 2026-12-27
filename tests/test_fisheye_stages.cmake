@@ -1,0 +1,45 @@
+cmake_minimum_required(VERSION 3.24)
+
+string(RANDOM LENGTH 16 run)
+set(root "${CMAKE_CURRENT_BINARY_DIR}/fisheye-stages-${run}")
+file(MAKE_DIRECTORY "${root}")
+set(photos "${root}/input/a.png" "${root}/input/b.png")
+execute_process(COMMAND "${FIXTURE}" "${root}/input" COMMAND_ERROR_IS_FATAL ANY)
+execute_process(COMMAND "${STAGES}" "${root}" RESULT_VARIABLE code OUTPUT_VARIABLE out ERROR_VARIABLE err TIMEOUT 120)
+if(NOT code STREQUAL "0" OR NOT out STREQUAL "" OR NOT err STREQUAL "")
+    message(FATAL_ERROR "Stage isolation failed in ${root} (${code}): ${out} ${err}")
+endif()
+
+set(rig "${root}/manual")
+execute_process(COMMAND "${REVIEW}" "${rig}" --aperture-seams ${photos}
+    OUTPUT_VARIABLE calibration ERROR_VARIABLE calibration_err COMMAND_ERROR_IS_FATAL ANY)
+execute_process(COMMAND "${VERIFY}" "${rig}" --aperture "${rig}/aperture" --seams "${rig}/aperture/seams" ${photos}
+    OUTPUT_VARIABLE replay ERROR_VARIABLE replay_err COMMAND_ERROR_IS_FATAL ANY)
+execute_process(COMMAND "${GROUND}" --ground-auto-patch "${rig}" "${root}/floor" --auto-seams ${photos}
+    OUTPUT_VARIABLE floor ERROR_VARIABLE floor_err COMMAND_ERROR_IS_FATAL ANY)
+if(NOT floor STREQUAL "" OR NOT floor_err STREQUAL "")
+    message(FATAL_ERROR "Unexpected manual floor output: ${floor} ${floor_err}")
+endif()
+execute_process(COMMAND "${REVIEW}" "${root}/invalid" --rectilinear --refine-radial-profile ${photos}
+    RESULT_VARIABLE code OUTPUT_VARIABLE out ERROR_VARIABLE err)
+if(NOT code STREQUAL "2" OR EXISTS "${root}/invalid" OR NOT out STREQUAL "" OR
+   NOT err STREQUAL "panorama_fisheye_review: Rectilinear calibration does not use fisheye radial refinement or isolation\n")
+    message(FATAL_ERROR "Unexpected manual review rejection: ${code} ${out} ${err}")
+endif()
+foreach(id IN ITEMS 21 42)
+    set(logs "${root}/${id}/logs")
+    file(READ "${logs}/calibration.log" actual)
+    file(READ "${logs}/calibration.errors.log" actual_err)
+    string(REPLACE "${root}/${id}/rig" "${rig}" actual "${actual}")
+    if(NOT actual STREQUAL calibration OR NOT actual_err STREQUAL calibration_err)
+        message(FATAL_ERROR "Review logs differ from the manual command in ${logs}")
+    endif()
+    file(READ "${logs}/seam-proof.log" actual)
+    file(READ "${logs}/seam-proof.errors.log" actual_err)
+    if(NOT actual STREQUAL replay OR NOT actual_err STREQUAL replay_err)
+        message(FATAL_ERROR "Replay logs differ from the manual command in ${logs}")
+    endif()
+    execute_process(COMMAND "${CMAKE_COMMAND}" -E compare_files "${root}/floor/auto-floor.json"
+        "${root}/${id}/floor/auto-floor.json" COMMAND_ERROR_IS_FATAL ANY)
+endforeach()
+file(REMOVE_RECURSE "${root}")

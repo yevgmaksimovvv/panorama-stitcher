@@ -202,7 +202,7 @@ FloorInputOrder order_floor_registration_inputs(std::span<const fs::path> origin
     return result;
 }
 
-MixedExportEvidence stitch_mixed_fisheye(const fs::path &output,std::span<const fs::path> originals,
+MixedExportEvidence stitch_mixed_fisheye(std::ostream &errors,const fs::path &output,std::span<const fs::path> originals,
         std::size_t sphere_width,bool review_geometry,
         std::vector<MixedSourceProblem> *source_problems) {
     if(originals.size()<2 || originals.size()>maximum_spherical_sources)
@@ -427,7 +427,7 @@ MixedExportEvidence stitch_mixed_fisheye(const fs::path &output,std::span<const 
                 });
         }
         const auto blend_dir=root/"blend";
-        const auto blend=select_mixed_colour(direct,blend_dir,owner,composed,sample,fit.rectilinear,
+        const auto blend=select_mixed_colour(errors,direct,blend_dir,owner,composed,sample,fit.rectilinear,
                                             geometry ? &*geometry : nullptr,physical,spatial_recovery);
         for(const auto *name:{"full-multiband.json","mixed-blend.json","mixed-tone-review.json","aligned-tone-review.json","transport-audit.json"})
             if(fs::is_regular_file(blend_dir/name))fs::copy_file(blend_dir/name,reports/name);

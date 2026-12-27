@@ -1,7 +1,8 @@
 std::optional<panorama::fisheye_cli::FloorRecoveryResult> panorama::fisheye_cli::recover_floor_seams(
-        std::span<const fs::path> originals,const fs::path &proposal,const fs::path &prior,
+        std::ostream &diagnostics,std::span<const fs::path> originals,const fs::path &proposal,const fs::path &prior,
         std::span<const FloorSeamChain> chains,const fs::path &output,FloorDuplicateReview review_duplicates) {
 #ifndef PANORAMA_HAVE_OPENCV_BLENDING
+    (void)diagnostics;
     (void)originals;
     (void)proposal;
     (void)prior;
@@ -127,7 +128,7 @@ std::optional<panorama::fisheye_cli::FloorRecoveryResult> panorama::fisheye_cli:
                 control=review_floor_windows(candidate,frozen,queries,used,before,attempt);
                 status="lost_original_windows";
                 if (!control.lost_prior && !control.lost_seed) {
-                    auto [edges,labels]=render_recovery(candidate,seams,attempt);
+                    auto [edges,labels]=render_recovery(diagnostics,candidate,seams,attempt);
                     seams_checked=edges;
                     status="encoded_colour_seams_unverified";
                     if (edges) {

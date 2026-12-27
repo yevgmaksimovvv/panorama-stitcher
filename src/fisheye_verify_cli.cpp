@@ -2,22 +2,14 @@
 #include "support/native_probe_io.hpp"
 
 #include <iostream>
-#include <utility>
 
 namespace panorama::fisheye_cli {
 using namespace verification::native_io;
 
-int verify(int argc, char **argv, Verification *result, bool measure_dim_rim,
-           const DisplayTransitionRequest *display, FloorContourSources *contour_sources) try {
+int verify(int argc, char **argv) try {
     require(argc >= 4,"Supply FISHEYE_RUN [--anchor-example PNG | --anchor-regression PNG] [--plane DIR FRAME] [--view-consistency DIR] [--aperture DIR [--native-baseline-audit OUTPUT] [--native-track-audit OUTPUT [--close-native-tracks] [--joint-native-tracks] [--local-native-tracks [--measure-native-mesh-anchors]]] [--rim-preview PNG] [--seams DIR [--render-local-overlap OUTPUT] [--local-overlap-proof DIR] [--repair-frozen-seam OUTPUT] [--render-frozen-colour OUTPUT | --verify-frozen-colour PNG] [--against-seams DIR] [--native-radial] [--measured-rim DIR] [--render-rim-area DIR | --verify-rim-area DIR [--merge-rim-area DIR]] [--floor-patch DIR ADDITIONAL_JPEG [--render-floor-colour-view OUTPUT PNG]] [--merge-local-floor OUTPUT]]] followed by the exact original photos");
     VerificationRequest request;
     request.root = argv[1];
-    if (result)
-        request.mode = VerificationMode::inspect_candidate;
-    request.measure_dim_rim = measure_dim_rim;
-    if (display)
-        request.display = *display;
-    request.contour_sources = contour_sources;
     int first_photo = 2;
     for (;first_photo < argc;++first_photo) {
         const std::string_view option(argv[first_photo]);
@@ -122,9 +114,7 @@ int verify(int argc, char **argv, Verification *result, bool measure_dim_rim,
     }
     for (int i=first_photo; i<argc; ++i)
         request.originals.emplace_back(argv[i]);
-    auto verified = verify_render(request, std::cout, std::cerr);
-    if (result)
-        *result = std::move(verified);
+    (void)verify_render(request, std::cout, std::cerr);
     return 0;
 } catch (const std::exception &e) {
     std::cerr << e.what() << '\n';

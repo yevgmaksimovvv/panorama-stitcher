@@ -391,7 +391,7 @@ GeometryReview review_floor_windows(const RecoveryMap &candidate,const CameraSet
     return review;
 }
 
-auto render_recovery(const RecoveryMap &map,const fs::path &seams,const fs::path &out) {
+auto render_recovery(std::ostream &diagnostics,const RecoveryMap &map,const fs::path &seams,const fs::path &out) {
     const auto owner=read_rgb8(seams/"seam-source-map.png");
     const auto w=owner.width,h=owner.height,area=w*h;
     auto seam=load_seam(seams,map.sources.size(),int(w),int(h));
@@ -440,10 +440,10 @@ auto render_recovery(const RecoveryMap &map,const fs::path &seams,const fs::path
     const auto render=out/"render";
     render_full_multiband_view(render,out/"primary.png",seam,samples,w,h,false,false,true);
     const auto encoded=render/"transition-preview.png";
-    auto colour=audit_colour_png(std::cerr, encoded,seam,samples,w,h,{},{},{},true);
+    auto colour=audit_colour_png(diagnostics, encoded,seam,samples,w,h,{},{},{},true);
     const auto restored=colour.safe ? 0 : restore_selected_details(encoded,seam,samples,w,h,{},{},{});
     if (restored)
-        colour=audit_colour_png(std::cerr, encoded,seam,samples,w,h,{},{},{},true);
+        colour=audit_colour_png(diagnostics, encoded,seam,samples,w,h,{},{},{},true);
     std::ofstream audit(out/"colour.json");
     audit<<"{\"measured_edges\":"<<colour.measured_cross_edges<<",\"conflicts\":"<<colour.conflicts_after
          <<",\"unmeasured\":"<<colour.unmeasured_cross_edges.size()<<",\"worsened_internal\":"

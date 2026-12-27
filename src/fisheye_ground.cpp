@@ -2,7 +2,7 @@
 // Original implementation by MyWurger (687efbb), chosen rig handling by
 // YevgMaksimov (2655b71).
 #include "ground/ground_detail.hpp"
-#include "fisheye_commands.hpp"
+#include "fisheye_review.hpp"
 #include "support/fisheye_profile_io.hpp"
 #include "panorama/detail/jacobi9.hpp"
 #include "panorama/detail/native_harris_queries.hpp"
@@ -22,7 +22,7 @@
 #include <algorithm>
 #include <cmath>
 #include <iomanip>
-#include <iostream>
+#include <ostream>
 #include <map>
 #include <numbers>
 #include <set>
@@ -2306,20 +2306,20 @@ std::vector<SeriesFitMatch> match_opencv_sift_spatial(std::span<const RgbImage> 
     return sift_claims(images,false,true);
 }
 
-std::vector<SeriesFitMatch> match_opencv_sift_with_cycles(std::span<const RgbImage> images) {
+std::vector<SeriesFitMatch> match_opencv_sift_with_cycles(std::span<const RgbImage> images,std::ostream &) {
     return sift_claims(images,true);
 }
 
-std::vector<SeriesFitMatch> match_opencv_sift_dual_overlap(std::span<const RgbImage> images) {
-    return match_dual_overlap(images,OverlapRanking::full_ring,std::cout);
+std::vector<SeriesFitMatch> match_opencv_sift_dual_overlap(std::span<const RgbImage> images,std::ostream &progress) {
+    return match_dual_overlap(images,OverlapRanking::full_ring,progress);
 }
 
-std::vector<SeriesFitMatch> match_opencv_sift_dual_neighbourhood(std::span<const RgbImage> images) {
-    return match_dual_overlap(images,OverlapRanking::nearby,std::cout);
+std::vector<SeriesFitMatch> match_opencv_sift_dual_neighbourhood(std::span<const RgbImage> images,std::ostream &progress) {
+    return match_dual_overlap(images,OverlapRanking::nearby,progress);
 }
 
-std::vector<SeriesFitMatch> match_opencv_sift_dual_recovery(std::span<const RgbImage> images) {
-    return match_dual_overlap(images,OverlapRanking::recover_unsupported_ring,std::cout);
+std::vector<SeriesFitMatch> match_opencv_sift_dual_recovery(std::span<const RgbImage> images,std::ostream &progress) {
+    return match_dual_overlap(images,OverlapRanking::recover_unsupported_ring,progress);
 }
 
 FloorSelection select_floor(const FloorRequest &request,std::ostream &report) {
@@ -2340,5 +2340,14 @@ FloorSelection select_floor(const FloorRequest &request,std::ostream &report) {
     }
     return review_ground_attachments(reference_run,request.output,records,geometry,floor_seams,request.originals,
                                      isolated,request.request_preview_guide,request.measure_orientation,report);
+}
+
+FloorSelection select_floor_and_save(const FloorRequest &request) {
+    std::ostringstream report;
+    auto selection=select_floor(request,report);
+    std::ofstream file(request.output/"auto-floor.json");
+    file<<report.str();
+    verification::native_io::finish(file);
+    return selection;
 }
 } // namespace panorama::fisheye_cli

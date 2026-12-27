@@ -24,7 +24,7 @@ std::optional<double> factory_detail_gradient(const ColourRasterSamples &origina
     return std::midpoint(difference,alternative);
 }
 
-std::size_t constrain_factory_blend_edges(const fs::path &selected,const SeamProjectionEvidence &base,
+std::size_t constrain_factory_blend_edges(std::ostream &diagnostics,const fs::path &selected,const SeamProjectionEvidence &base,
         const SeamSamples &samples,std::size_t width,std::size_t height,bool preserve_detail=false) {
     const auto area=width*height;
     int w=0,h=0,channels=0;
@@ -199,7 +199,7 @@ std::size_t constrain_factory_blend_edges(const fs::path &selected,const SeamPro
         retained+=changed(p);
     }
     write_fractional_coverage_png(selected,restored,alpha);
-    std::cerr<<"{\"edge_projection_initial_centres\":"<<changed_initially
+    diagnostics<<"{\"edge_projection_initial_centres\":"<<changed_initially
              <<",\"edge_projection_retained_centres\":"<<retained
              <<",\"edge_projection_fixed_restored\":"<<locked_restorations
              <<",\"edge_projection_channel_edits\":"<<channel_edits<<"}\n";

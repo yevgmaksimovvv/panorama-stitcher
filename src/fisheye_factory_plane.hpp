@@ -47,7 +47,7 @@ struct FactoryPlaneExport {
     FactoryMotionAudit motion;
 };
 
-std::optional<FactoryPlaneExport> select_factory_plane(const FactoryCapture &capture,const std::filesystem::path &base,
+std::optional<FactoryPlaneExport> select_factory_plane(std::ostream &diagnostics,const FactoryCapture &capture,const std::filesystem::path &base,
     const std::filesystem::path &scratch,const std::filesystem::path &logs,const RgbImage &owners,
     const RgbImage &coverage,const SphericalComposition &composition,const FactoryBlendAudit &colour,
     const FactorySeamGeometry &geometry,bool constrain_edges);
