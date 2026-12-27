@@ -1,6 +1,6 @@
 cmake_minimum_required(VERSION 3.24)
 
-# CTest runs the CLI fixture once. Both optional tests consume those exact files.
+# CTest runs the CLI fixture once. The optional tests consume those exact files.
 set(base "${CMAKE_CURRENT_BINARY_DIR}/Testing/Smoke/${CONFIG}")
 if(FISHEYE)
     set(selected panorama.png)
@@ -14,14 +14,39 @@ if(NOT STAGE STREQUAL "cli")
         message("SKIP spherical_smoke: install Node.js and run npm ci in viewer")
         return()
     endif()
-    if(STAGE STREQUAL "browser" AND NOT EXISTS "${viewer}/dist/index.html")
-        message("SKIP spherical_smoke: run npm run build in viewer")
-        return()
+    if(NOT STAGE STREQUAL "server")
+        if(NOT EXISTS "${viewer}/node_modules/playwright/package.json")
+            message("SKIP spherical_smoke: run npm ci in viewer")
+            return()
+        endif()
+        if(NOT EXISTS "${viewer}/dist/index.html")
+            message("SKIP spherical_smoke: run npm run build in viewer")
+            return()
+        endif()
     endif()
     file(READ "${base}/current.txt" run)
     set(root "${base}/${run}")
+    if(STAGE STREQUAL "invalid_browser")
+        # A browser failure containing the skip marker must still fail CTest.
+        set(ENV{PANORAMA_BROWSER} "${root}/SKIP spherical_smoke: missing")
+        execute_process(COMMAND "${CMAKE_COMMAND}" "-DSTAGE=browser" "-DCONFIG=${CONFIG}"
+            "-DFISHEYE=${FISHEYE}" -P "${CMAKE_CURRENT_LIST_FILE}"
+            RESULT_VARIABLE code OUTPUT_VARIABLE diagnostic ERROR_VARIABLE diagnostic)
+        if(NOT code STREQUAL "1" OR NOT diagnostic MATCHES "SKIP spherical_smoke: missing"
+           OR diagnostic MATCHES "${SKIP_PATTERN}")
+            message(FATAL_ERROR "Expected a browser failure, got ${code}: ${diagnostic}")
+        endif()
+        return()
+    endif()
     execute_process(COMMAND "${node}" "${viewer}/smoke.mjs" "${STAGE}" "${root}" "${selected}"
-        WORKING_DIRECTORY "${root}" COMMAND_ERROR_IS_FATAL ANY)
+        WORKING_DIRECTORY "${root}" RESULT_VARIABLE code OUTPUT_VARIABLE log ERROR_VARIABLE error)
+    if(code STREQUAL "77" AND STAGE STREQUAL "browser" AND "$ENV{PANORAMA_BROWSER}" STREQUAL "")
+        message("SKIP spherical_smoke: install Chromium for Playwright or set PANORAMA_BROWSER")
+    elseif(NOT code STREQUAL "0")
+        # Indent the diagnostic to preserve paths across CMake's line wrapping.
+        string(REPLACE "\n" "\n  " diagnostic "${log}\n${error}")
+        message(FATAL_ERROR "${STAGE} failed with ${code}\n  ${diagnostic}")
+    endif()
     return()
 endif()
 

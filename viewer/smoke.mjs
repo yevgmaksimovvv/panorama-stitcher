@@ -13,7 +13,8 @@ if (stage === 'browser') {
     const check = fileURLToPath(new URL('./browser-check.mjs', import.meta.url));
     const run = spawnSync(process.execPath, [check, url, root, '--result', image], {stdio: 'inherit', timeout: 120000});
     if (run.error) throw run.error;
-    assert.equal(run.status, 0, 'Browser check failed');
+    if (run.status === 77 && !process.env.PANORAMA_BROWSER) process.exitCode = 77;
+    else assert.equal(run.status, 0, 'Browser check failed');
   }, undefined, 120000);
 } else {
   await checkServer();

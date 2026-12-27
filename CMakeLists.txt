@@ -1868,16 +1868,18 @@ if(BUILD_TESTING)
         list(APPEND panorama_targets panorama_view_cli_fixture)
         set(smoke_source "-DFIXTURE=$<TARGET_FILE:panorama_view_cli_fixture>")
     endif()
-    foreach(stage IN ITEMS cli server browser)
+    # CMake 3.24 scripts cannot return a custom exit code. Only match the
+    # wrapper's own first line. It captures all output from child processes.
+    set(smoke_skip "^SKIP spherical_smoke: ")
+    foreach(stage IN ITEMS cli server browser invalid_browser)
         add_test(NAME spherical_smoke.${stage} COMMAND "${CMAKE_COMMAND}"
-            "-DSTAGE=${stage}" "-DCONFIG=$<CONFIG>"
+            "-DSTAGE=${stage}" "-DCONFIG=$<CONFIG>" "-DSKIP_PATTERN=${smoke_skip}"
             "-DVIEW=$<TARGET_FILE:panorama_view>" ${smoke_source}
             -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/test_spherical_smoke.cmake")
     endforeach()
     set_tests_properties(spherical_smoke.cli PROPERTIES FIXTURES_SETUP spherical_export)
-    set_tests_properties(spherical_smoke.server spherical_smoke.browser PROPERTIES
-        FIXTURES_REQUIRED spherical_export
-        SKIP_REGULAR_EXPRESSION "SKIP spherical_smoke:")
+    set_tests_properties(spherical_smoke.server spherical_smoke.browser spherical_smoke.invalid_browser
+        PROPERTIES FIXTURES_REQUIRED spherical_export SKIP_REGULAR_EXPRESSION "${smoke_skip}")
     get_directory_property(panorama_registered_tests TESTS)
     foreach(test_name IN LISTS panorama_registered_tests)
         if(test_name MATCHES "\\.reference\\.|(^|\\.)real[_.]" AND NOT test_name MATCHES "^response_curve\\.")

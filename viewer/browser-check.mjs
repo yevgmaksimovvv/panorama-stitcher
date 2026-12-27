@@ -14,9 +14,8 @@ const browser = await chromium.launch({
   headless: true,
   args: ['--use-angle=swiftshader', '--enable-unsafe-swiftshader'],
 }).catch(error => {
-  if (result && !process.env.PANORAMA_BROWSER && error.message.includes("Executable doesn't exist")) {
-    console.log('SKIP spherical_smoke: install Chromium for Playwright or set PANORAMA_BROWSER');
-    process.exit(0);
+  if (result && !process.env.PANORAMA_BROWSER && error.message.startsWith("browserType.launch: Executable doesn't exist at ")) {
+    process.exit(77);
   }
   throw error;
 });
