@@ -3280,7 +3280,7 @@ void verify_training_profile(const fs::path &parent,const Table &sources,const T
 }
 std::size_t verify_profile_isolation(const fs::path &root,const Table &sources,const Table &rgb,
                                    const std::map<std::size_t,Axes> &poses,const Lens &lens,
-                                   std::span<char *> originals) {
+                                   std::span<char *> originals,const fisheye_cli::RigSelection &decision) {
     const auto parent=root.parent_path();
     const auto anchors=csv(parent/"original-anchors.csv",12);
     const auto subset=csv(parent/"profile-training.csv",8);
@@ -3362,9 +3362,7 @@ std::size_t verify_profile_isolation(const fs::path &root,const Table &sources,c
     if (lens.bearing_profile) {
         using namespace panorama::detail::native_fisheye;
         const auto witnesses=csv(parent/"independent.csv",6,4'000'000);
-        std::ifstream decision(parent/"selection.json");
-        std::string line;
-        require(bool(std::getline(decision,line)) && witnesses.size()==index(metadata_field(line,"independent_windows")),
+        require(witnesses.size()==index(decision.independent_windows),
                 "Bearing validation lost its original witness census");
         const auto table=linear_table();
         std::set<std::tuple<std::size_t,std::size_t,double,double>> seen;
@@ -3400,12 +3398,13 @@ std::size_t verify_profile_isolation(const fs::path &root,const Table &sources,c
                         (!before_pass || after_pass),"Bearing evidence lost a fixed source observation");
             gained+=!before_pass && after_pass;
         }
-        require(gained && gained==index(metadata_field(line,"independent_gained")),
+        require(gained && gained==index(decision.independent_gained),
                 "Bearing profile did not improve an independent source window");
     }
     return count;
 }
 OpticalRefinementReplay verify_optical_selection(const fs::path &root,const Table &after,const AnchorReplay &anchors,
+                                                 const fisheye_cli::RigSelection &decision,
                                                  std::optional<std::size_t> profile_overlaps={},bool bearing_profile=false) {
     const auto parent = root.parent_path();
     const auto before = csv(parent/"original-rgb.csv",9);
@@ -3418,15 +3417,7 @@ OpticalRefinementReplay verify_optical_selection(const fs::path &root,const Tabl
         out.gained += a[7] == "0" && b[7] == "1";
         out.lost += a[7] == "1" && b[7] == "0";
     }
-    const auto decision = parent/"selection.json";
-    require(fs::file_size(decision) < 4096,"Optical refinement record exceeded the metadata budget");
-    std::ifstream f(decision);
-    std::string line;
-    require(bool(std::getline(f,line)),"Missing optical refinement decision");
-    std::smatch fields;
-    const std::regex selection(R"re("selected_for_aperture_and_plane_diagnostics":(true|false))re");
-    require(std::regex_search(line,fields,selection),"Optical refinement selection is malformed");
-    out.selected = fields[1] == "true";
+    out.selected = decision.selected;
     const auto required_common=bearing_profile ? anchors.previously_measurable : anchors.checked;
     bool nonregression = !out.lost && !anchors.lost && anchors.common == required_common &&
                                anchors.before_p95 >= 0 && anchors.after_p95 <= anchors.before_p95 &&
@@ -3437,7 +3428,7 @@ OpticalRefinementReplay verify_optical_selection(const fs::path &root,const Tabl
         nonregression &= required_common>=GeometryConfig{}.minimum_inliers;
     if (profile_overlaps) {
         if (!bearing_profile)
-            require(*profile_overlaps==index(metadata_field(line,"overlapping_rgb_windows")),
+            require(*profile_overlaps==index(decision.overlapping_rgb_windows),
                     "Profile holdout overlap count did not replay");
         nonregression &= !*profile_overlaps && anchors.checked>=GeometryConfig{}.minimum_inliers;
     }
@@ -5676,10 +5667,12 @@ int panorama::fisheye_cli::verify(int argc,char **argv,Verification *result,bool
     }
     const bool refined_lens = lens.fitted_shift || lens.fitted_shape || lens.profile || lens.view_centres;
     require(!refined_lens || anchors.has_value(),"Refined optics have no frozen native evidence");
+    const auto decision = refined_lens
+        ? std::optional(fisheye_cli::read_rig_selection(root.parent_path()/"selection.json")) : std::nullopt;
     const auto profile_overlaps=lens.profile ? std::optional(verify_profile_isolation(
-        root,sources,rgb,located,lens,std::span(argv+first_photo,sources.size())))
+        root,sources,rgb,located,lens,std::span(argv+first_photo,sources.size()),*decision))
                                              : std::nullopt;
-    const auto optics = refined_lens ? std::optional(verify_optical_selection(root,rgb,*anchors,profile_overlaps,lens.bearing_profile))
+    const auto optics = refined_lens ? std::optional(verify_optical_selection(root,rgb,*anchors,*decision,profile_overlaps,lens.bearing_profile))
                                      : std::nullopt;
     const auto supplemental = fs::exists(root.parent_path()/"supplemental-anchors.csv")
         ? std::optional(verify_supplemental(root,sources,claims,rgb,located,lens)) : std::nullopt;

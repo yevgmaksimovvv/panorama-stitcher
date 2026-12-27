@@ -2133,7 +2133,7 @@ struct FisheyeReviewOptions {
     bool full_bearing_review=false;
     DualCentreReview dual_optical_centres=DualCentreReview::none;
 };
-void run_fisheye_review(const fs::path &out,std::span<const BoundPhoto> input,std::span<const RgbImage> work,
+fs::path run_fisheye_review(const fs::path &out,std::span<const BoundPhoto> input,std::span<const RgbImage> work,
                         std::span<const SeriesFitMatch> claims,std::span<const SeriesFitMatch> extra,
                         FisheyeReviewOptions options,const FisheyeRotationReview *frozen_fit=nullptr);
 
@@ -2286,7 +2286,7 @@ std::vector<std::size_t> capture_render_sources(const fs::path &out,std::span<co
     return chosen;
 }
 
-void render_capture_working_set(const fs::path &out,std::span<const BoundPhoto> input,
+fs::path render_capture_working_set(const fs::path &out,std::span<const BoundPhoto> input,
         std::span<const RgbImage> work,std::span<const SeriesFitMatch> claims,const FisheyeRotationReview &fit,
         FisheyeReviewOptions options) {
     fs::create_directories(out);
@@ -2334,7 +2334,7 @@ void render_capture_working_set(const fs::path &out,std::span<const BoundPhoto> 
         compact.claims.push_back(fit.claims[i]);
     }
     options.refine_centre=options.refine_shape=options.refine_profile=options.isolate_view=false;
-    run_fisheye_review(out,selected,selected_work,selected_claims,{},options,&compact);
+    return run_fisheye_review(out,selected,selected_work,selected_claims,{},options,&compact);
 }
 
 std::optional<std::size_t> review_view_consistency(const fs::path &out,
@@ -2376,7 +2376,7 @@ std::optional<std::size_t> review_view_consistency(const fs::path &out,
 
 int panorama::fisheye_cli::review(int argc,char **argv,bool require_distinct_originals,
                                    FisheyeMatchProvider match_provider,
-                                   std::span<const BracketAperturePair> aperture_pairs) try {
+                                   std::span<const BracketAperturePair> aperture_pairs,fs::path *chosen_rig) try {
     bool remeasure = false, attach_planes = false, measure_apertures = false, compose_seams = false;
     bool refine_centre = false;
     bool floor_gap = false;
@@ -2565,12 +2565,14 @@ int panorama::fisheye_cli::review(int argc,char **argv,bool require_distinct_ori
                 std::cout<<"Descriptor pairs "<<++done<<'/'<<total<<std::endl;
             }
     }
-    run_fisheye_review(out,input,work,claims,extra,
+    const auto rig = run_fisheye_review(out,input,work,claims,extra,
                        {remeasure,attach_planes,measure_apertures,compose_seams,
                         refine_centre,floor_gap,radial_colour,isolate_view,refine_shape,rim_cells,refine_profile,
                         sphere_width,relative_aperture,rectilinear,search_relative_rim,std::move(device_aperture),
                         rectangular_insets,aperture_pairs,rotation_bundle,rectangular_regions,bearing_profile,full_bearing_review,
                         dual_optical_centres});
+    if (chosen_rig)
+        *chosen_rig = rig;
     return 0;
 } catch (const std::exception &e) {
     std::cerr << "panorama_fisheye_review: " << e.what() << '\n';
@@ -2596,7 +2598,7 @@ void write_insufficient_overlap(const fs::path &out,const FisheyeRotationReview 
     }
     finish(ledger);
 }
-void run_fisheye_review(const fs::path &out,std::span<const BoundPhoto> input,std::span<const RgbImage> work,
+fs::path run_fisheye_review(const fs::path &out,std::span<const BoundPhoto> input,std::span<const RgbImage> work,
                         std::span<const SeriesFitMatch> claims,std::span<const SeriesFitMatch> extra,
                         FisheyeReviewOptions options,const FisheyeRotationReview *frozen_fit) {
     const auto &[remeasure,attach_planes,measure_apertures,compose_seams,
@@ -2609,10 +2611,8 @@ void run_fisheye_review(const fs::path &out,std::span<const BoundPhoto> input,st
     const auto fit = frozen_fit ? *frozen_fit : review_fisheye_rotations(frames,claims,rectilinear,rotation_bundle);
     if (!frozen_fit && (!fit.training_graph_connected || !fit.heldout_graph_connected))
         write_insufficient_overlap(out,fit);
-    if (!frozen_fit && input.size()>preferred_spherical_sources) {
-        render_capture_working_set(out,input,work,claims,fit,options);
-        return;
-    }
+    if (!frozen_fit && input.size()>preferred_spherical_sources)
+        return render_capture_working_set(out,input,work,claims,fit,options);
     const FisheyeOriginalRig baseline{fit.projection,fit.focal_per_short_side,0,fit.optical_to_reference};
     const auto sensors = original_sensors(input,baseline);
     fs::create_directories(out);
@@ -2788,12 +2788,12 @@ void run_fisheye_review(const fs::path &out,std::span<const BoundPhoto> input,st
         review_supplemental_anchors(out,input,fit,claims,observed,final,extra,table);
     std::cout << "Fisheye diagnostics in " << out << std::endl;
     if (!isolate_view)
-        return;
+        return chosen.ledger;
     // Use the training-only rig. A centre adjustment may have been chosen
     // using held-out criteria, so it cannot be used to identify an outlier.
     const auto removed = review_view_consistency(out/"view-consistency",input,final.rig,fit,observed);
     if (!removed)
-        return;
+        return chosen.ledger;
     std::cout << "Recomputing a separate candidate without inconsistent sensor F" << *removed << std::endl;
     std::vector<BoundPhoto> retained_input;
     std::vector<RgbImage> retained_work;
@@ -2818,6 +2818,6 @@ void run_fisheye_review(const fs::path &out,std::span<const BoundPhoto> input,st
     };
     options.isolate_view = false;
     options.full_bearing_review = false;
-    run_fisheye_review(out/"retained",retained_input,retained_work,retain(claims),retain(extra),options);
+    return run_fisheye_review(out/"retained",retained_input,retained_work,retain(claims),retain(extra),options);
 }
 } // namespace
