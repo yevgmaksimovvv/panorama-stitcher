@@ -2,6 +2,7 @@
 #include "panorama/matching.hpp"
 #include "reference_matching.hpp"
 #include "step04_cli.hpp"
+#include "step_cli_numbers.hpp"
 #include <cmath>
 #include <iostream>
 #include <limits>
@@ -189,6 +190,18 @@ void diagnostics_test() {
     rejects([&] { (void)correspondence_image(a, b, std::array{CorrespondenceLine{9, 3, 3, 3}}); });
 }
 void cli_test() {
+    constexpr auto matching_error = "Matching requires ratio in (0,1), maximum L2 distance in (0,2]";
+    constexpr auto patch_error = "Invalid patch radius, smoothing sigma or contrast floor";
+    step_cli_test::check_numbers(panorama::run_step04,
+                                 {"panorama_step04", "input/left.png", "input/right.png", "input"},
+                                 "Invalid numeric option",
+                                 "Output must not be either source image directory",
+                                 {{"--ratio", "1e-8", ".9999999999999999", matching_error},
+                                  {"--max-distance", "1e-8", "2", matching_error},
+                                  {"--max-points", "1", "2000"},
+                                  {"--patch-radius", "2", "64"},
+                                  {"--patch-sigma", "0", "8", patch_error},
+                                  {"--min-contrast", "1e-8", ".5", patch_error}});
     auto call = [](std::vector<std::string_view> argv) {
         std::ostringstream out, err;
         return run_step04(argv, out, err);

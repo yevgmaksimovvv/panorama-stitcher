@@ -1,10 +1,10 @@
 #include "step03_cli.hpp"
+#include "step_cli_option.hpp"
 #include "panorama/codecs.hpp"
 #include "panorama/harris.hpp"
 
 #include <algorithm>
 #include <array>
-#include <charconv>
 #include <cmath>
 #include <filesystem>
 #include <fstream>
@@ -14,13 +14,6 @@
 #include <stdexcept>
 
 namespace {
-template <class T> T number(std::string_view value) {
-    T result{};
-    const auto [end, error] = std::from_chars(value.data(), value.data() + value.size(), result);
-    if (error != std::errc{} || end != value.data() + value.size())
-        throw std::invalid_argument("Invalid numeric argument");
-    return result;
-}
 void marker(panorama::RgbImage &image, std::size_t x, std::size_t y, std::array<std::uint8_t, 3> colour) {
     for (int dy = -5; dy <= 5; ++dy)
         for (int dx = -5; dx <= 5; ++dx) {
@@ -69,25 +62,23 @@ int panorama::run_step03(std::span<const std::string_view> argv, std::ostream &o
         NmsConfig nc;
         for (std::size_t i = 3; i < argv.size(); ++i) {
             const auto option = argv[i];
-            if (i + 1 >= argv.size())
-                throw std::invalid_argument("Missing option value");
-            const auto value = argv[++i];
+            const step_cli::OptionValue argument{option, argv.subspan(++i), "Invalid numeric argument"};
             if (option == "--relative-threshold")
-                nc.relative_threshold = number<double>(value);
+                nc.relative_threshold = argument.number<double>();
             else if (option == "--absolute-threshold")
-                nc.absolute_threshold = number<double>(value);
+                nc.absolute_threshold = argument.number<double>();
             else if (option == "--nms-radius")
-                nc.radius = number<std::size_t>(value);
+                nc.radius = argument.number<std::size_t>();
             else if (option == "--max-points")
-                nc.maximum_points = number<std::size_t>(value);
+                nc.maximum_points = argument.number<std::size_t>();
             else if (option == "--pre-sigma")
-                hc.pre_sigma = number<double>(value);
+                hc.pre_sigma = argument.number<double>();
             else if (option == "--tensor-sigma")
-                hc.tensor_sigma = number<double>(value);
+                hc.tensor_sigma = argument.number<double>();
             else if (option == "--k")
-                hc.k = number<double>(value);
+                hc.k = argument.number<double>();
             else
-                throw std::invalid_argument("Unknown option");
+                throw argument.unknown("Unknown option");
         }
         nc.border = harris_support_border(hc);
         validate_nms_config(nc);

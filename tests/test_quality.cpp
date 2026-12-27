@@ -2,6 +2,7 @@
 #include "panorama/quality.hpp"
 #include "reference_quality.hpp"
 #include "step02_cli.hpp"
+#include "step_cli_numbers.hpp"
 
 #include <algorithm>
 #include <cmath>
@@ -134,6 +135,13 @@ void oracle_test() {
         }
 }
 void cli_test() {
+    constexpr auto contrast_error = "Invalid quality window, thresholds or numerical regularizer";
+    step_cli_test::check_numbers(panorama::run_step02,
+                                 {"panorama_step02", "input/photo.png", "input"},
+                                 "Invalid numeric argument",
+                                 "Output must not be the source image directory",
+                                 {{"--radius", "1", "64"},
+                                  {"--contrast-floor", "1e-8", ".5", contrast_error}});
     auto call = [](std::vector<std::string_view> args) {
         std::ostringstream out, err;
         return panorama::run_step02(args, out, err);

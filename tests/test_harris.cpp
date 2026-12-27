@@ -1,6 +1,7 @@
 #include "panorama/harris.hpp"
 #include "reference_harris.hpp"
 #include "step03_cli.hpp"
+#include "step_cli_numbers.hpp"
 
 #include <algorithm>
 #include <array>
@@ -221,6 +222,19 @@ void invalid_test() {
     rejects([&] { (void)suppress_nonmaxima(bad); });
 }
 void cli_test() {
+    constexpr auto nms_error = "Invalid NMS radius, border, threshold or point limit";
+    constexpr auto harris_error = "Harris requires pre_sigma=0 or [0.25,8], tensor_sigma in [0.25,8], k in (0,0.25)";
+    step_cli_test::check_numbers(panorama::run_step03,
+                                 {"panorama_step03", "input/photo.png", "input"},
+                                 "Invalid numeric argument",
+                                 "Output must not be the source image directory",
+                                 {{"--relative-threshold", "0", "1", nms_error},
+                                  {"--absolute-threshold", "-0", "1e+20", nms_error},
+                                  {"--nms-radius", "1", "64"},
+                                  {"--max-points", "1", "100000"},
+                                  {"--pre-sigma", "0", "8", harris_error},
+                                  {"--tensor-sigma", ".25", "8", harris_error},
+                                  {"--k", "1e-8", ".24999999999999997", harris_error}});
     auto call = [](std::vector<std::string_view> args) {
         std::ostringstream out, err;
         return run_step03(args, out, err);
