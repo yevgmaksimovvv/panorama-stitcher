@@ -1,4 +1,5 @@
 #include "panorama/series_graph.hpp"
+#include "panorama/detail/adaptive_feature_cache.hpp"
 #include "panorama/series_refinement.hpp"
 #include <algorithm>
 #include <cmath>
@@ -485,9 +486,10 @@ align_series_geometry(std::span<const RgbImage> images, const SeriesGraphConfig 
     const auto total = images.size() * (images.size() - 1) / 2;
     out.pairs.reserve(total);
     out.edges.reserve(total);
+    detail::AdaptiveFeatureCache features;
     for (std::size_t a = 0; a < images.size(); ++a)
         for (std::size_t b = a + 1; b < images.size(); ++b) {
-            auto pair = align_pair_adaptive(images[a], images[b], pair_config);
+            auto pair = features.align(images[a], images[b], pair_config);
             const auto &selected = pair.attempts.at(pair.selected_attempt);
             const auto &stage = selected.alignment.stages.at(selected.alignment.final_stage);
             SeriesEdge edge;

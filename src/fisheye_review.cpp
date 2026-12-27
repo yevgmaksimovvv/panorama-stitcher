@@ -1,4 +1,5 @@
 #include "fisheye_commands.hpp"
+#include "panorama/detail/adaptive_feature_cache.hpp"
 #include "panorama/quality.hpp"
 #include "panorama/codecs.hpp"
 #include "panorama/detail/match_groups.hpp"
@@ -2555,11 +2556,12 @@ int panorama::fisheye_cli::review(int argc,char **argv,bool require_distinct_ori
         std::cout<<"OpenCV SIFT on prepared fisheye images: "<<claims.size()<<" proposals"<<std::endl;
     } else {
         const auto config=default_series_pair_config();
+        detail::AdaptiveFeatureCache features;
         const auto total=work.size()*(work.size()-1)/2;
         std::size_t done=0;
         for (std::size_t a=0;a<work.size();++a)
             for (std::size_t b=a+1;b<work.size();++b) {
-                const auto pair=align_pair_adaptive(work[a],work[b],config);
+                const auto pair=features.align(work[a],work[b],config);
                 for (const auto &p:pair.audit_points)
                     claims.push_back({a,b,p.points,1});
                 std::cout<<"Descriptor pairs "<<++done<<'/'<<total<<std::endl;

@@ -1,4 +1,5 @@
 #include "panorama/series_graph.hpp"
+#include "panorama/detail/adaptive_feature_cache.hpp"
 #include "panorama/series_validation.hpp"
 #include <algorithm>
 #include <cmath>
@@ -203,7 +204,83 @@ void invalid() {
     c.relaxation_iterations = 31;
     rejects([&] { (void)build_series_graph(frames(3), edges, c); });
 }
+void same_pair(const AdaptivePairAlignment &expected, const AdaptivePairAlignment &actual) {
+    require(expected.status == actual.status && expected.selected_attempt == actual.selected_attempt &&
+                expected.stop_reason == actual.stop_reason && expected.rejection_reasons == actual.rejection_reasons &&
+                expected.warnings == actual.warnings && expected.attempts.size() == actual.attempts.size(),
+            "Feature reuse changed adaptive selection");
+    const auto descriptor = [](const OrientedPatch &a, const OrientedPatch &b) {
+        return a.group == b.group && a.detection == b.detection && a.x == b.x && a.y == b.y && a.scale == b.scale &&
+               a.angle == b.angle && a.patch.mean == b.patch.mean && a.patch.stddev == b.patch.stddev &&
+               a.patch.values == b.patch.values && a.gradient.values == b.gradient.values;
+    };
+    const auto proposal = [](const OrientedProposal &a, const OrientedProposal &b) {
+        return a.query_group == b.query_group && a.train_group == b.train_group &&
+               a.left_descriptor == b.left_descriptor && a.right_descriptor == b.right_descriptor &&
+               a.distance == b.distance && a.second_distance == b.second_distance && a.ratio == b.ratio &&
+               a.decision == b.decision;
+    };
+    for (std::size_t i = 0; i < expected.attempts.size(); ++i) {
+        const auto &a = expected.attempts[i].alignment, &b = actual.attempts[i].alignment;
+        require(std::ranges::equal(a.left.descriptors, b.left.descriptors, descriptor) &&
+                    std::ranges::equal(a.right.descriptors, b.right.descriptors, descriptor) &&
+                    std::ranges::equal(a.descriptor_matches.proposals, b.descriptor_matches.proposals, proposal) &&
+                    std::ranges::equal(a.descriptor_matches.matches, b.descriptor_matches.matches, proposal) &&
+                    a.rejection_reasons == b.rejection_reasons && a.final_stage == b.final_stage &&
+                    expected.attempts[i].decision == actual.attempts[i].decision,
+                "Feature reuse changed descriptors, matches or decisions");
+    }
+}
+void feature_reuse() {
+    RgbImage a{96, 72, std::vector<std::uint8_t>(96 * 72 * 3)}, b = a;
+    std::uint32_t seed = 7;
+    for (auto *frame : {&a, &b})
+        for (auto &byte : frame->pixels) {
+            seed = 1664525u * seed + 1013904223u;
+            byte = seed >> 24;
+        }
+    auto config = default_series_pair_config();
+    const auto direct = align_pair_adaptive(a, b, config);
+    require(direct.attempts.size() == 3 && !direct.attempts.front().alignment.left.descriptors.empty(),
+            "Need a textured pair with a richer retry");
+    detail::AdaptiveFeatureCache cache;
+    same_pair(direct, cache.align(a, b, config));
+    const auto bytes = cache.retained_bytes();
+    same_pair(align_pair_adaptive(b, a, config), cache.align(b, a, config));
+    require(cache.size() == 4 && bytes && cache.retained_bytes() == bytes, "Retry profiles were not reused");
+    detail::AdaptiveFeatureCache limited(bytes - 1);
+    same_pair(direct, limited.align(a, b, config));
+    same_pair(direct, limited.align(a, b, config));
+    require(limited.size() == 3 && limited.retained_bytes() < bytes, "Cache exceeded its storage budget");
+
+    auto two = config;
+    two.maximum_attempts = 2;
+    two.base.features = direct.attempts.back().config.features;
+    same_pair(align_pair_adaptive(a, b, two), cache.align(a, b, two));
+    require(cache.size() == 6, "Base pass reused the retry profile despite a different role");
+    config.maximum_attempts = 1;
+    config.base.features.minimum_stddev *= 2;
+    same_pair(align_pair_adaptive(a, b, config), cache.align(a, b, config));
+    require(cache.size() == 8, "Contrast change reused stale features or computed a retry");
+    config.base.features.descriptor = OrientedDescriptor::intensity_patch;
+    same_pair(align_pair_adaptive(a, b, config), cache.align(a, b, config));
+    require(cache.size() == 10, "Descriptor kind was ignored");
+    std::fill(a.pixels.begin(), a.pixels.end(), 127);
+    same_pair(align_pair_adaptive(a, b, config), cache.align(a, b, config));
+    require(cache.size() == 11, "Frame replacement reused stale features");
+
+    std::vector<RgbImage> frames(5, a);
+    frames[0] = b;
+    const auto first = align_series_geometry(frames, {}, config);
+    std::swap(frames.front(), frames.back());
+    const auto second = align_series_geometry(frames, {}, config);
+    require(first.pairs.size() == 10 && second.pairs.size() == 10 &&
+                !first.pairs.front().attempts.front().alignment.left.descriptors.empty() &&
+                second.pairs.front().attempts.front().alignment.left.descriptors.empty(),
+            "Series shared features after the frame order changed");
+}
 void images() {
+    feature_reuse();
     RgbImage texture{128, 96, std::vector<std::uint8_t>(128 * 96 * 3)};
     for (std::size_t y = 0; y < 96; ++y)
         for (std::size_t x = 0; x < 128; ++x) {
