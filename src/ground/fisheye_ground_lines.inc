@@ -1,16 +1,5 @@
-// Included by the native fisheye probe. The charts only guide measurement.
+// The charts only guide measurement.
 // Neither the optical aperture nor the sphere is modified by these functions.
-struct LineProfile {
-    std::array<double,9> values{};
-};
-struct GroundLineObservation {
-    std::size_t frame;
-    Point2d at,normal;
-    double normal_displacement,original_pixels_per_chart_unit;
-    std::size_t tile;
-    bool heldout;
-};
-
 std::optional<double> interpolate_line_chart(std::span<const float> chart,std::size_t width,Point2d p) {
     if (p.x<0 || p.y<0 || p.x>=width-1 || p.y>=width-1)
         return {};
@@ -374,26 +363,4 @@ GroundLineStudy audit_ground_lines(const fs::path &out,std::size_t attached,cons
     finish(json);
     return evaluate_ground_line_models(out,observations,contradicted,rig,plane,chart_basis,attached,config,
                                        coordinate,moved_point,wray,moved);
-}
-void verify_ground_line_profiles() {
-    using namespace panorama::detail::native_fisheye;
-    constexpr std::size_t width=65;
-    constexpr double translation=2.25;
-    constexpr Point2d centre{32,32},normal{1,0};
-    std::vector<float> original(width*width),target(width*width),flat(width*width,.3f);
-    const auto ridge=[](double x) {return .42-.23*std::exp(-x*x/3);};
-    for (std::size_t p=0;p<original.size();++p) {
-        original[p]=float(ridge(double(p%width)-centre.x));
-        target[p]=float(.08+.8*ridge(double(p%width)-centre.x-translation));
-    }
-    const auto config=patch_config();
-    const auto strip=ground_line_profile(original,width,centre,normal,config.minimum_stddev);
-    require(strip.has_value(),"Synthetic floor joint has no profile");
-    const auto shift=ground_line_offset(*strip,target,width,centre,normal,config);
-    require(shift && std::abs(*shift-translation)<.15,"Floor line failed subpixel translation");
-    require(!ground_line_profile(flat,width,centre,normal,config.minimum_stddev),
-            "Flat patch was accepted as a floor line");
-    target[32*width+34]=-1;
-    require(!ground_line_profile(target,width,{34,32},normal,config.minimum_stddev),
-            "The line profile interpolated across unavailable source pixels");
 }

@@ -1,12 +1,5 @@
-constexpr int floor_correlation_radius=2*gap_patch_radius;
 constexpr int floor_correlation_search=3*gap_search_radius;
 constexpr int floor_correlation_side=2*floor_correlation_search+1;
-
-struct MaskedFloorOffset {
-    Point2d shift;
-    double coefficient;
-    int common_samples;
-};
 
 std::optional<MaskedFloorOffset> correlate_masked_floor(
     std::span<const float> source,std::span<const float> target,Point2d centre,
