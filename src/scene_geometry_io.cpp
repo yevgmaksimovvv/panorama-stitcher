@@ -304,6 +304,24 @@ void write_scene_geometry_review(const std::filesystem::path &output, std::span<
     for (std::size_t f = 0; f < images.size(); ++f)
         if (base.frames[f].width != images[f].width || base.frames[f].height != images[f].height)
             throw std::invalid_argument("Scene review RGB/frame context differs");
+    const bool has_mesh = r.local_refinement && r.local_refinement->mesh_proposal_available;
+    if (r.global_native.has_value() != r.local_adopted || (r.local_adopted && !has_mesh) ||
+        r.local_native.has_value() != (has_mesh && !r.local_adopted) ||
+        r.local_guard.has_value() != has_mesh || (!has_mesh && r.local_supplemental) ||
+        r.local_features.has_value() != r.local_refinement.has_value() ||
+        r.local_evidence_fingerprint.has_value() != r.local_refinement.has_value())
+        throw std::invalid_argument("Local source evidence is incomplete or duplicated");
+    if (r.projective && !r.image_supported && !r.local_refinement &&
+        detail::local_fitting_in_budget(base.matches.size(), r.motion_proposals))
+        throw std::invalid_argument("Missing local source review after global refusal");
+    if (r.local_refinement) {
+        const auto policy = rotation_camera_native_config();
+        if (!r.projective || r.native.configuration != policy ||
+            (r.global_native && r.global_native->configuration != policy) ||
+            (r.local_native && r.local_native->configuration != policy) ||
+            detail::local_evidence_fingerprint(r) != *r.local_evidence_fingerprint)
+            throw std::invalid_argument("Local scene measurements changed after review");
+    }
     std::optional<NativeWindowMeanSupplement> supplemental, local_supplemental;
     if (r.supplemental && !r.projective)
         throw std::invalid_argument("Supplemental image evidence lacks its projective model");
@@ -312,6 +330,7 @@ void write_scene_geometry_review(const std::filesystem::path &output, std::span<
         if (!s.selected || unsigned(*s.selected) < 2 || r.rotation ||
             r.projective->proposed.size() != images.size() || r.projective->initial.size() != images.size() ||
             !same_pool(r.projective->matches, base.matches) || r.projective->reference != base.reference ||
+            global_native.source_projective_lenses.size() != images.size() ||
             !native_projective_lens_snapshot_matches(global_native) ||
             global_native.original_fingerprints.size() != images.size() ||
             global_native.original_poses.size() != images.size())
@@ -366,7 +385,7 @@ void write_scene_geometry_review(const std::filesystem::path &output, std::span<
     }
     NativeRefinementGuard replayed_guard;
     if(r.local_refinement) {
-        if(!r.projective||!r.local_features||!same_pool(r.local_features->original_coarse,base.matches))
+        if(!same_pool(r.local_features->original_coarse,base.matches))
             throw std::invalid_argument("Local refinement original fitting context changed");
         const auto &global_native=r.global_native?*r.global_native:r.native;
         const auto features=collect_projective_local_features(images,r.projective->proposed,base.matches,
@@ -416,14 +435,13 @@ void write_scene_geometry_review(const std::filesystem::path &output, std::span<
                 local_supplemental ? &*local_supplemental : nullptr, &replayed_guard);
             if (r.local_adopted != adopt)
                 throw std::invalid_argument("Local source adoption decision changed");
-            if (!r.local_guard || !same_guard(*r.local_guard, replayed_guard))
+            if (!same_guard(*r.local_guard, replayed_guard))
                 throw std::invalid_argument("Local refinement guard changed after review");
             for(std::size_t f=0;f<local.meshes.size();++f)
                 if(!same_source_mesh(proposal->source_meshes[f],local.meshes[f]))
                     throw std::invalid_argument("Local RGB audit belongs to a different source mesh");
-        }else if(proposal||r.local_adopted||r.local_supplemental||r.local_guard)throw std::invalid_argument("Unavailable local mesh was selected");
-    }else if(r.local_features||r.local_native||r.global_native||r.local_adopted||r.local_supplemental||r.local_guard)
-        throw std::invalid_argument("Local source evidence is incomplete");
+        }
+    }
     write_scene_geometry_selection(output / "selection", s);
     if (r.rotation)
         write_rotation_camera_review(output / "rotation", images, *r.rotation);

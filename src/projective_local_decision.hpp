@@ -1,7 +1,13 @@
 #pragma once
 #include "panorama/native_refinement_guard.hpp"
 
-namespace panorama::detail {
+namespace panorama {
+struct SceneGeometryReview;
+struct PlanarMotionPairDiscovery;
+namespace detail {
+bool local_fitting_in_budget(std::size_t coarse, std::span<const PlanarMotionPairDiscovery> motions);
+std::uint64_t local_evidence_fingerprint(const SceneGeometryReview &review);
+
 // Scene review and export each request fresh evidence, even for an unsupported
 // proposal. The boolean-only selector may decline before measuring it.
 bool decide_projective_local_mesh(const NativeImageGeometryAudit &baseline,
@@ -9,4 +15,5 @@ bool decide_projective_local_mesh(const NativeImageGeometryAudit &baseline,
                                   const NativeWindowMeanSupplement *baseline_supplement,
                                   const NativeWindowMeanSupplement *proposal_supplement,
                                   NativeRefinementGuard *evidence);
-} // namespace panorama::detail
+} // namespace detail
+} // namespace panorama

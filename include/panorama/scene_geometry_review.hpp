@@ -19,6 +19,9 @@ struct SceneGeometryReview {
     std::optional<NativeRefinementGuard> local_guard;
     std::optional<NativeWindowMeanSupplement> supplemental, local_supplemental;
     bool local_adopted = false;
+    // In-memory binding for a local fitting attempt. The writer also replays
+    // the model, supplemental searches and selection guard independently.
+    std::optional<std::uint64_t> local_evidence_fingerprint = {};
 };
 // General scene model choice precedes the single RGB audit. Projective maps
 // can be supported without declaring calibrated rotation/spherical geometry.

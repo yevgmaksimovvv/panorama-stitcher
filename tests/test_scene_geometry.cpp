@@ -1,5 +1,6 @@
 #include "panorama/scene_geometry_io.hpp"
 #include "reference_projective_lens.hpp"
+#include <algorithm>
 #include <chrono>
 #include <iostream>
 #include <random>
@@ -110,8 +111,9 @@ void local_mesh_writer() {
         for (double x : grid)
             matches.push_back({0, 1, {{x, y}, {x - 2, y}}, 1});
     const auto review = review_scene_geometry(images, seeds, poses, pairs, matches, 0);
-    require(review.local_adopted && review.global_native && review.local_guard &&
-                !review.local_guard->points.empty() && !review.native.observations.empty(),
+    require(review.local_adopted && review.global_native && review.local_guard && review.local_evidence_fingerprint &&
+                !review.local_guard->points.empty() && review.local_features && !review.local_features->attempts.empty() &&
+                review.supplemental && !review.native.pairs.empty(),
             "Missing selected local mesh or frozen observations");
     const auto path = std::filesystem::temp_directory_path() /
         ("scene-local-" + std::to_string(std::chrono::steady_clock::now().time_since_epoch().count()));
@@ -129,6 +131,49 @@ void local_mesh_writer() {
     stale = review;
     ++stale.local_guard->points.front().observation;
     require(rejects(stale), "Local export accepted a changed frozen point with unchanged summary");
+    const auto match = std::ranges::find_if(review.native.observations, &NativeGeometryObservation::match_valid);
+    require(match != review.native.observations.end(), "Missing measured local target");
+    const auto row = match - review.native.observations.begin();
+    stale = review;
+    stale.native.observations[row].matched.x += .125;
+    require(rejects(stale), "Changed local target reached observation export");
+    stale = review;
+    stale.native.observations[row].symmetric_drift += 2.5;
+    require(rejects(stale), "Changed local drift reached diagnostic preview");
+    stale = review;
+    stale.native.original_poses.back()[2] += .01;
+    require(rejects(stale), "Local pose mismatch left a partial export");
+    stale = review;
+    ++stale.global_native->observations.front().cell;
+    require(rejects(stale), "Changed global observation reached local export");
+    stale = review;
+    ++stale.native.pairs.front().matched;
+    require(rejects(stale), "Changed local pair summary reached export");
+    stale = review;
+    stale.local_evidence_fingerprint.reset();
+    require(rejects(stale), "Accepted local mesh without measurement binding");
+    stale = review;
+    stale.local_native = review.native;
+    require(rejects(stale), "Accepted duplicate local mesh audit");
+    stale = review;
+    stale.native = *review.global_native;
+    stale.global_native.reset();
+    stale.local_guard.reset();
+    stale.local_features.reset();
+    stale.local_refinement.reset();
+    stale.local_evidence_fingerprint.reset();
+    stale.local_adopted = stale.image_supported = false;
+    stale.status = "refused_planar_and_local_native_rgb";
+    require(rejects(stale), "Removing all evidence hid an in-budget local review");
+    stale = review;
+    stale.status = "refused_planar_and_local_native_rgb";
+    require(rejects(stale), "Changed local review status reached export");
+    stale = review;
+    ++stale.local_features->attempts.front().row;
+    require(rejects(stale), "Changed local fitting attempt reached export");
+    stale = review;
+    stale.supplemental->attempts.emplace_back();
+    require(rejects(stale), "Added supplemental attempt reached export");
     write_scene_geometry_review(path, images, review);
     require(std::filesystem::exists(path / "local-refinement/decision.json"), "Missing local mesh decision");
     std::filesystem::remove_all(path);
