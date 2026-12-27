@@ -1,0 +1,9 @@
+add_executable(panorama_prepare_images src/prepare_images.cpp)
+target_link_libraries(panorama_prepare_images PRIVATE panorama_codecs)
+
+add_executable(panorama_view src/spherical_view_cli.cpp)
+target_link_libraries(panorama_view PRIVATE panorama_codecs)
+target_include_directories(panorama_view SYSTEM PRIVATE third_party/stb)
+
+add_executable(panorama_analyze_regions src/analyze_regions.cpp)
+target_link_libraries(panorama_analyze_regions PRIVATE panorama_codecs)

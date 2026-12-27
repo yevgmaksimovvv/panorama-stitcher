@@ -1,0 +1,140 @@
+# Keep individual --target commands available with BUILD_TESTING, even
+# when the default build skips these tools.
+if(PANORAMA_BUILD_EXPERIMENTS)
+    add_custom_target(panorama_experiments ALL)
+else()
+    add_custom_target(panorama_experiments)
+endif()
+
+function(panorama_experiment name source)
+    add_executable(${name} EXCLUDE_FROM_ALL ${source})
+    if(ARGN)
+        target_link_libraries(${name} PRIVATE ${ARGN})
+    endif()
+    add_dependencies(panorama_experiments ${name})
+endfunction()
+
+# Cameras and scene geometry
+panorama_experiment(panorama_probe_planar_motions tests/probe_planar_motions.cpp
+    panorama_codecs panorama_sha256)
+panorama_experiment(panorama_verify_planar_motions tests/verify_planar_motions.cpp panorama_codecs)
+panorama_experiment(panorama_verify_rotation_closure_partition tests/verify_rotation_closure_partition.cpp
+    panorama_core)
+panorama_experiment(panorama_verify_rotation_sensor_refinement tests/verify_rotation_sensor_refinement.cpp
+    panorama_core)
+panorama_experiment(panorama_probe_rotation_translation tests/probe_rotation_translation.cpp panorama_codecs)
+panorama_experiment(panorama_probe_scene_tracks tests/probe_scene_tracks.cpp panorama_codecs)
+panorama_experiment(panorama_probe_scene_depth_surface tests/probe_scene_depth_surface.cpp panorama_codecs)
+panorama_experiment(panorama_verify_depth_growth tests/verify_depth_growth.cpp panorama_core)
+panorama_experiment(panorama_verify_native_attribution tests/verify_native_attribution.cpp panorama_codecs)
+panorama_experiment(panorama_verify_spherical_depth tests/verify_spherical_depth.cpp panorama_codecs)
+target_include_directories(panorama_verify_spherical_depth SYSTEM PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/third_party/stb")
+panorama_experiment(panorama_verify_spherical_composition tests/verify_spherical_composition.cpp
+    panorama_codecs)
+target_include_directories(panorama_verify_spherical_composition SYSTEM PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/third_party/stb")
+panorama_experiment(panorama_probe_projective_lens tests/probe_projective_lens.cpp panorama_native_render_io)
+panorama_experiment(panorama_probe_projective_local tests/probe_projective_local_refinement.cpp
+    panorama_native_render_io panorama_sha256)
+panorama_experiment(panorama_verify_projective_local_geometry tests/verify_projective_local_geometry.cpp
+    panorama_core)
+panorama_experiment(panorama_probe_scene_geometry tests/probe_scene_geometry.cpp panorama_native_render_io)
+panorama_experiment(panorama_probe_reference_observability tests/probe_reference_observability.cpp
+    panorama_native_render_io panorama_sha256 panorama_test_pairs)
+panorama_experiment(panorama_verify_common_native_patches tests/verify_common_native_patches.cpp
+    panorama_codecs)
+panorama_experiment(panorama_verify_planar_landmark_evidence tests/verify_planar_landmark_evidence.cpp
+    panorama_codecs)
+panorama_experiment(panorama_verify_scene_geometry tests/verify_scene_geometry.cpp panorama_native_render_io)
+panorama_experiment(panorama_verify_original_scene_grid tests/verify_original_scene_grid.cpp panorama_codecs)
+panorama_experiment(panorama_verify_projective_lens_native tests/verify_projective_lens_native.cpp
+    panorama_core)
+panorama_experiment(panorama_probe_camera_selection tests/probe_camera_selection.cpp panorama_native_render_io)
+panorama_experiment(panorama_verify_camera_selection tests/verify_camera_selection.cpp
+    panorama_native_render_io)
+panorama_experiment(panorama_probe_camera_selection_evidence tests/probe_camera_selection_evidence.cpp
+    panorama_codecs)
+panorama_experiment(panorama_probe_division_camera tests/probe_division_camera.cpp panorama_native_render_io)
+panorama_experiment(panorama_probe_division_evidence tests/probe_division_evidence.cpp panorama_codecs)
+
+# Native image areas and mesh
+panorama_experiment(panorama_visualize_area_risks tests/visualize_area_risks.cpp panorama_codecs)
+panorama_experiment(panorama_verify_complete_area_review tests/verify_complete_area_review.cpp
+    panorama_series_composition_io panorama_series_colour_io panorama_native_render_io panorama_sha256 panorama_test_pairs)
+panorama_experiment(panorama_probe_native_area tests/probe_native_area.cpp
+    panorama_series_composition_io panorama_sha256 panorama_test_pairs)
+panorama_experiment(panorama_probe_border_area_composition tests/probe_border_area_composition.cpp
+    panorama_series_composition_io panorama_sha256 panorama_test_pairs)
+panorama_experiment(panorama_probe_border_reconstruction tests/probe_border_reconstruction.cpp
+    panorama_series_composition_io panorama_sha256 panorama_test_pairs)
+panorama_experiment(panorama_probe_mesh_spatial_colour tests/probe_mesh_spatial_colour.cpp
+    panorama_series_composition_io panorama_series_colour_io panorama_native_render panorama_sha256 panorama_test_pairs)
+panorama_experiment(panorama_probe_feature_selection tests/probe_feature_selection.cpp
+    panorama_codecs panorama_sha256)
+panorama_experiment(panorama_probe_local_inverse tests/probe_local_inverse.cpp panorama_codecs)
+panorama_experiment(panorama_probe_bounded_registration tests/probe_bounded_registration.cpp
+    panorama_native_render_io)
+panorama_experiment(panorama_probe_native_diagnostics tests/probe_native_diagnostics.cpp panorama_codecs)
+panorama_experiment(panorama_probe_local_regularity tests/probe_local_regularity.cpp
+    panorama_core panorama_sha256)
+panorama_experiment(panorama_build_source_mesh tests/build_source_mesh.cpp
+    panorama_codecs Threads::Threads panorama_sha256 panorama_test_pairs)
+panorama_experiment(panorama_convert_ppm tests/convert_ppm.cpp panorama_codecs panorama_test_pairs)
+panorama_experiment(panorama_evaluate_projective_mesh tests/evaluate_projective_mesh.cpp
+    panorama_codecs panorama_sha256 panorama_test_pairs)
+panorama_experiment(panorama_render_source_mesh tests/render_source_mesh.cpp
+    panorama_series_composition_io panorama_series_colour_io panorama_native_render_io panorama_sha256 panorama_test_pairs)
+panorama_experiment(panorama_inspect_mesh_core_geometry tests/inspect_mesh_core_geometry.cpp panorama_core)
+panorama_experiment(panorama_verify_saved_mesh_composition tests/verify_saved_mesh_composition.cpp
+    panorama_series_composition_io panorama_native_render_io panorama_sha256 panorama_test_pairs)
+panorama_experiment(panorama_audit_source_mesh tests/audit_source_mesh.cpp
+    panorama_native_render_io panorama_sha256 panorama_test_pairs)
+panorama_experiment(panorama_mesh_from_coupled tests/mesh_from_coupled.cpp
+    panorama_codecs panorama_sha256 panorama_test_pairs)
+panorama_experiment(panorama_inspect_native_sampling tests/inspect_native_sampling.cpp
+    panorama_native_render_io)
+panorama_experiment(panorama_evaluate_local_projective_model tests/evaluate_local_projective_model.cpp
+    panorama_codecs panorama_sha256 panorama_test_pairs)
+panorama_experiment(panorama_probe_moving_dlt tests/probe_moving_dlt.cpp
+    panorama_codecs panorama_sha256 panorama_test_pairs)
+panorama_experiment(panorama_collect_native_features tests/collect_native_features.cpp
+    panorama_codecs panorama_sha256 panorama_test_pairs)
+target_include_directories(panorama_collect_native_features PRIVATE tests)
+panorama_experiment(panorama_fit_native_feature_bundle tests/fit_native_feature_bundle.cpp
+    panorama_codecs panorama_sha256 panorama_test_pairs)
+
+# Photometry
+panorama_experiment(panorama_probe_series_photometry tests/probe_series_photometry.cpp
+    panorama_series_app panorama_test_pairs)
+panorama_experiment(panorama_probe_deformed_photometry tests/probe_deformed_photometry.cpp
+    panorama_native_render panorama_series_composition panorama_codecs panorama_sha256 panorama_test_pairs)
+panorama_experiment(panorama_inspect_core_pixels tests/inspect_core_pixels.cpp
+    panorama_codecs panorama_sha256 panorama_test_pairs)
+panorama_experiment(panorama_inspect_training_cycles tests/inspect_training_cycles.cpp
+    panorama_codecs panorama_sha256 panorama_test_pairs)
+panorama_experiment(panorama_probe_local_validation tests/probe_local_validation.cpp
+    panorama_codecs panorama_sha256 panorama_test_pairs)
+panorama_experiment(panorama_refresh_native_training tests/refresh_native_training.cpp
+    panorama_codecs panorama_sha256 panorama_test_pairs)
+panorama_experiment(panorama_reproduce_photometric_loss tests/reproduce_photometric_loss.cpp
+    panorama_test_evidence panorama_codecs panorama_reference)
+
+# Pairs and series
+panorama_experiment(panorama_compare_regional_runs tests/compare_regional_runs.cpp)
+target_compile_features(panorama_compare_regional_runs PRIVATE cxx_std_20)
+panorama_experiment(panorama_diagnose_guided_support tests/diagnose_guided_support.cpp
+    panorama_codecs panorama_reference panorama_test_pairs)
+panorama_experiment(panorama_probe_robust_homography tests/probe_robust_homography.cpp
+    panorama_codecs panorama_reference panorama_sha256 panorama_test_pairs)
+panorama_experiment(panorama_probe_native_series tests/probe_native_series.cpp
+    panorama_native_render_io panorama_series_app panorama_sha256 panorama_test_pairs)
+panorama_experiment(panorama_probe_native_spatial tests/probe_native_spatial.cpp
+    panorama_native_render_io panorama_sha256)
+panorama_experiment(panorama_probe_native_gradient tests/probe_native_gradient.cpp
+    panorama_native_render_io panorama_sha256)
+panorama_experiment(panorama_probe_native_image_geometry tests/probe_native_image_geometry.cpp
+    panorama_native_render_io panorama_series_app panorama_sha256 panorama_test_pairs)
+panorama_experiment(panorama_visualize_quality_comparison tests/visualize_quality_comparison.cpp
+    panorama_codecs)
+panorama_experiment(panorama_replay_series_grid tests/replay_series_grid.cpp
+    panorama_test_evidence panorama_codecs panorama_visuals panorama_reference panorama_sha256 panorama_test_pairs)
+target_include_directories(panorama_replay_series_grid PRIVATE "${CMAKE_CURRENT_BINARY_DIR}/generated")

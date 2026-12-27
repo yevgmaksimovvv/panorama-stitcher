@@ -24,18 +24,33 @@
       "inherits": "release",
       "binaryDir": "${sourceDir}/build/opencv-4.12.0",
       "cacheVariables": {"PANORAMA_ENABLE_OPENCV_REFERENCE": "ON"}
+    },
+    {
+      "name": "applications",
+      "inherits": "opencv-4.12.0",
+      "binaryDir": "${sourceDir}/build/applications",
+      "cacheVariables": {"BUILD_TESTING": "OFF", "PANORAMA_BUILD_EXPERIMENTS": "OFF"}
+    },
+    {
+      "name": "full",
+      "inherits": "opencv-4.12.0",
+      "binaryDir": "${sourceDir}/build/full",
+      "cacheVariables": {"BUILD_TESTING": "ON", "PANORAMA_BUILD_EXPERIMENTS": "ON"}
     }
   ],
   "buildPresets": [
     {"name": "debug", "configurePreset": "debug"},
     {"name": "asan", "configurePreset": "asan"},
     {"name": "release", "configurePreset": "release"},
-    {"name": "opencv-4.12.0", "configurePreset": "opencv-4.12.0"}
+    {"name": "opencv-4.12.0", "configurePreset": "opencv-4.12.0"},
+    {"name": "applications", "configurePreset": "applications"},
+    {"name": "full", "configurePreset": "full"}
   ],
   "testPresets": [
     {"name": "debug", "configurePreset": "debug", "output": {"outputOnFailure": true}},
     {"name": "asan", "configurePreset": "asan", "output": {"outputOnFailure": true}},
     {"name": "release", "configurePreset": "release", "output": {"outputOnFailure": true}},
-    {"name": "opencv-4.12.0", "configurePreset": "opencv-4.12.0", "output": {"outputOnFailure": true}}
+    {"name": "opencv-4.12.0", "configurePreset": "opencv-4.12.0", "output": {"outputOnFailure": true}},
+    {"name": "full", "configurePreset": "full", "output": {"outputOnFailure": true}}
   ]
 }
