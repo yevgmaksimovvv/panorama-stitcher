@@ -82,10 +82,13 @@ class LocalEvidence {
 
 std::uint64_t detail::local_evidence_fingerprint(const SceneGeometryReview &r) {
     LocalEvidence evidence;
-    const auto &local = r.local_refinement.value();
     evidence.record(r.status, r.image_supported, r.local_adopted, r.native, r.global_native, r.local_native,
-                    r.supplemental, r.local_supplemental, r.local_features.value().attempts,
-                    local.reference, local.local.initial_objective, local.local.proposed);
+                    r.supplemental, r.local_supplemental);
+    if (r.local_refinement) {
+        const auto &local = *r.local_refinement;
+        evidence.record(r.local_features.value().attempts, local.reference,
+                        local.local.initial_objective, local.local.proposed);
+    }
     return evidence.value();
 }
 
@@ -226,8 +229,7 @@ SceneGeometryReview review_scene_geometry(std::span<const RgbImage> images,
         }
     }
     out.status = detail::projective_review_status(out, in_budget);
-    if (out.local_refinement)
-        out.local_evidence_fingerprint = detail::local_evidence_fingerprint(out);
+    out.local_evidence_fingerprint = detail::local_evidence_fingerprint(out);
     return out;
 }
 } // namespace panorama

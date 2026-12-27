@@ -183,13 +183,23 @@ void local_mesh_writer() {
     for (auto &match : matches)
         match.points.right = match.points.left;
     stale = review_scene_geometry(images, aligned_seeds, aligned_poses, pairs, matches, 0);
-    require(stale.projective && stale.image_supported && !stale.local_refinement,
-            "Expected global support without a local attempt");
+    require(stale.projective && stale.image_supported && !stale.local_refinement &&
+                stale.local_evidence_fingerprint,
+            "Expected bound global support without a local attempt");
     write_scene_geometry_review(path, images, stale);
     std::filesystem::remove_all(path);
     auto dropped = stale;
     dropped.native.pairs.front().required = false;
     require(rejects(dropped), "Planar export trusted connectivity after the only required pair was removed");
+    dropped = stale;
+    dropped.local_evidence_fingerprint.reset();
+    require(rejects(dropped), "Global support exported without its measurement binding");
+    dropped = stale;
+    dropped.native.observations.front().matched.x += .125;
+    require(rejects(dropped), "Changed global measurement escaped validation without a local attempt");
+    dropped = stale;
+    dropped.native.sampling_reference_poses.back()[2] += .01;
+    require(rejects(dropped), "Changed global sampling chart escaped validation");
     stale.status = "supported_local_native_landmarks_not_spherical";
     require(rejects(stale), "Unattempted local refinement was reported as selected");
 
@@ -210,6 +220,51 @@ void local_mesh_writer() {
     std::filesystem::remove_all(path);
     stale.native.source_camera_fingerprints.push_back(1);
     require(rejects(stale), "Orphan camera fingerprint left partial planar evidence");
+}
+void optional_pair_writer() {
+    // Adjacent crops overlap. Their required pairs already connect the graph,
+    // but the end frames have no common pixels.
+    constexpr unsigned w = 192, h = 144, step = 100, width = w + 2 * step;
+    std::mt19937 rng(8032);
+    std::vector<std::uint8_t> rgb(3 * h * width);
+    for (auto &v : rgb)
+        v = std::uint8_t(rng() & 255);
+    std::vector<RgbImage> images(3, RgbImage{w, h, std::vector<std::uint8_t>(3 * w * h)});
+    std::vector<Homography> poses(3, identity_homography);
+    std::vector<SeriesFitMatch> matches;
+    for (unsigned i = 0; i < 3; ++i) {
+        for (unsigned y = 0; y < h; ++y)
+            std::copy_n(rgb.begin() + 3 * (y * width + i * step), 3 * w, images[i].pixels.begin() + 3 * y * w);
+        poses[i][2] = i * step;
+        if (i)
+            for (double y = 12; y <= 132; y += 20)
+                for (double x = 110; x <= 182; x += 12)
+                    matches.push_back({i - 1, i, {{x, y}, {x - step, y}}, 1});
+    }
+    const std::vector<std::vector<Homography>> seeds{poses};
+    const std::vector<NativeGeometryPair> pairs{{0, 1, true}, {1, 2, true}, {0, 2, false}};
+    auto review = review_scene_geometry(images, seeds, poses, pairs, matches, 0);
+    require(review.projective && !review.local_refinement && review.native.required_graph_connected &&
+                review.native.image_alignment_supported && review.native.pairs.size() == 3,
+            "Optional non-overlap should allow the supported chain");
+    auto &ends = review.native.pairs.back();
+    require(!ends.required && !ends.assessable && !ends.supported, "Expected unmeasurable end frames");
+    const auto path = std::filesystem::temp_directory_path() /
+        ("scene-chain-" + std::to_string(std::chrono::steady_clock::now().time_since_epoch().count()));
+    write_scene_geometry_review(path, images, review);
+    std::filesystem::remove_all(path);
+    for (unsigned flags = 1; flags < 8; ++flags) {
+        ends.required = flags & 4;
+        ends.assessable = flags & 2;
+        ends.supported = flags & 1;
+        bool rejected = false;
+        try {
+            write_scene_geometry_review(path, images, review);
+        } catch (const std::invalid_argument &) {
+            rejected = true;
+        }
+        require(rejected && !std::filesystem::exists(path), "Changed end-pair flags reached planar export");
+    }
 }
 void writer() {
     const auto d = fixture(true);
@@ -274,6 +329,7 @@ int main(int argc, char **argv) {
         else if (mode == "writer") {
             writer();
             local_mesh_writer();
+            optional_pair_writer();
         } else if (mode == "motions")
             motions();
         else
