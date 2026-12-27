@@ -1,16 +1,16 @@
 #include "panorama/radiometry.hpp"
+#include "panorama/detail/sorted_sample.hpp"
 #include <algorithm>
 #include <cmath>
 #include <limits>
 #include <stdexcept>
+#include <utility>
 
 namespace panorama::radiometry {
 namespace {
-double quantile(std::vector<double> values, double p) {
-    if (values.empty())
-        return -1;
-    std::sort(values.begin(), values.end());
-    return values[static_cast<std::size_t>(std::floor(p * (values.size() - 1)))];
+double interdecile_range(const std::vector<double> &values) {
+    const detail::SortedSample sample(values);
+    return sample.lower(.9, -1) - sample.lower(.1, -1);
 }
 double linear(double s) { return s <= .04045 ? s / 12.92 : std::pow((s + .055) / 1.055, 2.4); }
 double srgb(double v) { return v <= .0031308 ? 12.92 * v : 1.055 * std::pow(v, 1 / 2.4) - .055; }
@@ -80,8 +80,8 @@ AffineRelation fit_relation(std::span<const Sample> samples, const FitConfig &c)
         result.reason = "insufficient_observations";
         return result;
     }
-    result.source_range = quantile(a, .9) - quantile(a, .1);
-    result.target_range = quantile(b, .9) - quantile(b, .1);
+    result.source_range = interdecile_range(a);
+    result.target_range = interdecile_range(b);
     result.source_quantization_sigma = quantization_sigma(a);
     result.target_quantization_sigma = quantization_sigma(b);
     result.fitted_source_to_target = result.source_range >= result.target_range;
@@ -100,7 +100,8 @@ AffineRelation fit_relation(std::span<const Sample> samples, const FitConfig &c)
     for (std::size_t iteration = 0; iteration < c.iterations; ++iteration) {
         for (std::size_t i = 0; i < x.size(); ++i)
             deviations[i] = std::abs(slope * x[i] + intercept - y[i]);
-        const double delta = std::max(3 * quantization_y, 2.5 * quantile(deviations, .5) / .6744897501960817);
+        const double median = detail::SortedSample(deviations).lower(.5, -1);
+        const double delta = std::max(3 * quantization_y, 2.5 * median / .6744897501960817);
         for (std::size_t i = 0; i < x.size(); ++i)
             weights[i] = deviations[i] > delta && deviations[i] > 0 ? delta / deviations[i] : 1;
         m = moments(x, y, weights);
@@ -137,13 +138,15 @@ AffineRelation fit_relation(std::span<const Sample> samples, const FitConfig &c)
             target_errors.push_back(eb);
         }
     }
-    result.validation_median_source = quantile(source_errors, .5);
-    result.validation_p95_source = quantile(source_errors, .95);
-    result.validation_median_target = quantile(target_errors, .5);
-    result.validation_p95_target = quantile(target_errors, .95);
+    const detail::SortedSample source(std::move(source_errors)), target(std::move(target_errors));
+    result.validation_median_source = source.lower(.5, -1);
+    result.validation_p95_source = source.lower(.95, -1);
+    result.validation_median_target = target.lower(.5, -1);
+    result.validation_p95_target = target.lower(.95, -1);
     for (std::size_t i = 0; i < x.size(); ++i)
         deviations[i] = std::abs(slope * x[i] + intercept - y[i]);
-    result.training_residual_scale = std::max(quantization_y, quantile(deviations, .5) / .6744897501960817);
+    const double training_median = detail::SortedSample(std::move(deviations)).lower(.5, -1);
+    result.training_residual_scale = std::max(quantization_y, training_median / .6744897501960817);
     const double narrower_range = result.fitted_source_to_target ? result.target_range : result.source_range;
     result.validation_median_limit = std::max({.002, .02 * narrower_range, 3 * result.training_residual_scale});
     result.validation_p95_limit = std::max({.005, .05 * narrower_range, 5 * result.training_residual_scale});

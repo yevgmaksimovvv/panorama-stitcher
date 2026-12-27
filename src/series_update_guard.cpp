@@ -1,20 +1,16 @@
 #include "panorama/series_update_guard.hpp"
 #include "panorama/series_surface.hpp"
+#include "panorama/detail/sorted_sample.hpp"
 #include <algorithm>
 #include <cmath>
 #include <limits>
 #include <stdexcept>
+#include <utility>
 namespace panorama {
 namespace {
 void add(std::vector<std::string_view> &reasons, std::string_view reason) {
     if (std::find(reasons.begin(), reasons.end(), reason) == reasons.end())
         reasons.push_back(reason);
-}
-double percentile(std::vector<double> values, double p) {
-    if (values.empty())
-        return -1;
-    std::sort(values.begin(), values.end());
-    return values[std::size_t(std::floor(p * (values.size() - 1)))];
 }
 bool range(double v, double low, double high) { return std::isfinite(v) && v >= low && v <= high; }
 void validate(const SeriesUpdateConfig &c) {
@@ -118,11 +114,12 @@ void inspect_pixels(SeriesUpdateEdgeAudit &audit, std::span<const double> before
         }
         audit.patch_changes.push_back(change);
     }
-    audit.paired_patches = a.size();
-    audit.patch_median_before = percentile(a, .5);
-    audit.patch_median_after = percentile(b, .5);
-    audit.patch_p95_before = percentile(a, .95);
-    audit.patch_p95_after = percentile(b, .95);
+    const detail::SortedSample old_patches(std::move(a)), new_patches(std::move(b));
+    audit.paired_patches = old_patches.size();
+    audit.patch_median_before = old_patches.lower(.5, -1);
+    audit.patch_median_after = new_patches.lower(.5, -1);
+    audit.patch_p95_before = old_patches.lower(.95, -1);
+    audit.patch_p95_after = new_patches.lower(.95, -1);
     if (audit.patches_before < c.minimum_patches || audit.paired_patches < c.minimum_patches)
         add(audit.rejection_reasons, "insufficient_paired_image_evidence");
     if (audit.lost_patches > std::size_t(std::floor(c.patch_loss_fraction * audit.patches_before)))
@@ -134,7 +131,7 @@ void inspect_pixels(SeriesUpdateEdgeAudit &audit, std::span<const double> before
         add(audit.rejection_reasons, "lost_local_image_region");
     if (audit.largest_regression_cluster >= c.regression_cluster_minimum)
         add(audit.rejection_reasons, "local_image_regression");
-    if (a.size() < c.minimum_patches)
+    if (audit.paired_patches < c.minimum_patches)
         return;
     if (audit.patch_median_after > std::max(c.patch_median_ratio * audit.patch_median_before,
                                             audit.patch_median_before + c.patch_median_slack))
@@ -298,10 +295,11 @@ assess_series_update(std::span<const SeriesFrame> frames, std::span<const Series
                                                           : std::numeric_limits<double>::infinity());
                 }
             }
-            r.old_support_p95_before = percentile(old_errors, .95);
-            r.old_support_p95_after = percentile(new_errors, .95);
-            r.model_drift_p95 = percentile(drifts, .95);
-            if (!new_errors.empty() &&
+            const bool has_old_support = !old_errors.empty();
+            r.old_support_p95_before = detail::SortedSample(std::move(old_errors)).lower(.95, -1);
+            r.old_support_p95_after = detail::SortedSample(std::move(new_errors)).lower(.95, -1);
+            r.model_drift_p95 = detail::SortedSample(std::move(drifts)).lower(.95, -1);
+            if (has_old_support &&
                 r.old_support_p95_after >
                     std::max(c.claim_tail_floor, c.claim_tail_ratio * r.old_support_p95_before))
                 add(r.rejection_reasons, "worse_residual_on_original_support");
@@ -321,7 +319,7 @@ assess_series_update(std::span<const SeriesFrame> frames, std::span<const Series
                 r.material_gain || r.after.inliers >= r.before.inliers + 4 ||
                 std::min(r.after.hull_left, r.after.hull_right) >
                     1.05 * std::min(r.before.hull_left, r.before.hull_right) ||
-                (!old_errors.empty() && r.old_support_p95_after + .05 < .8 * r.old_support_p95_before) ||
+                (has_old_support && r.old_support_p95_after + .05 < .8 * r.old_support_p95_before) ||
                 r.after.conflict_centres.size() < r.before.conflict_centres.size();
         }
         if (!r.rejection_reasons.empty())

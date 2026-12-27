@@ -1,11 +1,13 @@
 #include "panorama/geometry.hpp"
 #include "panorama/detail/jacobi9.hpp"
 #include "panorama/image.hpp"
+#include "panorama/detail/sorted_sample.hpp"
 #include <algorithm>
 #include <cmath>
 #include <limits>
 #include <numeric>
 #include <stdexcept>
+#include <utility>
 #include <tuple>
 
 namespace panorama {
@@ -142,12 +144,6 @@ std::vector<PointPair> selected(std::span<const PointPair> points, std::span<con
             out.push_back(points[i]);
     return out;
 }
-double percentile(std::vector<double> v, double fraction) {
-    if (v.empty())
-        return infinity;
-    std::sort(v.begin(), v.end());
-    return v[static_cast<std::size_t>(std::ceil(fraction * (v.size() - 1)))];
-}
 double hull_fraction(std::span<const PointPair> pairs, bool right, std::size_t w, std::size_t h) {
     std::vector<Point2d> p;
     for (const auto &pair : pairs)
@@ -231,8 +227,8 @@ void stability(GeometryResult &result, std::span<const PointPair> support, const
         for (const auto p : corners(bw, bh))
             extrapolated.push_back(drift(*inverse, *back, p));
     }
-    result.support_drift_p95 = percentile(observed, .95);
-    result.corner_drift_p95 = percentile(extrapolated, .95);
+    result.support_drift_p95 = detail::SortedSample(std::move(observed)).upper(.95, infinity);
+    result.corner_drift_p95 = detail::SortedSample(std::move(extrapolated)).upper(.95, infinity);
 }
 } // namespace
 
@@ -344,8 +340,9 @@ static void finish_candidate(GeometryResult &result, const Score &best, std::spa
     for (std::size_t i = 0; i < n; ++i)
         if (best.mask[i])
             errors.push_back(best.errors[i]);
-    result.median_error = errors.empty() ? 0 : percentile(errors, .5);
-    result.p95_error = errors.empty() ? 0 : percentile(errors, .95);
+    const detail::SortedSample inliers(std::move(errors));
+    result.median_error = inliers.upper(.5, 0);
+    result.p95_error = inliers.upper(.95, 0);
     if (best.count < config.minimum_inliers)
         result.rejection_reasons.push_back("insufficient_inliers");
     if (result.inlier_ratio < config.minimum_inlier_ratio)
