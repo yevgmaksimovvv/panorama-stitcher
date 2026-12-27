@@ -1858,6 +1858,26 @@ if(PANORAMA_ENABLE_OPENCV_REFERENCE)
 endif()
 
 if(BUILD_TESTING)
+    if(TARGET panorama_fisheye)
+        set(smoke_source "-DFISHEYE=$<TARGET_FILE:panorama_fisheye>"
+            "-DFIXTURE=$<TARGET_FILE:panorama_fisheye_cli_fixture>")
+    else()
+        message(STATUS "OpenCV reference disabled: smoke tests use a synthetic result without panorama_fisheye")
+        add_executable(panorama_view_cli_fixture tests/view_cli_fixture.cpp)
+        target_link_libraries(panorama_view_cli_fixture PRIVATE panorama_codecs)
+        list(APPEND panorama_targets panorama_view_cli_fixture)
+        set(smoke_source "-DFIXTURE=$<TARGET_FILE:panorama_view_cli_fixture>")
+    endif()
+    foreach(stage IN ITEMS cli server browser)
+        add_test(NAME spherical_smoke.${stage} COMMAND "${CMAKE_COMMAND}"
+            "-DSTAGE=${stage}" "-DCONFIG=$<CONFIG>"
+            "-DVIEW=$<TARGET_FILE:panorama_view>" ${smoke_source}
+            -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/test_spherical_smoke.cmake")
+    endforeach()
+    set_tests_properties(spherical_smoke.cli PROPERTIES FIXTURES_SETUP spherical_export)
+    set_tests_properties(spherical_smoke.server spherical_smoke.browser PROPERTIES
+        FIXTURES_REQUIRED spherical_export
+        SKIP_REGULAR_EXPRESSION "SKIP spherical_smoke:")
     get_directory_property(panorama_registered_tests TESTS)
     foreach(test_name IN LISTS panorama_registered_tests)
         if(test_name MATCHES "\\.reference\\.|(^|\\.)real[_.]" AND NOT test_name MATCHES "^response_curve\\.")

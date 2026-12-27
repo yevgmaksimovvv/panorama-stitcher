@@ -1,15 +1,24 @@
 import assert from 'node:assert/strict';
-import {mkdir, writeFile} from 'node:fs/promises';
+import {mkdir, readFile, writeFile} from 'node:fs/promises';
 import {chromium} from 'playwright';
 
 const url = process.argv[2] || 'http://127.0.0.1:48761';
 const out = process.argv[3];
-if (!out) throw Error('Usage: node browser-check.mjs URL OUTPUT');
+if (!out) throw Error('Usage: node browser-check.mjs URL OUTPUT [--result SELECTED.png]');
+const result = process.argv[4] === '--result';
+const expected = result ? await readFile(process.argv[5]) : undefined;
+const scene = result ? 'panorama' : 'passage';
 await mkdir(out, {recursive: true});
 const browser = await chromium.launch({
   executablePath: process.env.PANORAMA_BROWSER,
   headless: true,
   args: ['--use-angle=swiftshader', '--enable-unsafe-swiftshader'],
+}).catch(error => {
+  if (result && !process.env.PANORAMA_BROWSER && error.message.includes("Executable doesn't exist")) {
+    console.log('SKIP spherical_smoke: install Chromium for Playwright or set PANORAMA_BROWSER');
+    process.exit(0);
+  }
+  throw error;
 });
 const observations = {browser: browser.version(), failures: [], requests: [], assets: [], failedRequests: []};
 
@@ -88,15 +97,32 @@ async function crossMeridian(page, engine, fov = 70) {
   return {nearMeridian, crossed};
 }
 
-async function exercise(engine) {
-  const page = await browser.newPage({viewport: {width: 1152, height: 744}});
-  record(page, engine);
-  await page.goto(url + '/?scene=passage&engine=' + engine);
+async function openScene(page, engine) {
+  const target = result && engine === 'pannellum' ? url + '/' : url + '/?scene=' + scene + '&engine=' + engine;
+  if (result) {
+    const [response] = await Promise.all([
+      page.waitForResponse(url + '/sphere/panorama.png'), page.goto(target),
+    ]);
+    assert.equal(response.status(), 200);
+    assert(expected.equals(await response.body()), engine + ': browser received a different PNG');
+    assert(await page.evaluate(() => document.getElementById('tiles').disabled), engine + ': undeclared tiles enabled');
+  } else {
+    await page.goto(target);
+  }
   await waitForViewer(page, engine);
+}
+
+async function exercise(engine) {
+  // A 1024px result needs a smaller viewport for Marzipano to permit wheel zoom.
+  const viewport = result ? {width: 690, height: 470} : {width: 1152, height: 744};
+  const page = await browser.newPage({viewport});
+  record(page, engine);
+  await openScene(page, engine);
   await page.waitForFunction(() => document.querySelectorAll('#viewport canvas').length > 0);
   await page.waitForTimeout(700);
   const screenshot = name => page.screenshot({path: out + '/' + engine + '-' + name + '.png'});
-  await screenshot('passage');
+  await screenshot(scene);
+  if (result && engine === 'marzipano') await setPosition(page, engine, 0, 0, 100);
   const start = await state(page, engine);
   await page.mouse.move(600, 390);
   await page.mouse.down();
@@ -109,7 +135,7 @@ async function exercise(engine) {
   await page.mouse.wheel(0, -540);
   await page.waitForTimeout(450);
   const zoomed = await state(page, engine);
-  assert(zoomed.fov < dragged.fov - 4, engine + ': wheel zoom');
+  assert(zoomed.fov < dragged.fov - 4, engine + ': wheel zoom ' + dragged.fov + ' → ' + zoomed.fov);
   const {nearMeridian, crossed} = await crossMeridian(page, engine);
   await screenshot('meridian');
   await setPosition(page, engine, 0, 90, 60);
@@ -123,7 +149,7 @@ async function exercise(engine) {
   assert(nadir.pitch <= -82, engine + ': nadir accessible');
   await screenshot('nadir');
 
-  if (engine === 'marzipano') {
+  if (!result && engine === 'marzipano') {
     const tag = 'same-ref';
     await page.evaluate(tag => { window.panoramaBrowserState().marzipanoRenderer.verifiedTag = tag; }, tag);
     await page.locator('[data-scene=stowe]').click();
@@ -144,8 +170,7 @@ async function exercise(engine) {
     viewport: {width: 430, height: 840}, isMobile: true, deviceScaleFactor: 1, hasTouch: true,
   });
   record(touchPage, engine + '-touch');
-  await touchPage.goto(url + '/?scene=passage&engine=' + engine);
-  await waitForViewer(touchPage, engine);
+  await openScene(touchPage, engine);
   const before = await state(touchPage, engine);
   const cdp = await touchPage.context().newCDPSession(touchPage);
   const point = (x, y) => ({x, y, id: 0});
@@ -220,14 +245,20 @@ try {
   for (const engine of ['pannellum', 'marzipano']) {
     try {
       await exercise(engine);
-      await exerciseTiles(engine);
+      if (!result) await exerciseTiles(engine);
     } catch (error) {
       observations.failures.push({engine, error: String(error)});
     }
   }
-  assert(observations.assets.some(a => a.scenario === 'marzipano' && a.path === '/sphere/stowe.png' && a.code === 200));
-  assert(observations.assets.some(a => a.scenario === 'pannellum' && a.path === '/sphere/passage.png' && a.code === 200));
-  assert(observations.assets.some(a => a.scenario === 'marzipano' && a.path === '/sphere/passage.png' && a.code === 200));
+  if (result) {
+    observations.tiles = observations.requests.filter(a => a.path.startsWith('/tiles/'));
+    assert.deepEqual(observations.tiles, [], 'The result declares no tiles');
+    assert(observations.requests.every(a => a.path === '/sphere/panorama.png'));
+  } else {
+    assert(observations.assets.some(a => a.scenario === 'marzipano' && a.path === '/sphere/stowe.png' && a.code === 200));
+    assert(observations.assets.some(a => a.scenario === 'pannellum' && a.path === '/sphere/passage.png' && a.code === 200));
+    assert(observations.assets.some(a => a.scenario === 'marzipano' && a.path === '/sphere/passage.png' && a.code === 200));
+  }
   assert.deepEqual(observations.failures, []);
 } finally {
   await writeFile(out + '/browser.json', JSON.stringify(observations, null, 2) + '\n');
