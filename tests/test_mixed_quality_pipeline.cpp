@@ -1,3 +1,4 @@
+#include "native_guard_diagnostics.hpp"
 #include "panorama/codecs.hpp"
 #include "panorama/native_image_geometry_io.hpp"
 #include "panorama/series_mesh_registration.hpp"
@@ -12,6 +13,7 @@
 #include <fstream>
 #include <iomanip>
 #include <iostream>
+#include <sstream>
 #include <stdexcept>
 using namespace panorama;
 namespace fs = std::filesystem;
@@ -22,6 +24,93 @@ double quantile(std::vector<double> values, double fraction) {
     require(!values.empty(), "Empty independent geometry sample");
     std::sort(values.begin(), values.end());
     return values[std::size_t(fraction * (values.size() - 1))];
+}
+void write_native_decision(const fs::path &root, std::span<const RgbImage> images,
+                           const SeriesPipelineResult &initial, const SeriesMeshRegistration &native) {
+    std::ostringstream log;
+    std::ofstream attempts(root / "native-attempts.csv"),
+        pairs(root / "native-model-guard-pairs.csv");
+    log << std::boolalpha << "stage=initial status=" << initial.status << " supported=" << initial.geometry_supported
+        << " first_reason=" << (initial.rejection_reasons.empty() ? "none" : initial.rejection_reasons.front()) << '\n';
+    attempts << "stage,pair,first,second,unobserved,failed_attempts,measured,measured_over_limit,"
+                "matched_forward,matched_reverse,unproved_mappings,unproved_sampling\n";
+    const std::string_view selected = !native.audit.processing_completed ? "none" : native.uses_source_mesh ? "mesh"
+                                        : native.global_refinement_adopted ? "global" : "baseline";
+    const auto audit = [&](std::string_view stage, std::string_view path, const NativeImageGeometryAudit &a) {
+        log << "stage=" << stage << " completed=" << a.processing_completed;
+        if (!a.processing_completed) {
+            log << '\n';
+            return;
+        }
+        // native-geometry already contains the selected model, even on refusal.
+        if (stage == selected) path = "native-geometry";
+        else write_native_image_geometry(root / path, images, a.original_poses, a, a.configuration, false);
+        std::string first;
+        for (std::size_t i = 0; i < a.pairs.size(); ++i) {
+            const auto &p = a.pairs[i];
+            attempts << stage << ',' << i << ',' << p.first << ',' << p.second << ',' << p.planned - p.eligible
+                     << ',' << p.eligible - p.matched << ',' << p.matched << ',' << p.drift_exceeded
+                     << ',' << p.matched_direction[0] << ',' << p.matched_direction[1] << ',' << p.unproved_mappings
+                     << ',' << p.unproved_sampling << '\n';
+            if (first.empty() && (p.required || p.assessable) && !p.supported)
+                first = std::string(p.reasons.at(0)) + ":" + std::to_string(i);
+        }
+        if (first.empty() && !a.required_graph_connected) first = "missing_required_connected_graph";
+        log << " path=" << path << " image_alignment_supported=" << a.image_alignment_supported
+            << " graph_connected=" << a.required_graph_connected
+            << " first_image_failure=" << (first.empty() ? "none" : first) << '\n';
+    };
+    audit("baseline", "native-global-baseline", native.baseline_audit);
+    audit("global", "native-global-proposal", native.global_audit);
+    audit("mesh", "native-mesh-proposal", native.proposed_audit);
+    pairs << std::setprecision(17)
+          << "scope,pair,first,second,points,missing_eligible,missing_matches,lost_projections,newly_exceeded,"
+             "median_before,median_after,p95_before,p95_after,median_regressed,p95_regressed,"
+             "median_gain,p95_gain,regressed\n";
+    const auto compare = [&](std::string_view scope, const NativeImageGeometryAudit &base,
+                             const NativeImageGeometryAudit &after, const NativeRefinementGuard &guard) {
+        const auto report = verification::native_guard::inspect(base, after, guard);
+        for (const auto &p : guard.pairs) {
+            const auto &row = report.pairs.at(p.pair);
+            const auto &edge = base.pairs.at(p.pair);
+            pairs << scope << ',' << p.pair << ',' << edge.first << ',' << edge.second << ',' << p.points << ','
+                  << row.missing_eligible << ',' << row.missing_matches << ',' << row.lost_projections << ','
+                  << row.exceeded << ',' << p.median_before << ',' << p.median_after << ',' << p.p95_before << ','
+                  << p.p95_after << ',' << row.median_regressed << ',' << row.tail_regressed << ','
+                  << row.median_gain << ',' << row.tail_gain << ',' << p.regressed << '\n';
+        }
+        log << "scope=" << scope << " nonregressing=" << guard.nonregressing
+            << " frozen_targets_nonregressing=" << guard.frozen_targets_nonregressing
+            << " material_gain=" << guard.material_gain << " regressed_pairs=" << guard.regressed_pairs
+            << " missing_eligible=" << guard.missing_eligible << " missing_matches=" << guard.missing_matches
+            << " newly_exceeded=" << guard.newly_exceeded_frozen_points
+            << " first_frozen_failure=" << (report.first_frozen_failure.empty() ? "none" : report.first_frozen_failure)
+            << " first_strict_failure=" << (report.first_failure.empty() ? "none" : report.first_failure) << '\n';
+        return report.first_failure;
+    };
+    if (native.global_guard)
+        compare("global_from_initial", native.baseline_audit, native.global_audit, *native.global_guard);
+    std::string first;
+    if (native.mesh_guard_from_baseline && native.mesh_guard) {
+        const auto &before_mesh = native.global_refinement_adopted ? native.global_audit : native.baseline_audit;
+        const auto cumulative = compare("mesh_from_initial", native.baseline_audit, native.proposed_audit,
+                                        *native.mesh_guard_from_baseline);
+        const auto incremental = compare("mesh_from_selected", before_mesh, native.proposed_audit, *native.mesh_guard);
+        if (!cumulative.empty()) first = "mesh_from_initial:" + cumulative;
+        else if (!incremental.empty()) first = "mesh_from_selected:" + incremental;
+        require(native.uses_source_mesh == first.empty(), "Mesh diagnostic disagrees with selection");
+    }
+    log << "stage=decision status=" << native.status << " construction=" << native.construction.status
+        << " global_adopted=" << native.global_refinement_adopted << " mesh_adopted=" << native.uses_source_mesh
+        << " first_mesh_failure=" << (!native.mesh_guard ? "not_evaluated" : first.empty() ? "none" : first)
+        << " selected=" << selected << " supported=" << native.geometry_supported << '\n';
+    std::cout << log.str();
+    std::ofstream decision(root / "native-decision.log");
+    decision << log.str();
+    for (auto *file : {&decision, &attempts, &pairs}) {
+        file->close();
+        require(bool(*file), "Could not save mixed-quality geometry diagnostics");
+    }
 }
 int main(int argc, char **argv) {
     try {
@@ -129,6 +218,7 @@ int main(int argc, char **argv) {
         if (native.audit.processing_completed)
             write_native_image_geometry(root / "result/native-geometry", images, native.audit.original_poses,
                                          native.audit, native_config.audit);
+        if (!quality_only) write_native_decision(root / "result", images, initial, native);
         if (!quality_only) write_series_photometry(root / "result/photometry", images, geometry, colour, photo_config);
         write_series_composition(root / "result/composition", quality, images.size(), config);
         std::ofstream state(root / "state.json");
