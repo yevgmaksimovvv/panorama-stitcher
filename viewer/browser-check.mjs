@@ -11,7 +11,7 @@ const browser = await chromium.launch({
   headless: true,
   args: ['--use-angle=swiftshader', '--enable-unsafe-swiftshader'],
 });
-const observations = {browser: browser.version(), failures: [], assets: []};
+const observations = {browser: browser.version(), failures: [], requests: [], assets: [], failedRequests: []};
 
 const waitForViewer = (page, engine) => page.waitForFunction(engine => {
   const state = window.panoramaBrowserState?.();
@@ -45,12 +45,32 @@ async function setPosition(page, engine, yaw, pitch, fov) {
 }
 
 function record(page, scenario) {
+  // A retried or cancelled tile can share its URL with a successful request.
+  const tracked = new Map();
   page.on('pageerror', error => observations.failures.push({scenario, error: String(error)}));
-  page.on('response', response => {
-    const path = new URL(response.url()).pathname;
-    if (path.startsWith('/sphere/') || path.startsWith('/tiles/')) {
-      observations.assets.push({scenario, path, code: response.status()});
+  page.on('request', request => {
+    const path = new URL(request.url()).pathname;
+    if (!path.startsWith('/sphere/') && !path.startsWith('/tiles/')) return;
+    const entry = {requestId: observations.requests.length + 1, scenario, path};
+    tracked.set(request, entry);
+    observations.requests.push(entry);
+    if (scenario.endsWith('-tiles') && path.startsWith('/sphere/')) {
+      observations.failures.push({scenario, unexpectedPNG: path});
     }
+  });
+  page.on('response', response => {
+    const entry = tracked.get(response.request());
+    if (entry) observations.assets.push({...entry, code: response.status()});
+  });
+  page.on('requestfailed', request => {
+    const entry = tracked.get(request);
+    if (!entry) return;
+    const error = request.failure()?.errorText;
+    const cancelled = error === 'net::ERR_ABORTED';
+    const failure = {...entry, error, cancelled};
+    observations.failedRequests.push(failure);
+    // View changes may cancel a tile. A cancelled request never satisfies a required view.
+    if (!cancelled || !entry.path.startsWith('/tiles/')) observations.failures.push(failure);
   });
 }
 
@@ -146,15 +166,13 @@ async function exerciseTiles(engine) {
   const page = await browser.newPage({viewport: {width: 990, height: 650}});
   const scenario = engine + '-tiles';
   record(page, scenario);
-  page.on('request', request => {
-    const path = new URL(request.url()).pathname;
-    if (path.startsWith('/sphere/')) observations.failures.push({scenario, unexpectedPNG: path});
-  });
   await page.goto(url + '/?scene=passage&tiles=1&engine=' + engine);
   await waitForViewer(page, engine);
   const assets = () => observations.assets.filter(a => a.scenario === scenario);
-  const counts = () => Object.fromEntries([1, 2, 3].map(level => [level, new Set(assets()
-    .filter(a => a.code === 200 && a.path.startsWith('/tiles/passage/' + level + '/'))
+  const loaded = () => assets().filter(a => a.code === 200 &&
+    !observations.failedRequests.some(f => f.requestId === a.requestId));
+  const counts = () => Object.fromEntries([1, 2, 3].map(level => [level, new Set(loaded()
+    .filter(a => a.path.startsWith('/tiles/passage/' + level + '/'))
     .map(a => a.path)).size]));
   const checks = {};
   observations[scenario] = checks;
@@ -164,7 +182,7 @@ async function exerciseTiles(engine) {
     await page.waitForFunction(paths => paths.every(path =>
       performance.getEntriesByName(location.origin + path).length > 0), paths);
     for (const path of paths) {
-      assert(assets().some(a => a.code === 200 && a.path === path), scenario + ': missing ' + path);
+      assert(loaded().some(a => a.path === path), scenario + ': missing ' + path);
     }
     await page.waitForTimeout(350);
     checks[name] = {view: await state(page, engine), paths};
