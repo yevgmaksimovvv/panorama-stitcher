@@ -140,6 +140,7 @@ ctest --preset release -R '^series_update\.' --output-on-failure
 `pre-ransac-common.csv`, `edges.csv`, `refined-estimated-poses.csv` и RGB:
 
 ```sh
+cmake --build --preset release --target panorama_replay_series_grid
 ./build/release/panorama_replay_series_grid \
   artifacts/step-12-update-guard/seed/run-1370043004577666 \
   data/series/local artifacts/step-12-update-guard/manual --robust-grid --guard
