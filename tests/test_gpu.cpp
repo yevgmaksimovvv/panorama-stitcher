@@ -233,13 +233,15 @@ void cnn_test(GpuCompute &gpu) {
     require(after < before, "Own full CNN update did not decrease test objective");
     const auto root = std::filesystem::temp_directory_path() /
                       ("own-cnn-" + std::to_string(std::chrono::steady_clock::now().time_since_epoch().count()));
-    std::filesystem::create_directory(root);
+    require(std::filesystem::create_directory(root), "Cannot create a unique CNN test directory");
     const auto snapshot = network.snapshot();
     write_cnn(root / "model.bin", snapshot);
     const auto restored = read_cnn(root / "model.bin");
     require(restored.weights == snapshot.weights && restored.gamma == snapshot.gamma &&
                 restored.beta == snapshot.beta && restored.bias == snapshot.bias,
             "Own CNN save/read differs");
+    std::filesystem::remove(root / "model.bin");
+    std::filesystem::remove(root);
 }
 } // namespace
 int main(int argc, char **argv) {
@@ -272,6 +274,9 @@ int main(int argc, char **argv) {
                       << " seconds per batch\n";
         }
         return 0;
+    } catch (const panorama::MetalDeviceUnavailable &e) {
+        std::cerr << "SKIP: " << e.what() << '\n';
+        return 77;
     } catch (const std::exception &e) {
         std::cerr << e.what() << '\n';
         return 1;
