@@ -891,13 +891,23 @@ panorama::fisheye_cli::ColourAudit verify_published_seam_colour(const fs::path &
     return std::move(*verified.colour);
 }
 
+// Automatic floor registration has its own policy, independent of the CLI request.
+struct MultibandGuard {
+    bool requested=false;
+    bool automatic=false;
+    bool attempted=false;
+    std::string_view mode="not_applicable";
+
+    bool enabled() const { return requested || automatic; }
+};
+
 bool try_full_multiband_view(const fs::path &logs,const fs::path &work,const fs::path &publish,
                             const fs::path &rig,std::span<const fs::path> images,const Arguments &base,
                             const Coverage &coverage,bool earlier_transition,bool block_exposure,bool partial_blend,bool coupled_seams,
                             bool verify_boundary_seams,bool protect_selected_details,bool repair_selected_boundaries,
                             bool geometry_published,
-                            panorama::fisheye_cli::FloorContourSources *floor_contours,bool guard_full_multiband) {
-    const bool private_proposal=guard_full_multiband && !partial_blend && !block_exposure;
+                            panorama::fisheye_cli::FloorContourSources *floor_contours,MultibandGuard &guard) {
+    const bool private_proposal=guard.enabled() && !partial_blend && !block_exposure;
     const auto candidate=work/"full-multiband";
     const auto preview=publish/"transition-preview.png";
     const auto original=publish/"panorama.png";
@@ -907,6 +917,8 @@ bool try_full_multiband_view(const fs::path &logs,const fs::path &work,const fs:
     const auto mode=partial_blend ? "--render-partial-multiband" :
         block_exposure ? "--render-block-exposure" :
         private_proposal ? "--propose-full-multiband" : "--render-full-multiband";
+    guard.mode=mode;
+    guard.attempted=private_proposal;
     command.insert(command.end(),{mode,candidate.string(),previous.string()});
     if (floor_contours)
         command.emplace_back("--repair-floor-contours");
@@ -2369,7 +2381,7 @@ StitchPublication stitch(const fs::path &out,std::span<const fs::path> originals
             bool ring_horizon_requested,bool line_horizon_requested,bool rectangular_insets,bool rotation_bundle,bool rectangular_regions,
             bool bearing_profile,bool encoded_split_seams,bool guard_floor_tone,bool native_floor_samples,bool cut_floor_grid,
             const panorama::DeviceExposureSelection *exposure_selection,bool dual_fisheye,bool repair_sources,
-            bool guard_full_multiband,bool saturated_tone,bool full_bearing_review,bool duplicate_review,
+            MultibandGuard guard,bool saturated_tone,bool full_bearing_review,bool duplicate_review,
             DualOverlapMatcher dual_overlap,bool dual_optical_centres,bool coverage_diagnostic,bool source_line_horizon,
             bool aligned_tone,FloorRouteEvidence *route_evidence=nullptr,bool print_result=true,bool wide_seams=false,
             bool dual_seam_geometry=false,bool floor_seam_geometry=false,bool floor_seam_recovery=false) {
@@ -2715,7 +2727,7 @@ StitchPublication stitch(const fs::path &out,std::span<const fs::path> originals
         std::ranges::any_of(proof.colour->residuals,[](const auto &edge){return !edge.subpixel_witness;}))
         display_transition=try_display_transition(logs,work.path,publish,rig,rim,measured_colour,
                                                    reference_images,reference_slots,base,coverage,proof,geometry.centres>0,
-                                                   saturated_tone && guard_full_multiband && !floor_input && floor.preview_guide);
+                                                   saturated_tone && guard.enabled() && !floor_input && floor.preview_guide);
     const bool partial_blend=export_requested && coverage.full>0 && coverage.full<proof.checked_pixels;
     const bool multiband_applicable=preview_requested && !floor_input && coverage.view=="panorama" &&
         (coverage.full==proof.checked_pixels || partial_blend) && proof.located_frames>=2;
@@ -2724,7 +2736,7 @@ StitchPublication stitch(const fs::path &out,std::span<const fs::path> originals
         try_full_multiband_view(logs,work.path,publish,rig,reference_images,base,coverage,
                                 display_transition.has_value(),block_exposure,partial_blend,coupled_seams || bearing_selected,verify_boundary_seams,
                                 (ring_horizon_requested && !partial_blend) || bearing_selected,bearing_selected,geometry.centres>0,
-                                partial_blend && floor.preview_guide ? &contour_sources : nullptr,guard_full_multiband);
+                                partial_blend && floor.preview_guide ? &contour_sources : nullptr,guard);
     if (coupled_seams && !fs::is_regular_file(logs/"coupled-seams.json")) {
         std::ofstream diagnostic(logs/"coupled-seams.json");
         diagnostic<<(multiband_applicable ? "{\"decision\":\"no_verified_candidate\"}\n" : "{\"decision\":\"not_applicable\"}\n");
@@ -2736,7 +2748,7 @@ StitchPublication stitch(const fs::path &out,std::span<const fs::path> originals
         diagnostic << (multiband_applicable ? "{\"decision\":\"no_verified_candidate\"}\n"
                                            : "{\"decision\":\"not_applicable\"}\n");
     }
-    const auto verified_observed=guard_full_multiband && display_transition && !full_multiband
+    const auto verified_observed=guard.enabled() && display_transition && !full_multiband
         ? std::optional(RegisteredObservedTransition{work.path/"display-transition"/"transition-raster.png",
                                                      *display_transition}) : std::nullopt;
     bool retained_registered_observed=false;
@@ -2746,6 +2758,14 @@ StitchPublication stitch(const fs::path &out,std::span<const fs::path> originals
                                   verified_observed,retained_registered_observed,
                                   route_evidence ? &route_evidence->overlay_boundary_verified : nullptr,
                                   route_evidence && !proof.unmeasured_edges ? &route_evidence->contour_review : nullptr);
+    if (guard.requested) {
+        std::ofstream log(logs/"guarded-multiband.json");
+        log<<std::boolalpha<<"{\"requested\":"<<guard.requested<<",\"effective_mode\":\""<<guard.mode
+           <<"\",\"attempted\":"<<guard.attempted<<",\"accepted\":"<<(guard.attempted && full_multiband)
+           <<",\"retained_registered_observed\":"<<retained_registered_observed<<"}\n";
+        log.close();
+        require(bool(log),"Could not record guarded multiband decision");
+    }
     if (cut_floor_grid && !fs::is_regular_file(logs/"floor-grid-cut.json")) {
         std::ofstream log(logs/"floor-grid-cut.json");
         log<<"{\"decision\":\"not_applicable\"}\n";
@@ -3099,7 +3119,7 @@ void stitch_auto_packed_jpeg(const fs::path &output,std::span<const fs::path> or
             /*search_relative_rim*/true,std::nullopt,/*ring_horizon_requested*/false,/*line_horizon_requested*/false,
             /*rectangular_insets*/false,/*rotation_bundle*/false,/*rectangular_regions*/false,/*bearing_profile*/false,
             /*encoded_split_seams*/false,/*guard_floor_tone*/false,/*native_floor_samples*/false,/*cut_floor_grid*/false,
-            nullptr,/*dual_fisheye*/true,/*repair_sources*/false,/*guard_full_multiband*/false,
+            nullptr,/*dual_fisheye*/true,/*repair_sources*/false,/*guard*/{},
             /*saturated_tone*/false,/*full_bearing_review*/false,/*duplicate_review*/false,
             DualOverlapMatcher::nearby,/*dual_optical_centres*/false,/*coverage_diagnostic*/false,
             /*source_line_horizon*/false,/*aligned_tone*/false,nullptr,/*print_result*/false,
@@ -3159,7 +3179,7 @@ void stitch_auto_fisheye(const fs::path &output,std::span<const fs::path> origin
                    /*rectangular_insets*/true,/*rotation_bundle*/false,/*rectangular_regions*/false,
                    /*bearing_profile*/false,/*encoded_split_seams*/false,/*guard_floor_tone*/false,
                    /*native_floor_samples*/false,/*cut_floor_grid*/false,&brackets,/*dual_fisheye*/false,
-                   /*repair_sources*/false,/*guard_full_multiband*/false,/*saturated_tone*/false,
+                   /*repair_sources*/false,/*guard*/{},/*saturated_tone*/false,
                    /*full_bearing_review*/false,/*duplicate_review*/replacement,DualOverlapMatcher::none,
                    /*dual_optical_centres*/false,/*coverage_diagnostic*/false,
                    /*source_line_horizon*/false,/*aligned_tone*/false,nullptr,/*print_result*/false,/*wide_seams*/true);
@@ -3282,7 +3302,7 @@ void stitch_auto_fisheye(const fs::path &output,std::span<const fs::path> origin
                    /*search_relative_rim*/false,std::nullopt,/*ring_horizon_requested*/false,/*line_horizon_requested*/false,
                    /*rectangular_insets*/false,/*rotation_bundle*/false,/*rectangular_regions*/false,/*bearing_profile*/false,
                    /*encoded_split_seams*/false,/*guard_floor_tone*/true,/*native_floor_samples*/false,/*cut_floor_grid*/false,
-                   nullptr,/*dual_fisheye*/false,/*repair_sources*/false,/*guard_full_multiband*/true,/*saturated_tone*/true,
+                   nullptr,/*dual_fisheye*/false,/*repair_sources*/false,{.automatic=true},/*saturated_tone*/true,
                    /*full_bearing_review*/false,/*duplicate_review*/false,DualOverlapMatcher::none,/*dual_optical_centres*/false,
                    /*coverage_diagnostic*/false,/*source_line_horizon*/false,/*aligned_tone*/false,&evidence);
             legacy=std::move(evidence);
@@ -3329,7 +3349,7 @@ void stitch_auto_fisheye(const fs::path &output,std::span<const fs::path> origin
                 /*rotation_bundle*/false,/*rectangular_regions*/false,/*bearing_profile*/true,
                 /*encoded_split_seams*/false,/*guard_floor_tone*/false,/*native_floor_samples*/false,
                 /*cut_floor_grid*/false,nullptr,/*dual_fisheye*/false,/*repair_sources*/false,
-                /*guard_full_multiband*/false,/*saturated_tone*/false,/*full_bearing_review*/true,
+                /*guard*/{},/*saturated_tone*/false,/*full_bearing_review*/true,
                 /*duplicate_review*/false,DualOverlapMatcher::none,/*dual_optical_centres*/false,
                 /*coverage_diagnostic*/false,/*source_line_horizon*/false,/*aligned_tone*/false,
                 nullptr,/*print_result*/false,/*wide_seams*/false,/*dual_seam_geometry*/false,
@@ -3567,7 +3587,9 @@ int main(int argc, char **argv) try {
         ++destination;
     }
     require(argc-destination>=2,
-            "Usage: panorama_fisheye [--floor-preview|--export] [--coverage-diagnostic] [--experiment-block-exposure] [--experiment-opencv-sift] [--experiment-mixed-calibration|--experiment-auto-fisheye] [--experiment-dual-fisheye] [--experiment-dual-overlap-sift] [--experiment-dual-neighbourhood-sift] [--experiment-dual-seam-geometry] [--experiment-dual-optical-centres] [--experiment-factory-calibration] [--experiment-factory-edge-limits] [--experiment-factory-imu-horizon] [--experiment-factory-seam-geometry] [--experiment-factory-auto-plane] [--experiment-bearing-profile] [--experiment-full-bearing-review] [--experiment-floor-seam-geometry] [--experiment-floor-seam-recovery] [--experiment-coupled-seams] [--experiment-boundary-seams] [--experiment-encoded-split-seams] [--experiment-duplicate-review] [--experiment-guarded-multiband] [--experiment-saturated-seam-tone] [--experiment-aligned-seam-tone] [--experiment-guard-floor-tone] [--experiment-native-floor-samples] [--experiment-floor-grid-cut] [--experiment-rectilinear] [--experiment-rotation-bundle] [--experiment-rectangular-insets] [--experiment-rectangular-regions] [--experiment-exposure-brackets] [--experiment-common-exposure] [--experiment-relative-rim-search] [--experiment-device-aperture REFERENCE_JPEG_DIR] [--experiment-ring-horizon] [--experiment-line-horizon] [--experiment-source-line-horizon] [--sphere-width 1024|2048|3840] [--] NEW_OUTPUT IMAGE_DIRECTORY | ORIGINALS...");
+            "Usage: panorama_fisheye [--floor-preview|--export] [--coverage-diagnostic] [--experiment-block-exposure] [--experiment-opencv-sift] [--experiment-mixed-calibration|--experiment-auto-fisheye] [--experiment-dual-fisheye] [--experiment-dual-overlap-sift] [--experiment-dual-neighbourhood-sift] [--experiment-dual-seam-geometry] [--experiment-dual-optical-centres] [--experiment-factory-calibration] [--experiment-factory-edge-limits] [--experiment-factory-imu-horizon] [--experiment-factory-seam-geometry] [--experiment-factory-auto-plane] [--experiment-bearing-profile] [--experiment-full-bearing-review] [--experiment-floor-seam-geometry] [--experiment-floor-seam-recovery] [--experiment-coupled-seams] [--experiment-boundary-seams] [--experiment-encoded-split-seams] [--experiment-duplicate-review] [--experiment-guarded-multiband] [--experiment-saturated-seam-tone] [--experiment-aligned-seam-tone] [--experiment-guard-floor-tone] [--experiment-native-floor-samples] [--experiment-floor-grid-cut] [--experiment-rectilinear] [--experiment-rotation-bundle] [--experiment-rectangular-insets] [--experiment-rectangular-regions] [--experiment-exposure-brackets] [--experiment-common-exposure] [--experiment-relative-rim-search] [--experiment-device-aperture REFERENCE_JPEG_DIR] [--experiment-ring-horizon] [--experiment-line-horizon] [--experiment-source-line-horizon] [--sphere-width 1024|2048|3840] [--] NEW_OUTPUT IMAGE_DIRECTORY | ORIGINALS...\n"
+            "--experiment-guarded-multiband requires --export without --experiment-factory-calibration, "
+            "--experiment-auto-fisheye or --experiment-mixed-calibration");
     require(!bearing_profile || (export_requested && opencv_sift && !rectilinear && !block_exposure),
             full_bearing_review
                 ? "--experiment-full-bearing-review requires --export --experiment-opencv-sift with fisheye optics"
@@ -3604,6 +3626,12 @@ int main(int argc, char **argv) try {
     require(!duplicate_review || export_requested,"--experiment-duplicate-review requires --export");
     require(!repair_sources || export_requested,"--experiment-source-repair requires --export");
     require(!guard_full_multiband || export_requested,"--experiment-guarded-multiband requires --export");
+    require(!guard_full_multiband || !factory_calibration,
+            "--experiment-guarded-multiband is incompatible with --experiment-factory-calibration");
+    require(!guard_full_multiband || !auto_fisheye,
+            "--experiment-guarded-multiband is incompatible with --experiment-auto-fisheye");
+    require(!guard_full_multiband || !mixed_calibration,
+            "--experiment-guarded-multiband is incompatible with --experiment-mixed-calibration");
     require(!saturated_tone || export_requested,"--experiment-saturated-seam-tone requires --export");
     require(!aligned_tone || (export_requested && rectilinear),
             "--experiment-aligned-seam-tone requires --export --experiment-rectilinear");
@@ -3654,7 +3682,7 @@ int main(int argc, char **argv) try {
                   exposure_brackets || common_exposure || device_reference ||
                   ring_horizon_requested),
                 "Factory calibration accepts --export, --sphere-width, --experiment-dual-fisheye, "
-                "--experiment-guarded-multiband, --experiment-line-horizon, --experiment-factory-edge-limits, "
+                "--experiment-line-horizon, --experiment-factory-edge-limits, "
                 "--experiment-relative-rim-search, --experiment-factory-imu-horizon and "
                 "--experiment-factory-seam-geometry or --experiment-factory-auto-plane");
     }
@@ -3706,7 +3734,7 @@ int main(int argc, char **argv) try {
         stitch(output,selected,preview_requested,sphere_width,block_exposure,export_requested,opencv_sift,coupled_seams,verify_boundary_seams,
                rectilinear,search_relative_rim || exposure_brackets || dual_fisheye,device_reference,ring_horizon_requested,line_horizon_requested,
                rectangular_insets || exposure_brackets,rotation_bundle,rectangular_regions,bearing_profile,encoded_split_seams,guard_floor_tone,
-               native_floor_samples || cut_floor_grid,cut_floor_grid,exposures ? &*exposures : nullptr,dual_fisheye,repair_sources,guard_full_multiband,saturated_tone,full_bearing_review,duplicate_review,dual_overlap,dual_optical_centres,coverage_diagnostic,source_line_horizon,aligned_tone,
+               native_floor_samples || cut_floor_grid,cut_floor_grid,exposures ? &*exposures : nullptr,dual_fisheye,repair_sources,{.requested=guard_full_multiband},saturated_tone,full_bearing_review,duplicate_review,dual_overlap,dual_optical_centres,coverage_diagnostic,source_line_horizon,aligned_tone,
                nullptr,true,false,dual_seam_geometry,floor_seam_geometry,floor_seam_recovery);
     } catch (const std::exception &error) {
         if (export_requested) {
