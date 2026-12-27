@@ -59,7 +59,7 @@ bool no_colour_regression(const ColourAudit &before,const ColourAudit &after) {
 
 } // namespace
 
-std::optional<FactoryPlaneExport> select_factory_plane(const FactoryCapture &capture,const fs::path &base,
+std::optional<FactoryPlaneExport> select_factory_plane(std::ostream &diagnostics,const FactoryCapture &capture,const fs::path &base,
         const fs::path &scratch,const fs::path &logs,const RgbImage &owners,const RgbImage &coverage,
         const SphericalComposition &composition,const FactoryBlendAudit &colour,const FactorySeamGeometry &geometry,
         bool constrain_edges) {
@@ -134,7 +134,7 @@ std::optional<FactoryPlaneExport> select_factory_plane(const FactoryCapture &cap
             continue;
         }
         const auto blend_dir=directory/"blend";
-        auto blended=blend_factory_capture(direct,blend_dir,owners,candidate,sample,constrain_edges);
+        auto blended=blend_factory_capture(diagnostics,direct,blend_dir,owners,candidate,sample,constrain_edges);
         if (!no_colour_regression(colour.selected,blended.selected)) {
             record(plane.seed,"colour_refused",change);
             continue;

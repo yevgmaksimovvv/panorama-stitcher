@@ -38,24 +38,17 @@ inline std::size_t parse_sphere_width(std::string_view value) {
     return width;
 }
 
-struct FloorSelection;
-
-using FisheyeMatchProvider = std::vector<SeriesFitMatch> (*)(std::span<const RgbImage>);
 std::vector<SeriesFitMatch> match_opencv_sift(std::span<const RgbImage> images);
-std::vector<SeriesFitMatch> match_opencv_sift_with_cycles(std::span<const RgbImage> images);
-std::vector<SeriesFitMatch> match_opencv_sift_dual_overlap(std::span<const RgbImage> images);
-std::vector<SeriesFitMatch> match_opencv_sift_dual_neighbourhood(std::span<const RgbImage> images);
-std::vector<SeriesFitMatch> match_opencv_sift_dual_recovery(std::span<const RgbImage> images);
-int review(int argc, char **argv, bool require_distinct_originals = false,
-           FisheyeMatchProvider match_provider = nullptr,
-           std::span<const BracketAperturePair> aperture_pairs = {}, std::filesystem::path *chosen_rig = nullptr);
+int review(int argc, char **argv);
 // Only the standalone command links the synthetic control cases.
 int verify_tool(int argc, char **argv);
-int verify(int argc, char **argv, Verification *result = nullptr, bool measure_dim_rim = false,
-           const DisplayTransitionRequest *display = nullptr,FloorContourSources *contour_sources=nullptr);
+int verify(int argc, char **argv);
 int ground_tool(int argc, char **argv);
-int ground(int argc, char **argv, FloorSelection *result = nullptr, bool request_preview_guide = false,
-           const std::filesystem::path *chosen_rig = nullptr);
+int ground(int argc, char **argv);
+
+struct PipelineStreams {
+    std::ostream &progress, &diagnostics;
+};
 
 struct RigSelection {
     bool selected;

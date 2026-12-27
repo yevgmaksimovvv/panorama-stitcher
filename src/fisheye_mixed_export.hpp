@@ -2,6 +2,7 @@
 
 #include "panorama/spherical_composition.hpp"
 
+#include <iosfwd>
 #include <vector>
 
 namespace panorama::fisheye_cli {
@@ -18,7 +19,7 @@ struct MixedBlendEvidence {
     std::vector<std::pair<std::size_t,std::size_t>> colour_conflict_edges{};
 };
 
-MixedBlendEvidence select_mixed_colour(const std::filesystem::path &direct,
+MixedBlendEvidence select_mixed_colour(std::ostream &diagnostics,const std::filesystem::path &direct,
     const std::filesystem::path &scratch,const RgbImage &owners,
     const SphericalComposition &composition,const SphericalSourceSampler &sample,bool refine_transition,
     const FactorySeamGeometry *geometry,const std::filesystem::path &physical_reference={},
@@ -41,7 +42,7 @@ struct FloorInputOrder {
 
 FloorInputOrder order_floor_registration_inputs(std::span<const std::filesystem::path> originals);
 
-MixedExportEvidence stitch_mixed_fisheye(const std::filesystem::path &output,
+MixedExportEvidence stitch_mixed_fisheye(std::ostream &errors,const std::filesystem::path &output,
     std::span<const std::filesystem::path> originals,std::size_t sphere_width,bool review_geometry=false,
     std::vector<MixedSourceProblem> *source_problems=nullptr);
 

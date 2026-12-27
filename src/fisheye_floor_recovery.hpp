@@ -3,6 +3,7 @@
 #include <cstddef>
 #include <filesystem>
 #include <optional>
+#include <iosfwd>
 #include <span>
 #include <functional>
 
@@ -26,7 +27,7 @@ using FloorDuplicateReview = decltype(&audit_visible_duplicates);
 // Reprojects the measured original sources with one ranked chain at a time.
 // Returns a verified PNG and its provenance files in the same directory.
 std::optional<FloorRecoveryResult> recover_floor_seams(
-    std::span<const std::filesystem::path> originals,
+    std::ostream &diagnostics, std::span<const std::filesystem::path> originals,
     const std::filesystem::path &proposal,
     const std::filesystem::path &prior,
     std::span<const FloorSeamChain> chains,

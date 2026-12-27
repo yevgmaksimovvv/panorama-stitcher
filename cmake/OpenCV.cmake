@@ -75,6 +75,10 @@ target_link_libraries(panorama_probe_fisheye_feature_charts PRIVATE panorama_fis
     panorama_fisheye_ground panorama_codecs panorama_fisheye_local_features
     $<LINK_ONLY:panorama_fisheye_opencv_exposure> opencv_imgproc)
 
+add_library(panorama_fisheye_stages STATIC src/fisheye_stages.cpp)
+target_link_libraries(panorama_fisheye_stages PUBLIC panorama_fisheye_review_core
+    panorama_fisheye_verification panorama_fisheye_ground)
+
 find_package(OpenSSL QUIET COMPONENTS Crypto)
 add_executable(panorama_fisheye src/fisheye_pipeline.cpp src/fisheye_nadir_view.cpp src/fisheye_factory.cpp
     src/fisheye_factory_orientation.cpp src/fisheye_factory_geometry.cpp src/fisheye_duplicate_audit.cpp
@@ -82,9 +86,9 @@ add_executable(panorama_fisheye src/fisheye_pipeline.cpp src/fisheye_nadir_view.
     src/fisheye_factory_plane_fit.cpp src/fisheye_factory_plane_motion.cpp src/fisheye_factory_plane_selection.cpp
     src/fisheye_source_line_horizon.cpp third_party/opencv-seams/seam_pair.cpp)
 target_include_directories(panorama_fisheye PRIVATE third_party/opencv-seams)
-target_link_libraries(panorama_fisheye PRIVATE panorama_fisheye_review_cli panorama_fisheye_verify_cli
-    panorama_fisheye_verification panorama_fisheye_ground_cli panorama_fisheye_ground panorama_codecs)
-target_link_libraries(panorama_fisheye PRIVATE panorama_fisheye_local_features
+# Put the static stage implementations before their shared codec and OpenCV dependencies.
+target_link_libraries(panorama_fisheye PRIVATE panorama_fisheye_stages panorama_fisheye_review_core
+    panorama_fisheye_verification panorama_fisheye_ground panorama_codecs panorama_fisheye_local_features
     $<LINK_ONLY:panorama_fisheye_opencv_blending> $<LINK_ONLY:panorama_fisheye_opencv_exposure>
     opencv_calib3d opencv_features2d opencv_imgproc)
 if(OpenSSL_FOUND)
@@ -101,6 +105,13 @@ if(BUILD_TESTING)
     add_test(NAME fisheye_cli.guarded_multiband COMMAND "${CMAKE_COMMAND}"
         "-DCLI=$<TARGET_FILE:panorama_fisheye>" "-DFIXTURE=$<TARGET_FILE:panorama_fisheye_cli_fixture>"
         "-DHAVE_MIXED=${OpenSSL_FOUND}" -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/test_guarded_multiband.cmake")
+    add_executable(panorama_fisheye_stage_tests tests/test_fisheye_stages.cpp)
+    target_link_libraries(panorama_fisheye_stage_tests PRIVATE panorama_fisheye_stages Threads::Threads)
+    add_test(NAME fisheye_stages.isolation COMMAND "${CMAKE_COMMAND}"
+        "-DFIXTURE=$<TARGET_FILE:panorama_fisheye_cli_fixture>" "-DSTAGES=$<TARGET_FILE:panorama_fisheye_stage_tests>"
+        "-DREVIEW=$<TARGET_FILE:panorama_fisheye_review>" "-DVERIFY=$<TARGET_FILE:panorama_verify_fisheye_render>"
+        "-DGROUND=$<TARGET_FILE:panorama_probe_fisheye_feature_charts>"
+        -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/test_fisheye_stages.cmake")
     add_executable(panorama_fisheye_ground_tests tests/test_fisheye_ground.cpp)
     target_link_libraries(panorama_fisheye_ground_tests PRIVATE panorama_fisheye_ground panorama_codecs)
     add_test(NAME fisheye_ground.selection COMMAND panorama_fisheye_ground_tests)

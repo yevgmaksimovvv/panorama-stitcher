@@ -11,7 +11,7 @@
 
 #include <fstream>
 #include <iomanip>
-#include <iostream>
+#include <ostream>
 
 namespace panorama::fisheye_cli {
 namespace {
@@ -100,7 +100,7 @@ void write_source_legend(const fs::path &directory, const FactoryCapture &captur
 
 } // namespace
 
-void stitch_factory_capture(const fs::path &output, const fs::path &file, std::size_t sphere_width,
+void stitch_factory_capture(const PipelineStreams &streams, const fs::path &output, const fs::path &file, std::size_t sphere_width,
                             bool measure_orientation, bool constrain_edges, bool search_relative_rim, FactoryImuMode imu,
                             bool review_seam_geometry,bool automatic_plane) {
     require(supported_sphere_width(sphere_width), "Unsupported factory sphere width");
@@ -152,7 +152,7 @@ void stitch_factory_capture(const fs::path &output, const fs::path &file, std::s
     const auto direct = work.directory/"direct.png";
     write_coverage_png(direct, composition.rgb, coverage);
     const auto blend_dir = work.directory/"blend";
-    auto audited = blend_factory_capture(direct, blend_dir, source_map, composition, sample, constrain_edges);
+    auto audited = blend_factory_capture(streams.diagnostics, direct, blend_dir, source_map, composition, sample, constrain_edges);
     if (constrain_edges) {
         fs::copy_file(blend_dir/"full-multiband.json",logs/"factory-multiband.json");
         if (fs::is_regular_file(blend_dir/"direct-tone.json"))
@@ -176,7 +176,7 @@ void stitch_factory_capture(const fs::path &output, const fs::path &file, std::s
     if (automatic_plane) {
         std::optional<FactoryPlaneExport> candidate;
         try {
-            candidate=select_factory_plane(capture,staged/"panorama.png",work.directory/"automatic-plane",
+            candidate=select_factory_plane(streams.diagnostics,capture,staged/"panorama.png",work.directory/"automatic-plane",
                 logs,source_map,coverage,composition,audited,*geometry,constrain_edges);
         } catch (const std::exception &error) {
             std::ofstream diagnostic(logs/"factory-auto-plane-error.txt");
@@ -328,7 +328,7 @@ void stitch_factory_capture(const fs::path &output, const fs::path &file, std::s
            << ",\"wrap_seam_edges\":" << composition.wrap_seam_edges << "}\n";
     finish(report);
     fs::rename(staged, output/"result");
-    std::cout << "review_required " << output/"result/panorama.png" << '\n';
+    streams.progress << "review_required " << output/"result/panorama.png" << '\n';
 }
 
 } // namespace panorama::fisheye_cli

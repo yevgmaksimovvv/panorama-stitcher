@@ -36,7 +36,7 @@
 
 #include <algorithm>
 #include <bit>
-#include <iostream>
+#include <ostream>
 #include <iomanip>
 #include <limits>
 #include <memory>
@@ -4315,10 +4315,11 @@ using namespace verification::render_detail;
 #include "verification/verify_fisheye_floor_recovery_api.inc"
 
 panorama::fisheye_cli::MixedBlendEvidence panorama::fisheye_cli::select_mixed_colour(
-        const fs::path &direct,const fs::path &scratch,const RgbImage &owners,
+        std::ostream &diagnostics,const fs::path &direct,const fs::path &scratch,const RgbImage &owners,
         const SphericalComposition &composition,const SphericalSourceSampler &sample,bool refine_transition,
         const FactorySeamGeometry *geometry,const fs::path &physical_reference,bool collect_colour_conflicts) {
 #ifndef PANORAMA_HAVE_OPENCV_BLENDING
+    (void)diagnostics;
     (void)scratch;
     (void)owners;
     (void)composition;
@@ -4343,7 +4344,7 @@ panorama::fisheye_cli::MixedBlendEvidence panorama::fisheye_cli::select_mixed_co
         for(std::size_t p=0;p<area;++p)
             if(const auto value=sample(f,p,w))
                 samples.set(f*area+p,{value->linear_rgb,1,value->optical_radius_squared});
-    const auto base=audit_colour_png(std::cerr, direct,seam,samples,w,h,{},{},{},true);
+    const auto base=audit_colour_png(diagnostics, direct,seam,samples,w,h,{},{},{},true);
     MixedBlendEvidence evidence{direct,base.conflicts_after,base.conflicts_after,0};
     render_full_multiband_view(scratch,direct,seam,samples,w,h,false,composition.covered<area,true,{},true);
     const auto path=scratch/"transition-preview.png";
@@ -4387,12 +4388,12 @@ panorama::fisheye_cli::MixedBlendEvidence panorama::fisheye_cli::select_mixed_co
         reference.rgba.reset(stbi_load(physical_reference.string().c_str(),&rw,&rh,&channels,4));
         require(reference.rgba && rw==int(w) && rh==int(h) && channels==4,
                 "Transport validation needs the original-colour projection");
-        const auto raw=audit_colour_png(std::cerr, physical_reference,reference,samples,w,h,{},{},{},true);
+        const auto raw=audit_colour_png(diagnostics, physical_reference,reference,samples,w,h,{},{},{},true);
         const auto guarded=scratch/"transport-checked.png";
         fs::copy_file(result.selected,guarded);
-        const auto constrained=constrain_factory_blend_edges(guarded,reference,samples,w,h,true);
+        const auto constrained=constrain_factory_blend_edges(diagnostics,guarded,reference,samples,w,h,true);
         const auto restored=restore_selected_details(guarded,reference,samples,w,h,{},{},{});
-        const auto final=audit_colour_png(std::cerr, guarded,reference,samples,w,h,{},{},{},true);
+        const auto final=audit_colour_png(diagnostics, guarded,reference,samples,w,h,{},{},{},true);
         const auto [checked,weak]=check_details(guarded,reference);
         result.transport_verified=final.safe && !weak && final.conflicts_after<=raw.conflicts_after &&
                                   raw.unmeasured_cross_edges==final.unmeasured_cross_edges;
@@ -4439,8 +4440,8 @@ panorama::fisheye_cli::MixedBlendEvidence panorama::fisheye_cli::select_mixed_co
         return result;
     };
     if(!fs::is_regular_file(path))return verify_transfer(evidence,base);
-    constrain_factory_blend_edges(path,seam,samples,w,h,true);
-    const auto result=audit_colour_png(std::cerr, path,seam,samples,w,h,{},{},{},true);
+    constrain_factory_blend_edges(diagnostics,path,seam,samples,w,h,true);
+    const auto result=audit_colour_png(diagnostics, path,seam,samples,w,h,{},{},{},true);
     const auto [checked,weakened]=check_details(path,seam);
     const bool adopt=result.safe && result.conflicts_after<base.conflicts_after &&
         result.unmeasured_cross_edges==base.unmeasured_cross_edges && !weakened;
@@ -4471,9 +4472,9 @@ panorama::fisheye_cli::MixedBlendEvidence panorama::fisheye_cli::select_mixed_co
     try {
         const auto frozen=read_tone_reference(tone_base);
         fs::create_directory(stage);
-        render_display_transition(std::cerr, {stage,std::nullopt,true},evidence.selected,selected,frozen,samples,w,h,{},{},{});
-        tone=audit_colour_png(std::cerr, candidate,frozen,samples,w,h,{},{},{},true);
-        const auto direct_check=audit_colour_png(std::cerr, candidate,seam,samples,w,h,{},{},{},true);
+        render_display_transition(diagnostics, {stage,std::nullopt,true},evidence.selected,selected,frozen,samples,w,h,{},{},{});
+        tone=audit_colour_png(diagnostics, candidate,frozen,samples,w,h,{},{},{},true);
+        const auto direct_check=audit_colour_png(diagnostics, candidate,seam,samples,w,h,{},{},{},true);
         const auto [relative_details,relative_weak]=check_details(candidate,frozen);
         const auto [direct_details,direct_weak]=check_details(candidate,seam);
         tone_details=relative_details;
@@ -4488,7 +4489,7 @@ panorama::fisheye_cli::MixedBlendEvidence panorama::fisheye_cli::select_mixed_co
             decision="adopted";
         }
     } catch(const std::exception &error) {
-        std::cerr<<"Mixed tone retained the verified raster: "<<error.what()<<'\n';
+        diagnostics<<"Mixed tone retained the verified raster: "<<error.what()<<'\n';
         decision="verification_unavailable";
     }
     std::optional<ColourAudit> aligned_proof;
@@ -4511,14 +4512,14 @@ panorama::fisheye_cli::MixedBlendEvidence panorama::fisheye_cli::select_mixed_co
                 const auto aligned_candidate=aligned_stage/"candidate.png";
                 // The solver proposes a colour field. Its PNG must pass the
                 // guards even when the unconstrained field was rejected.
-                (void)try_aligned_tone(std::cerr, aligned_stage,evidence.selected,seam,samples,w,h,{},*final_proof,eligible,{});
+                (void)try_aligned_tone(diagnostics, aligned_stage,evidence.selected,seam,samples,w,h,{},*final_proof,eligible,{});
                 if(fs::is_regular_file(aligned_candidate)) {
                     const auto previous=read_tone_reference(evidence.selected);
-                    constrain_factory_blend_edges(aligned_candidate,previous,samples,w,h,true);
-                    aligned_proof=audit_colour_png(std::cerr, aligned_candidate,previous,samples,w,h,{},{},{},true);
-                    const auto direct_check=audit_colour_png(std::cerr, aligned_candidate,seam,samples,w,h,{},{},{},true);
+                    constrain_factory_blend_edges(diagnostics,aligned_candidate,previous,samples,w,h,true);
+                    aligned_proof=audit_colour_png(diagnostics, aligned_candidate,previous,samples,w,h,{},{},{},true);
+                    const auto direct_check=audit_colour_png(diagnostics, aligned_candidate,seam,samples,w,h,{},{},{},true);
                     const auto first=read_tone_reference(tone_base);
-                    const auto cumulative=audit_colour_png(std::cerr, aligned_candidate,first,samples,w,h,{},{},{},true);
+                    const auto cumulative=audit_colour_png(diagnostics, aligned_candidate,first,samples,w,h,{},{},{},true);
                     const auto [relative_details,relative_weak]=check_details(aligned_candidate,previous);
                     const auto [direct_details,direct_weak]=check_details(aligned_candidate,seam);
                     const auto [cumulative_details,cumulative_weak]=check_details(aligned_candidate,first);
@@ -4550,7 +4551,7 @@ panorama::fisheye_cli::MixedBlendEvidence panorama::fisheye_cli::select_mixed_co
                     }
                 }
             } catch(const std::exception &error) {
-                std::cerr<<"Mixed aligned tone retained the verified raster: "<<error.what()<<'\n';
+                diagnostics<<"Mixed aligned tone retained the verified raster: "<<error.what()<<'\n';
                 aligned_decision="verification_unavailable";
             }
             evidence.aligned_tone_reviewed=true;
@@ -4583,9 +4584,10 @@ panorama::fisheye_cli::MixedBlendEvidence panorama::fisheye_cli::select_mixed_co
 }
 
 panorama::fisheye_cli::FactoryBlendAudit panorama::fisheye_cli::blend_factory_capture(
-        const fs::path &direct, const fs::path &blend_directory, const RgbImage &owners,
+        std::ostream &diagnostics, const fs::path &direct, const fs::path &blend_directory, const RgbImage &owners,
         const SphericalComposition &composition, const SphericalSourceSampler &sample, bool constrain_edges) {
 #ifndef PANORAMA_HAVE_OPENCV_BLENDING
+    (void)diagnostics;
     (void)direct;
     (void)blend_directory;
     (void)owners;
@@ -4627,7 +4629,7 @@ panorama::fisheye_cli::FactoryBlendAudit panorama::fisheye_cli::blend_factory_ca
             require(std::abs(int(encoded[c])-int(rgba[c])) <= 1,
                     "Recorded factory RGB did not reproduce from the selected source");
     }
-    auto prior = audit_colour_png(std::cerr, direct, seam, samples, w, h, {}, {}, {}, true);
+    auto prior = audit_colour_png(diagnostics, direct, seam, samples, w, h, {}, {}, {}, true);
     const auto initial = prior.conflicts_after;
     const auto partial = composition.covered < area;
     render_full_multiband_view(blend_directory, direct, seam, samples, w, h, false, partial, true);
@@ -4643,8 +4645,8 @@ panorama::fisheye_cli::FactoryBlendAudit panorama::fisheye_cli::blend_factory_ca
                 for (std::size_t p=0;p<area;++p)
                     alpha[p]=recorded[4*p+3]/255.;
                 write_fractional_coverage_png(path,rgb,alpha);
-                const auto restored=constrain_factory_blend_edges(path,seam,samples,w,h,true);
-                auto corrected=audit_colour_png(std::cerr, path,seam,samples,w,h,{},{},{},true);
+                const auto restored=constrain_factory_blend_edges(diagnostics,path,seam,samples,w,h,true);
+                auto corrected=audit_colour_png(diagnostics, path,seam,samples,w,h,{},{},{},true);
                 const auto detail=audit_factory_local_tone(path,seam,samples,w,h,blend_directory/"direct-tone-mask.png");
                 const bool take=corrected.safe && !detail.weakened_details && !detail.unsupported_pixels &&
                     corrected.unmeasured_cross_edges.size()<=prior.unmeasured_cross_edges.size() &&
@@ -4663,12 +4665,12 @@ panorama::fisheye_cli::FactoryBlendAudit panorama::fisheye_cli::blend_factory_ca
                 return {std::move(prior),initial,std::nullopt,0,false,std::nullopt,false,"local_tone_not_verified"};
             }
         } catch (const std::exception &error) {
-            std::cerr<<"Factory local tone: "<<error.what()<<'\n';
+            diagnostics<<"Factory local tone: "<<error.what()<<'\n';
             return {std::move(prior),initial,std::nullopt,0,false,std::nullopt,false,"could_not_verify_local_tone"};
         }
         return {std::move(prior), initial, std::nullopt, 0, false, std::nullopt, false,"multiband_rejected_before_encoding"};
     }
-    auto candidate = audit_colour_png(std::cerr, candidate_path, seam, samples, w, h, {}, {}, {}, true);
+    auto candidate = audit_colour_png(diagnostics, candidate_path, seam, samples, w, h, {}, {}, {}, true);
     const auto trial_conflicts = candidate.conflicts_after;
     const auto limited_path = blend_directory/"edge-limited.png";
     std::optional<ColourAudit> limited;
@@ -4677,17 +4679,17 @@ panorama::fisheye_cli::FactoryBlendAudit panorama::fisheye_cli::blend_factory_ca
     if (constrain_edges && !candidate.safe) {
         try {
             fs::copy_file(candidate_path, limited_path);
-            limited_restored = constrain_factory_blend_edges(limited_path, seam, samples, w, h);
-            limited = audit_colour_png(std::cerr, limited_path, seam, samples, w, h, {}, {}, {}, true);
+            limited_restored = constrain_factory_blend_edges(diagnostics,limited_path, seam, samples, w, h);
+            limited = audit_colour_png(diagnostics, limited_path, seam, samples, w, h, {}, {}, {}, true);
         } catch (const std::exception &error) {
             decision = "could_not_verify_edge_projection";
-            std::cerr << "Factory edge projection: " << error.what() << '\n';
+            diagnostics << "Factory edge projection: " << error.what() << '\n';
         }
     }
     const auto restored = candidate.safe ? 0 :
         restore_selected_details(candidate_path, seam, samples, w, h, {}, {}, {});
     if (restored)
-        candidate = audit_colour_png(std::cerr, candidate_path, seam, samples, w, h, {}, {}, {}, true);
+        candidate = audit_colour_png(diagnostics, candidate_path, seam, samples, w, h, {}, {}, {}, true);
     const bool take = candidate.safe && candidate.unmeasured_cross_edges.size() <= prior.unmeasured_cross_edges.size() &&
                       candidate.conflicts_after < initial && candidate.worsened_internal_edges.empty();
     const auto limited_conflicts=limited ? std::optional(limited->conflicts_after) : std::nullopt;

@@ -351,7 +351,7 @@ int panorama::fisheye_cli::verify_tool(int argc, char **argv) try {
         const auto direct=work/"direct.png";
         const auto blend=work/"blend";
         write_coverage_png(direct,rgb,alpha);
-        const auto selected=blend_factory_capture(direct,blend,owner,basis,sample);
+        const auto selected=blend_factory_capture(std::cerr,direct,blend,owner,basis,sample);
         require(!selected.used_multiband && !selected.initial_blend_conflicts &&
                 !fs::exists(blend/"transition-preview.png") && fs::is_regular_file(direct) &&
                 selected.selected.safe && selected.selected.conflicts_after==0 &&

@@ -1,4 +1,4 @@
-#include "fisheye_commands.hpp"
+#include "fisheye_review.hpp"
 #include "panorama/detail/adaptive_feature_cache.hpp"
 #include "panorama/quality.hpp"
 #include "panorama/codecs.hpp"
@@ -27,7 +27,7 @@
 #include <filesystem>
 #include <fstream>
 #include <iomanip>
-#include <iostream>
+#include <ostream>
 #include <iterator>
 #include <limits>
 #include <numbers>
@@ -35,6 +35,8 @@
 
 namespace {
 using namespace panorama;
+using panorama::fisheye_cli::ReviewOptions;
+using panorama::fisheye_cli::DualCentreReview;
 using namespace panorama::detail::native_fisheye;
 namespace fs = std::filesystem;
 struct BoundPhoto {
@@ -217,7 +219,7 @@ void draw_aperture_preview(const fs::path &out,const RgbImage &work,const BoundP
     sheet.text(20,755,"GREEN SAFE CROP / ORANGE HELD-OUT RIM MEASUREMENTS",1);
     sheet.save(out/"optical-rim.png");
 }
-void review_radial_colour(const fs::path &out,std::span<const std::size_t> slots,
+void review_radial_colour(std::ostream &progress,const fs::path &out,std::span<const std::size_t> slots,
                          const SphericalSourceSampler &sample,const SphericalComposition &primary,
                          const RgbImage &mask,double output_radius_squared,
                          std::span<const RadialNativeColour> original_training = {}) {
@@ -299,7 +301,7 @@ void review_radial_colour(const fs::path &out,std::span<const std::size_t> slots
            << ",\"worse_seam_edges\":" << audit.worse_edges << ",\"candidate_conflicting_edges\":" << audit.conflicting_edges
            << ",\"adopted\":" << accepted << ",\"panorama_permitted\":false}\n";
     finish(report);
-    std::cout << "Radial original colour " << raw_fail << " -> " << radial_fail << " failed groups, "
+    progress << "Radial original colour " << raw_fail << " -> " << radial_fail << " failed groups, "
               << audit.new_clipped_centres << " new clips, " << (accepted ? "accepted" : "refused") << std::endl;
 }
 void write_measured_rim_cells(const fs::path &out,std::span<const BoundPhoto> input,
@@ -505,7 +507,7 @@ void write_measured_rim_cells(const fs::path &out,std::span<const BoundPhoto> in
     finish(metrics);
 }
 
-void write_fisheye_seams(const fs::path &out,std::span<const BoundPhoto> input,
+void write_fisheye_seams(std::ostream &progress,const fs::path &out,std::span<const BoundPhoto> input,
                          const FisheyeOriginalRig &rig,std::span<const FisheyeSensor> sensors,
                          std::span<const std::optional<FisheyeAcquiredAperture>> apertures,
                          const FisheyeSpherePreview &reference,const std::array<double,256> &table,bool radial_colour,
@@ -654,14 +656,14 @@ void write_fisheye_seams(const fs::path &out,std::span<const BoundPhoto> input,
             << ",\"seams_supported\":" << cut.seams_supported()
             << ",\"panorama_permitted\":false}\n";
     finish(metrics);
-    std::cout << "Fisheye original RGB seams " << cut.nearest_conflicting_seams << " -> "
+    progress << "Fisheye original RGB seams " << cut.nearest_conflicting_seams << " -> "
               << cut.conflicting_seams << " conflicts, " << cut.nearest_worse_edges
               << " new or worsened edges" << std::endl;
     if (!rim_black_levels.empty())
         write_measured_rim_cells(out/"measured-rim",input,rig,sensors,apertures,rim_black_levels,reference,cut,
                                  nominal_owners,slots,table,sample);
     if (radial_colour) {
-        review_radial_colour(out/"radial-colour",slots,sample,cut,reference.mask,largest_radius_squared);
+        review_radial_colour(progress,out/"radial-colour",slots,sample,cut,reference.mask,largest_radius_squared);
         std::vector<RadialNativeColour> originals;
         for (std::size_t i = 0; i < observed.size(); ++i) {
             const auto &p = observed[i];
@@ -674,7 +676,7 @@ void write_fisheye_seams(const fs::path &out,std::span<const BoundPhoto> input,
                                  p[1]->optical_radius_squared});
         }
         if (!originals.empty())
-            review_radial_colour(out/"radial-colour-native",slots,sample,cut,reference.mask,largest_radius_squared,originals);
+            review_radial_colour(progress,out/"radial-colour-native",slots,sample,cut,reference.mask,largest_radius_squared,originals);
     }
 }
 struct OpticalCoverageSnapshot {
@@ -682,7 +684,7 @@ struct OpticalCoverageSnapshot {
     std::vector<std::uint8_t> owners;
     std::size_t width;
 };
-OpticalCoverageSnapshot review_lens_apertures(const fs::path &out,std::span<const BoundPhoto> input,std::span<const RgbImage> work,
+OpticalCoverageSnapshot review_lens_apertures(std::ostream &progress,const fs::path &out,std::span<const BoundPhoto> input,std::span<const RgbImage> work,
                            const FisheyeOriginalRig &rig,const std::array<double,256> &table,bool compose_seams,
                            bool radial_colour,std::span<const SeriesFitMatch> matched_originals,bool rim_cells,
                            std::size_t width=panorama::fisheye_cli::default_sphere_width,bool relative_aperture=false,
@@ -859,10 +861,10 @@ OpticalCoverageSnapshot review_lens_apertures(const fs::path &out,std::span<cons
         report<<",\"device_aperture_sources\":"<<device_sources;
     report<<",\"geometry_or_seam_certified\":false,\"panorama_permitted\":false}\n";
     finish(report);
-    std::cout << "Aperture support " << clipped.visible() << '/' << prior.visible() << ' '
+    progress << "Aperture support " << clipped.visible() << '/' << prior.visible() << ' '
               << cells << " full cells, " << switched << " source repairs" << std::endl;
     if (compose_seams)
-        write_fisheye_seams(out/"seams",input,rig,sensors,apertures,clipped,table,radial_colour,matched_originals,
+        write_fisheye_seams(progress,out/"seams",input,rig,sensors,apertures,clipped,table,radial_colour,matched_originals,
                              rim_black_levels,prior.owner);
     for (std::size_t f = 0; f < apertures.size(); ++f)
         if (!rig.poses[f])
@@ -1067,7 +1069,7 @@ void copy_native_reference(const fs::path &root,const fs::path &out,const fs::pa
         fs::copy_file(reference/name,out/name);
     fs::copy_file(root/"original-anchors.csv",out/"original-anchors.csv");
 }
-OriginalCalibrationReview review_optical_centre(const fs::path &root,std::span<const BoundPhoto> input,
+OriginalCalibrationReview review_optical_centre(std::ostream &progress,const fs::path &root,std::span<const BoundPhoto> input,
                                                  const FisheyeRotationReview &working,
                                                  std::span<const SeriesFitMatch> claims,
                                                  std::span<const std::optional<SeriesFitMatch>> measured,
@@ -1084,7 +1086,7 @@ OriginalCalibrationReview review_optical_centre(const fs::path &root,std::span<c
     selection << "{\"selected_for_aperture_and_plane_diagnostics\":" << std::boolalpha << trial.nonregression
               << ",\"panorama_permitted\":false}\n";
     finish(selection);
-    std::cout << "Shared optical centre "
+    progress << "Shared optical centre "
               << (trial.nonregression ? "passed frozen original guards" : "refused by frozen original guards")
               << std::endl;
     return trial.nonregression ? std::move(trial) : prior;
@@ -1117,7 +1119,7 @@ std::optional<OriginalCalibrationReview> review_dual_optical_centres(
     finish(decision);
     return selected ? std::move(trial) : std::nullopt;
 }
-OriginalCalibrationReview review_radial_shape(const fs::path &root,std::span<const BoundPhoto> input,
+OriginalCalibrationReview review_radial_shape(std::ostream &progress,const fs::path &root,std::span<const BoundPhoto> input,
                                                const FisheyeRotationReview &working,
                                                std::span<const SeriesFitMatch> claims,
                                                std::span<const std::optional<SeriesFitMatch>> measured,
@@ -1134,7 +1136,7 @@ OriginalCalibrationReview review_radial_shape(const fs::path &root,std::span<con
     selection << "{\"selected_for_aperture_and_plane_diagnostics\":" << std::boolalpha << trial.nonregression
               << ",\"panorama_permitted\":false}\n";
     finish(selection);
-    std::cout << "Higher-order radial shape "
+    progress << "Higher-order radial shape "
               << (trial.nonregression ? "passed frozen original guards" : "refused by frozen original guards")
               << std::endl;
     return trial.nonregression ? std::move(trial) : prior;
@@ -1217,7 +1219,7 @@ std::optional<FisheyeRadialProfile> guard_training_profile(const fs::path &ledge
     return chosen;
 }
 
-std::optional<OriginalCalibrationReview> review_radial_profile(const fs::path &root,std::span<const BoundPhoto> input,
+std::optional<OriginalCalibrationReview> review_radial_profile(std::ostream &progress,const fs::path &root,std::span<const BoundPhoto> input,
         const FisheyeRotationReview &working,std::span<const SeriesFitMatch> claims,
         const OriginalCalibrationReview &prior,const std::array<double,256> &table) {
     const auto out=root/"radial-profile";
@@ -1464,7 +1466,7 @@ std::optional<OriginalCalibrationReview> review_radial_profile(const fs::path &r
     fs::copy_file(out/"profile-training.csv",ledger/"profile-training.csv");
     auto joint_report=open_summary(ledger,joint.rank,joint.steps);
     auto evaluated=evaluate(ledger,joint.rig,protected_rig,joint_report,true);
-    std::cout<<"Joint original optics and poses "
+    progress<<"Joint original optics and poses "
              <<(evaluated.nonregression ? "passed frozen original guards" : "refused by frozen original guards")
              <<std::endl;
     if (evaluated.nonregression)
@@ -1482,7 +1484,7 @@ FisheyeSensor plane_camera(const BoundPhoto &f,const FisheyeOriginalRig &rig,std
     return shifted.sensor(f.work);
 }
 using FloorTransfer = std::function<std::array<NativeCoordinateMap,2>(std::size_t reference)>;
-void review_floor_gap(const fs::path &out,std::span<const BoundPhoto> photos,std::span<const RgbImage> work,
+void review_floor_gap(std::ostream &progress,const fs::path &out,std::span<const BoundPhoto> photos,std::span<const RgbImage> work,
                       std::size_t f,const RgbImage &original,const FisheyeSensor &camera,const FisheyePlaneMap &plane,
                       const OpticalCoverageSnapshot &coverage,const FloorTransfer &maps,
                       const std::array<double,256> &table) {
@@ -1623,11 +1625,11 @@ void review_floor_gap(const fs::path &out,std::span<const BoundPhoto> photos,std
         mark(p,{61,225,252});
     picture.text(20,595,"CYAN PROJECTED GAP / GREEN ORIGINAL RGB PASS / ORANGE FAILED NATIVE CHECK",1);
     picture.save(out/"gap-local-evidence.png");
-    std::cout << "Ground gap F" << f << ' ' << gaps.size() << " candidate centres, " << passed
+    progress << "Ground gap F" << f << ' ' << gaps.size() << " candidate centres, " << passed
               << '/' << attempted << " local original RGB, " << band_passes[1]+band_passes[2]+band_passes[3]
               << " wider confirmations" << std::endl;
 }
-void review_plane_attachments(const fs::path &root,std::span<const BoundPhoto> photos,std::span<const RgbImage> work,
+void review_plane_attachments(std::ostream &progress,const fs::path &root,std::span<const BoundPhoto> photos,std::span<const RgbImage> work,
                               const FisheyeOriginalRig &rig,const FisheyeRotationReview &working,
                               std::span<const SeriesFitMatch> claims,const std::array<double,256> &table,
                               const OpticalCoverageSnapshot *coverage = nullptr) {
@@ -1810,7 +1812,7 @@ void review_plane_attachments(const fs::path &root,std::span<const BoundPhoto> p
                           << ",\"rgb_gained\":" << gained << ",\"rgb_lost\":" << lost;
                 finish(fixed);
                 finish(rgb);
-                std::cout << "Plane original refit F" << f << ' ' << within_new << '/' << heldout_anchors
+                progress << "Plane original refit F" << f << ' ' << within_new << '/' << heldout_anchors
                           << " fixed, " << passed << '/' << attempts << " original RGB" << std::endl;
             }
             candidate << ",\"panorama_permitted\":false}\n";
@@ -1896,7 +1898,7 @@ void review_plane_attachments(const fs::path &root,std::span<const BoundPhoto> p
                            << ",\"panorama_permitted\":false}\n";
                     finish(status);
                     const auto floor_camera = plane_camera(photos[f],rig,shift);
-                    review_floor_gap(dir/"local",photos,work,f,source,floor_camera,q.map,*coverage,
+                    review_floor_gap(progress,dir/"local",photos,work,f,source,floor_camera,q.map,*coverage,
                                      [&](std::size_t j){return maps(q.map,j,shift);},table);
                 }
             }
@@ -1910,7 +1912,7 @@ void review_plane_attachments(const fs::path &root,std::span<const BoundPhoto> p
                 << ",\"training_native_anchors\":" << training_anchors << ",\"heldout_native_anchors\":" << heldout_anchors
                 << ",\"camera_pose_recovered\":false,\"panorama_permitted\":false}\n";
         finish(summary);
-        std::cout << "Plane F" << f << ' ' << fit.heldout_inliers << '/' << fit.held_out << " held out, "
+        progress << "Plane F" << f << ' ' << fit.heldout_inliers << '/' << fit.held_out << " held out, "
                   << raw_pass << '/' << raw_trials << " native RGB, " << training_anchors << '/'
                   << heldout_anchors << " original fitting/check anchors" << std::endl;
     }
@@ -1947,7 +1949,7 @@ std::vector<SeriesFitMatch> read_extra_seeds(const fs::path &path,std::span<cons
         throw std::invalid_argument("Unexpected trailing fisheye proposal data");
     return result;
 }
-void review_supplemental_anchors(const fs::path &root,std::span<const BoundPhoto> input,
+void review_supplemental_anchors(std::ostream &progress,const fs::path &root,std::span<const BoundPhoto> input,
                                  const FisheyeRotationReview &working,std::span<const SeriesFitMatch> claims,
                                  std::span<const std::optional<SeriesFitMatch>> measured,
                                  const OriginalCalibrationReview &prior,std::span<const SeriesFitMatch> seeds,
@@ -2107,7 +2109,7 @@ void review_supplemental_anchors(const fs::path &root,std::span<const BoundPhoto
                << q.x << ',' << q.y << ',' << r.decision << '\n';
     }
     finish(ledger);
-    std::cout << "Supplemental native training anchors " << extra.size() << " / " << seeds.size()
+    progress << "Supplemental native training anchors " << extra.size() << " / " << seeds.size()
               << " (" << pruned << " removed after candidate crop projection)" << std::endl;
     if (extra.empty())
         return;
@@ -2115,31 +2117,16 @@ void review_supplemental_anchors(const fs::path &root,std::span<const BoundPhoto
     review_original_refit(out,input,prior.rig,working,claims,measured,prior.trials,table,extra,extra_windows);
 }
 
-enum class DualCentreReview { none, full_step, half_step };
-
-struct FisheyeReviewOptions {
-    bool remeasure = false, attach_planes = false, measure_apertures = false, compose_seams = false;
-    bool refine_centre = false, floor_gap = false, radial_colour = false, isolate_view = false;
-    bool refine_shape = false, rim_cells = false, refine_profile = false;
-    std::size_t sphere_width=panorama::fisheye_cli::default_sphere_width;
-    bool relative_aperture=false;
-    bool rectilinear=false;
-    bool search_relative_rim=false;
+struct ReviewContext {
+    std::ostream &progress;
     std::optional<DeviceApertureCalibration> device_aperture;
-    bool rectangular_insets=false;
-    std::span<const BracketAperturePair> aperture_pairs;
-    bool rotation_bundle=false;
-    bool rectangular_regions=false;
-    bool bearing_profile=false;
-    bool full_bearing_review=false;
-    DualCentreReview dual_optical_centres=DualCentreReview::none;
 };
-fs::path run_fisheye_review(const fs::path &out,std::span<const BoundPhoto> input,std::span<const RgbImage> work,
+fs::path run_fisheye_review(const ReviewContext &context,const fs::path &out,std::span<const BoundPhoto> input,std::span<const RgbImage> work,
                         std::span<const SeriesFitMatch> claims,std::span<const SeriesFitMatch> extra,
-                        FisheyeReviewOptions options,const FisheyeRotationReview *frozen_fit=nullptr);
+                        ReviewOptions options,const FisheyeRotationReview *frozen_fit=nullptr);
 
-std::vector<std::size_t> capture_render_sources(const fs::path &out,std::span<const BoundPhoto> input,
-        const FisheyeRotationReview &fit,const FisheyeReviewOptions &options) {
+std::vector<std::size_t> capture_render_sources(const ReviewContext &context,const fs::path &out,std::span<const BoundPhoto> input,
+        const FisheyeRotationReview &fit,const ReviewOptions &options) {
     std::vector<std::size_t> located;
     for (std::size_t f=0;f<input.size();++f)
         if (fit.optical_to_reference[f])
@@ -2161,8 +2148,8 @@ std::vector<std::size_t> capture_render_sources(const fs::path &out,std::span<co
         const auto f=located[i];
         const auto image=read_bound(input[f]);
         const auto optical=measure_fisheye_aperture(image,options.relative_aperture,options.search_relative_rim);
-        const auto borrowed=!optical.aperture && !optical.rectangular_corners && options.device_aperture
-            ? device_aperture_for(*options.device_aperture,input[f].path,image) : std::nullopt;
+        const auto borrowed=!optical.aperture && !optical.rectangular_corners && context.device_aperture
+            ? device_aperture_for(*context.device_aperture,input[f].path,image) : std::nullopt;
         const auto inset=options.rectangular_insets &&
             !optical.aperture && !optical.rectangular_corners && !borrowed
             ? measure_rectangular_aperture_inset(image) : std::nullopt;
@@ -2287,11 +2274,11 @@ std::vector<std::size_t> capture_render_sources(const fs::path &out,std::span<co
     return chosen;
 }
 
-fs::path render_capture_working_set(const fs::path &out,std::span<const BoundPhoto> input,
+fs::path render_capture_working_set(const ReviewContext &context,const fs::path &out,std::span<const BoundPhoto> input,
         std::span<const RgbImage> work,std::span<const SeriesFitMatch> claims,const FisheyeRotationReview &fit,
-        FisheyeReviewOptions options) {
+        ReviewOptions options) {
     fs::create_directories(out);
-    const auto sources=capture_render_sources(out,input,fit,options);
+    const auto sources=capture_render_sources(context,out,input,fit,options);
     std::ofstream ledger(out/"capture-selection.csv"),poses(out/"capture-poses.csv");
     ledger<<"original,render,located\n";
     write_poses(poses,fit.optical_to_reference);
@@ -2335,7 +2322,7 @@ fs::path render_capture_working_set(const fs::path &out,std::span<const BoundPho
         compact.claims.push_back(fit.claims[i]);
     }
     options.refine_centre=options.refine_shape=options.refine_profile=options.isolate_view=false;
-    return run_fisheye_review(out,selected,selected_work,selected_claims,{},options,&compact);
+    return run_fisheye_review(context,out,selected,selected_work,selected_claims,{},options,&compact);
 }
 
 std::optional<std::size_t> review_view_consistency(const fs::path &out,
@@ -2375,133 +2362,42 @@ std::optional<std::size_t> review_view_consistency(const fs::path &out,
 }
 } // namespace
 
-int panorama::fisheye_cli::review(int argc,char **argv,bool require_distinct_originals,
-                                   FisheyeMatchProvider match_provider,
-                                   std::span<const BracketAperturePair> aperture_pairs,fs::path *chosen_rig) try {
-    bool remeasure = false, attach_planes = false, measure_apertures = false, compose_seams = false;
-    bool refine_centre = false;
-    bool floor_gap = false;
-    bool radial_colour = false;
-    bool isolate_view = false;
-    bool refine_shape = false;
-    bool rim_cells = false;
-    bool refine_profile = false;
-    bool bearing_profile = false,full_bearing_review=false;
-    DualCentreReview dual_optical_centres=DualCentreReview::none;
-    std::size_t sphere_width=default_sphere_width;
-    bool report_input_quality=false,relative_aperture=false,rectilinear=false,search_relative_rim=false;
-    bool rotation_bundle=false;
-    bool rectangular_insets=false,rectangular_regions=false;
-    std::optional<fs::path> extra_file,device_reference;
-    int first_image = 2;
-    for (; first_image < argc; ++first_image) {
-        const std::string_view option(argv[first_image]);
-        if (option=="--sphere-width" && first_image+1<argc)
-            sphere_width=parse_sphere_width(argv[++first_image]);
-        else if (option == "--refine-original")
-            remeasure = true;
-        else if (option == "--refine-optical-centre") {
-            remeasure = true;
-            refine_centre = true;
-        } else if (option == "--refine-radial-shape") {
-            remeasure = true;
-            refine_centre = true;
-            refine_shape = true;
-        } else if (option == "--refine-radial-profile") {
-            remeasure = true;
-            refine_centre = true;
-            refine_profile = true;
-        } else if (option == "--refine-dual-optical-centres" || option == "--refine-separate-jpeg-centres") {
-            remeasure=true;
-            dual_optical_centres=option == "--refine-dual-optical-centres"
-                ? DualCentreReview::full_step : DualCentreReview::half_step;
-        } else if (option == "--bearing-profile") {
-            bearing_profile=true;
-        } else if (option=="--full-bearing-review") {
-            bearing_profile=true;
-            full_bearing_review=true;
-        }
-        else if (option == "--attach-planes")
-            attach_planes = true;
-        else if (option == "--audit-floor-gap") {
-            remeasure = true;
-            refine_centre = true;
-            attach_planes = true;
-            measure_apertures = true;
-            floor_gap = true;
-        }
-        else if (option == "--lens-aperture")
-            measure_apertures = true;
-        else if (option == "--aperture-seams") {
-            measure_apertures = true;
-            compose_seams = true;
-        } else if (option == "--audit-rim-cells") {
-            measure_apertures = true;
-            compose_seams = true;
-            rim_cells = true;
-        } else if (option == "--aperture-vignetting") {
-            measure_apertures = true;
-            compose_seams = true;
-            radial_colour = true;
-        } else if (option == "--isolate-inconsistent-view") {
-            remeasure = true;
-            isolate_view = true;
-        }
-        else if (option=="--input-quality")
-            report_input_quality=true;
-        else if (option=="--relative-aperture")
-            relative_aperture=true;
-        else if (option=="--search-relative-rim") {
-            relative_aperture=true;
-            search_relative_rim=true;
-        }
-        else if (option=="--device-aperture" && first_image+1<argc)
-            device_reference=argv[++first_image];
-        else if (option=="--rectilinear") {
-            rectilinear=true;
-            remeasure=true;
-        }
-        else if (option=="--rotation-bundle")
-            rotation_bundle=true;
-        else if (option=="--rectangular-insets")
-            rectangular_insets=true;
-        else if (option=="--rectangular-regions")
-            rectangular_regions=true;
-        else if (option == "--extra-anchors" && first_image+1 < argc)
-            extra_file = argv[++first_image];
-        else
-            break;
-    }
-    if (argc-first_image < 2)
+fs::path panorama::fisheye_cli::review_originals(const ReviewRequest &request,std::ostream &progress) {
+    const auto &[out,originals,options,require_distinct_originals,report_input_quality,
+                 extra_file,device_reference,match_provider]=request;
+    if (originals.size()<2)
         throw std::invalid_argument("Fisheye review requires at least two original JPEG or PNG files");
-    if (std::size_t(argc-first_image)>default_fisheye_source_limit && !match_provider)
+    if (originals.size()>default_fisheye_source_limit && !match_provider)
         throw std::invalid_argument("Large capture matching is available through panorama_fisheye");
-    if (sphere_width!=default_sphere_width && !measure_apertures)
+    if (!supported_sphere_width(options.sphere_width))
+        throw std::invalid_argument("Sphere width must be 1024, 2048 or 3840");
+    if (options.floor_gap && (!options.measure_apertures || !options.attach_planes))
+        throw std::invalid_argument("Floor gap review requires aperture and plane measurements");
+    if (options.sphere_width!=default_sphere_width && !options.measure_apertures)
         throw std::invalid_argument("A different sphere width requires an aperture review");
-    if (extra_file && !remeasure)
+    if (extra_file && !options.remeasure)
         throw std::invalid_argument("Extra fisheye anchors require --refine-original");
-    if (dual_optical_centres!=DualCentreReview::none && (argc-first_image!=2 || rectilinear || attach_planes || bearing_profile))
+    if (options.dual_optical_centres!=DualCentreReview::none && (originals.size()!=2 || options.rectilinear || options.attach_planes || options.bearing_profile))
         throw std::invalid_argument("Separate optical centres require two fisheye views without plane or bearing refinement");
-    if (rotation_bundle && !rectilinear)
+    if (options.rotation_bundle && !options.rectilinear)
         throw std::invalid_argument("Rotation bundle requires the rectilinear camera");
-    if (rectilinear && (refine_centre || refine_shape || refine_profile || isolate_view || extra_file))
+    if (options.rectilinear && (options.refine_centre || options.refine_shape || options.refine_profile || options.isolate_view || extra_file))
         throw std::invalid_argument("Rectilinear calibration does not use fisheye radial refinement or isolation");
-    if (device_reference && (!measure_apertures || rectilinear))
+    if (device_reference && (!options.measure_apertures || options.rectilinear))
         throw std::invalid_argument("The device aperture reference requires a fisheye aperture review");
-    if (rectangular_insets && !measure_apertures)
+    if (options.rectangular_insets && !options.measure_apertures)
         throw std::invalid_argument("Inset apertures require an aperture review");
-    if (rectangular_regions && (!measure_apertures || !rectilinear))
+    if (options.rectangular_regions && (!options.measure_apertures || !options.rectilinear))
         throw std::invalid_argument("Local aperture regions require a rectilinear aperture review");
     auto device_aperture=device_reference ? std::optional(measure_device_aperture(*device_reference)) : std::nullopt;
-    const fs::path out(argv[1]);
     if (fs::exists(out) && (!fs::is_directory(out) || !fs::is_empty(out)))
         throw std::invalid_argument("Fisheye output must be new or empty");
     std::vector<RgbImage> work;
     std::vector<BoundPhoto> input;
     constexpr std::size_t prepared_budget=1024ULL*1024*1024;
     std::size_t prepared_bytes=0;
-    for (int i = first_image; i < argc; ++i) {
-        const auto path = fs::canonical(argv[i]);
+    for (const auto &original : originals) {
+        const auto path = fs::canonical(original);
         if (std::ranges::any_of(input,[&](const auto &p){return p.path == path;}))
             throw std::invalid_argument("Duplicate fisheye input");
         const auto source = read_rgb8(path,maximum_resampling_source_pixels);
@@ -2552,8 +2448,8 @@ int panorama::fisheye_cli::review(int argc,char **argv,bool require_distinct_ori
     const auto extra = extra_file ? read_extra_seeds(*extra_file,work) : std::vector<SeriesFitMatch>{};
     std::vector<SeriesFitMatch> claims;
     if (match_provider) {
-        claims=match_provider(work);
-        std::cout<<"OpenCV SIFT on prepared fisheye images: "<<claims.size()<<" proposals"<<std::endl;
+        claims=match_provider(work,progress);
+        progress<<"OpenCV SIFT on prepared fisheye images: "<<claims.size()<<" proposals"<<std::endl;
     } else {
         const auto config=default_series_pair_config();
         detail::AdaptiveFeatureCache features;
@@ -2564,21 +2460,10 @@ int panorama::fisheye_cli::review(int argc,char **argv,bool require_distinct_ori
                 const auto pair=features.align(work[a],work[b],config);
                 for (const auto &p:pair.audit_points)
                     claims.push_back({a,b,p.points,1});
-                std::cout<<"Descriptor pairs "<<++done<<'/'<<total<<std::endl;
+                progress<<"Descriptor pairs "<<++done<<'/'<<total<<std::endl;
             }
     }
-    const auto rig = run_fisheye_review(out,input,work,claims,extra,
-                       {remeasure,attach_planes,measure_apertures,compose_seams,
-                        refine_centre,floor_gap,radial_colour,isolate_view,refine_shape,rim_cells,refine_profile,
-                        sphere_width,relative_aperture,rectilinear,search_relative_rim,std::move(device_aperture),
-                        rectangular_insets,aperture_pairs,rotation_bundle,rectangular_regions,bearing_profile,full_bearing_review,
-                        dual_optical_centres});
-    if (chosen_rig)
-        *chosen_rig = rig;
-    return 0;
-} catch (const std::exception &e) {
-    std::cerr << "panorama_fisheye_review: " << e.what() << '\n';
-    return 2;
+    return run_fisheye_review({progress,std::move(device_aperture)},out,input,work,claims,extra,options);
 }
 
 namespace {
@@ -2600,12 +2485,13 @@ void write_insufficient_overlap(const fs::path &out,const FisheyeRotationReview 
     }
     finish(ledger);
 }
-fs::path run_fisheye_review(const fs::path &out,std::span<const BoundPhoto> input,std::span<const RgbImage> work,
+fs::path run_fisheye_review(const ReviewContext &context,const fs::path &out,std::span<const BoundPhoto> input,std::span<const RgbImage> work,
                         std::span<const SeriesFitMatch> claims,std::span<const SeriesFitMatch> extra,
-                        FisheyeReviewOptions options,const FisheyeRotationReview *frozen_fit) {
+                        ReviewOptions options,const FisheyeRotationReview *frozen_fit) {
+    const auto &[progress,device_aperture]=context;
     const auto &[remeasure,attach_planes,measure_apertures,compose_seams,
                 refine_centre,floor_gap,radial_colour,isolate_view,refine_shape,rim_cells,refine_profile,
-                sphere_width,relative_aperture,rectilinear,search_relative_rim,device_aperture,rectangular_insets,
+                sphere_width,relative_aperture,rectilinear,search_relative_rim,rectangular_insets,
                 aperture_pairs,rotation_bundle,rectangular_regions,bearing_profile,full_bearing_review,dual_optical_centres] = options;
     std::vector<SeriesFrame> frames;
     for (const auto &frame : input)
@@ -2614,7 +2500,7 @@ fs::path run_fisheye_review(const fs::path &out,std::span<const BoundPhoto> inpu
     if (!frozen_fit && (!fit.training_graph_connected || !fit.heldout_graph_connected))
         write_insufficient_overlap(out,fit);
     if (!frozen_fit && input.size()>preferred_spherical_sources)
-        return render_capture_working_set(out,input,work,claims,fit,options);
+        return render_capture_working_set(context,out,input,work,claims,fit,options);
     const FisheyeOriginalRig baseline{fit.projection,fit.focal_per_short_side,0,fit.optical_to_reference};
     const auto sensors = original_sensors(input,baseline);
     fs::create_directories(out);
@@ -2696,7 +2582,7 @@ fs::path run_fisheye_review(const fs::path &out,std::span<const BoundPhoto> inpu
     }
     if (remeasure) {
         finish(anchors);
-        std::cout << "Original anchors " << training_anchors << " training / "
+        progress << "Original anchors " << training_anchors << " training / "
                   << heldout_anchors << " held out" << std::endl;
     }
     // This is a nearest-owner diagnostic over acquired rectangles. It has
@@ -2729,9 +2615,9 @@ fs::path run_fisheye_review(const fs::path &out,std::span<const BoundPhoto> inpu
     const auto final = remeasure && !rectilinear && !frozen_fit
         ? review_original_refit(out,input,baseline,fit,claims,observed,original_trials,table)
         : OriginalCalibrationReview{baseline,std::move(original_trials),false,out};
-    const auto centred = refine_centre ? review_optical_centre(out,input,fit,claims,observed,final,table) : final;
-    const auto shaped = refine_shape ? review_radial_shape(out,input,fit,claims,observed,centred,table) : centred;
-    const auto profile = refine_profile ? review_radial_profile(out,input,fit,claims,shaped,table) : std::nullopt;
+    const auto centred = refine_centre ? review_optical_centre(progress,out,input,fit,claims,observed,final,table) : final;
+    const auto shaped = refine_shape ? review_radial_shape(progress,out,input,fit,claims,observed,centred,table) : centred;
+    const auto profile = refine_profile ? review_radial_profile(progress,out,input,fit,claims,shaped,table) : std::nullopt;
     const auto &usual=profile && profile->nonregression ? *profile : shaped;
     std::optional<FisheyeOriginalRig> full_bearing;
     const auto bearing=bearing_profile ? review_bearing_profile(out,input,fit,claims,observed,usual,table,sphere_width,
@@ -2748,7 +2634,7 @@ fs::path run_fisheye_review(const fs::path &out,std::span<const BoundPhoto> inpu
             if (observed[i] && fit.claims[i].training_inlier)
                 photometric_training.push_back(*observed[i]);
     if (measure_apertures)
-        coverage = review_lens_apertures(out/"aperture",input,work,chosen.rig,table,compose_seams,radial_colour,
+        coverage = review_lens_apertures(progress,out/"aperture",input,work,chosen.rig,table,compose_seams,radial_colour,
                                          photometric_training,rim_cells,sphere_width,relative_aperture,search_relative_rim,
                                          device_aperture ? &*device_aperture : nullptr,rectangular_insets,aperture_pairs,
                                          rectangular_regions,bearing.has_value());
@@ -2776,19 +2662,19 @@ fs::path run_fisheye_review(const fs::path &out,std::span<const BoundPhoto> inpu
         }
         write_poses(poses,rig.poses);
         for (auto *f:{&metrics,&poses,&rays}) finish(*f);
-        (void)review_lens_apertures(proposal/"aperture",input,work,rig,table,compose_seams,radial_colour,
+        (void)review_lens_apertures(progress,proposal/"aperture",input,work,rig,table,compose_seams,radial_colour,
                                    photometric_training,rim_cells,sphere_width,relative_aperture,search_relative_rim,
                                    device_aperture ? &*device_aperture : nullptr,rectangular_insets,aperture_pairs,
                                    rectangular_regions);
     }
     if (measure_apertures && profile && !profile->nonregression)
-        (void)review_lens_apertures(out/"radial-profile/aperture",input,work,profile->rig,table,
+        (void)review_lens_apertures(progress,out/"radial-profile/aperture",input,work,profile->rig,table,
                                    compose_seams,radial_colour,photometric_training,rim_cells);
     if (attach_planes)
-        review_plane_attachments(out,input,work,chosen.rig,fit,claims,table,floor_gap ? &*coverage : nullptr);
+        review_plane_attachments(progress,out,input,work,chosen.rig,fit,claims,table,floor_gap ? &*coverage : nullptr);
     if (!extra.empty())
-        review_supplemental_anchors(out,input,fit,claims,observed,final,extra,table);
-    std::cout << "Fisheye diagnostics in " << out << std::endl;
+        review_supplemental_anchors(progress,out,input,fit,claims,observed,final,extra,table);
+    progress << "Fisheye diagnostics in " << out << std::endl;
     if (!isolate_view)
         return chosen.ledger;
     // Use the training-only rig. A centre adjustment may have been chosen
@@ -2796,7 +2682,7 @@ fs::path run_fisheye_review(const fs::path &out,std::span<const BoundPhoto> inpu
     const auto removed = review_view_consistency(out/"view-consistency",input,final.rig,fit,observed);
     if (!removed)
         return chosen.ledger;
-    std::cout << "Recomputing a separate candidate without inconsistent sensor F" << *removed << std::endl;
+    progress << "Recomputing a separate candidate without inconsistent sensor F" << *removed << std::endl;
     std::vector<BoundPhoto> retained_input;
     std::vector<RgbImage> retained_work;
     std::ofstream membership(out/"view-consistency/retained-frames.csv");
@@ -2820,6 +2706,6 @@ fs::path run_fisheye_review(const fs::path &out,std::span<const BoundPhoto> inpu
     };
     options.isolate_view = false;
     options.full_bearing_review = false;
-    return run_fisheye_review(out/"retained",retained_input,retained_work,retain(claims),retain(extra),options);
+    return run_fisheye_review(context,out/"retained",retained_input,retained_work,retain(claims),retain(extra),options);
 }
 } // namespace

@@ -23,4 +23,7 @@ struct FloorRequest {
 // A preview guide alone never selects a frame or permits publication.
 FloorSelection select_floor(const FloorRequest &request, std::ostream &report);
 
+// Persist the same report as auto-floor.json in the prepared output directory.
+FloorSelection select_floor_and_save(const FloorRequest &request);
+
 } // namespace panorama::fisheye_cli
