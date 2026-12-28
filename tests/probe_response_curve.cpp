@@ -1,3 +1,4 @@
+#include "test_assertions.hpp"
 #include "evidence_space.hpp"
 #include "panorama/codecs.hpp"
 #include "panorama/detail/raster_canvas.hpp"
@@ -25,10 +26,7 @@ namespace fs = std::filesystem;
 using namespace panorama;
 using namespace panorama::response;
 using Table = std::vector<std::vector<std::string>>;
-void require(bool ok, const char *message) {
-    if (!ok)
-        throw std::runtime_error(message);
-}
+using panorama::testing::require;
 double number(const std::string &s) {
     std::size_t used = 0;
     const auto v = std::stod(s, &used);

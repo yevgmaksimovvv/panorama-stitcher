@@ -1,15 +1,13 @@
+#include "run_named_case.hpp"
+#include "test_assertions.hpp"
 #include "panorama/native_coverage_union.hpp"
 #include "reference_coverage_union.hpp"
 #include <algorithm>
 #include <cmath>
-#include <iostream>
 #include <stdexcept>
 using namespace panorama;
 namespace {
-void require(bool v, const char *m) {
-    if (!v)
-        throw std::runtime_error(m);
-}
+using panorama::testing::require;
 ForwardSourceMesh rectangle(double l, double t, double r, double b) {
     const std::array<Point2d, 4> q{{{l, t}, {r, t}, {l, b}, {r, b}}};
     return {1, 1, 2, 2, q};
@@ -124,23 +122,14 @@ void invalid() {
 }
 } // namespace
 int main(int argc, char **argv) {
-    try {
-        require(argc == 2, "Supply coverage union test case");
-        const std::string_view name(argv[1]);
-        if (name == "rectangles")
-            rectangles();
-        else if (name == "diamonds")
-            diamonds();
-        else if (name == "oracle")
-            oracle();
-        else if (name == "subdivision")
-            subdivision();
-        else if (name == "invalid")
-            invalid();
-        else
-            throw std::invalid_argument("Unknown native coverage union test");
-    } catch (const std::exception &e) {
-        std::cerr << e.what() << '\n';
-        return 1;
-    }
+    return panorama::testing::run_named_case(argc, argv,
+        {.usage = "Supply coverage union test case",
+         .unknown = "Unknown native coverage union test"},
+        {
+            {"rectangles", rectangles},
+            {"diamonds", diamonds},
+            {"oracle", oracle},
+            {"subdivision", subdivision},
+            {"invalid", invalid},
+        });
 }

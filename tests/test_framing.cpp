@@ -1,6 +1,7 @@
+#include "run_named_case.hpp"
+#include "test_assertions.hpp"
 #include "panorama/framing.hpp"
 #include <algorithm>
-#include <iostream>
 #include <limits>
 #include <random>
 #include <stdexcept>
@@ -9,19 +10,8 @@
 
 namespace {
 using namespace panorama;
-void require(bool ok, const char *message) {
-    if (!ok)
-        throw std::runtime_error(message);
-}
-template <class F> void rejects(F f) {
-    bool caught = false;
-    try {
-        f();
-    } catch (const std::invalid_argument &) {
-        caught = true;
-    }
-    require(caught, "Invalid framing input accepted");
-}
+using panorama::testing::require;
+constexpr auto rejects = panorama::testing::expect_throw<std::invalid_argument>("Invalid framing input accepted");
 std::optional<PixelRectangle> oracle(std::size_t w, std::size_t h, std::span<const std::uint8_t> mask) {
     std::optional<PixelRectangle> best;
     const auto key = [](const PixelRectangle &r) {
@@ -111,27 +101,17 @@ void budget() {
 }
 } // namespace
 int main(int argc, char **argv) {
-    try {
-        require(argc == 2, "Supply a framing test group");
-        const std::string_view name(argv[1]);
-        if (name == "exhaustive")
-            exhaustive();
-        else if (name == "random")
-            randomized();
-        else if (name == "ties")
-            ties();
-        else if (name == "crop")
-            crop();
-        else if (name == "invalid")
-            invalid();
-        else if (name == "budget")
-            budget();
-        else
-            throw std::invalid_argument("Unknown framing group");
-        std::cout << "PASS " << name << '\n';
-        return 0;
-    } catch (const std::exception &e) {
-        std::cerr << e.what() << '\n';
-        return 1;
-    }
+    return panorama::testing::run_named_case(argc, argv,
+        {.usage = "Supply a framing test group",
+         .unknown = "Unknown framing group",
+         .prefix = "PASS ",
+         .suffix = "\n"},
+        {
+            {"exhaustive", exhaustive},
+            {"random", randomized},
+            {"ties", ties},
+            {"crop", crop},
+            {"invalid", invalid},
+            {"budget", budget},
+        });
 }

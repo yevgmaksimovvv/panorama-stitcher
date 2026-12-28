@@ -1,3 +1,4 @@
+#include "test_assertions.hpp"
 #include "composition_fixture.hpp"
 #include "evidence.hpp"
 #include "pair_support.hpp"
@@ -19,10 +20,7 @@ namespace {
 namespace fs = std::filesystem;
 using namespace panorama;
 using namespace verification;
-void require(bool v, const char *m) {
-    if (!v)
-        throw std::runtime_error(m);
-}
+using panorama::testing::require;
 RgbImage degraded(const RgbImage &input, bool noise) {
     auto out = input;
     std::mt19937 rng(4209);

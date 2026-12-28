@@ -1,3 +1,4 @@
+#include "test_assertions.hpp"
 #include "json_root_flag.hpp"
 #include "panorama/codecs.hpp"
 #include "sha256.hpp"
@@ -21,10 +22,7 @@ using panorama::RgbImage;
 using Matrix = std::array<long double, 9>;
 using Point = std::array<long double, 2>;
 using Colour = std::array<long double, 3>;
-void require(bool ok, const char *message) {
-    if (!ok)
-        throw std::runtime_error(message);
-}
+using panorama::testing::require;
 std::string text(const fs::path &p) {
     require(fs::file_size(p) < 16'000'000, "Missing/oversize native JSON evidence");
     std::ifstream in(p);

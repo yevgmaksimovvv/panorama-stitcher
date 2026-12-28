@@ -1,3 +1,4 @@
+#include "test_assertions.hpp"
 #include "panorama/constraint_atlas.hpp"
 #include <algorithm>
 #include <iostream>
@@ -6,10 +7,7 @@
 
 namespace {
 using namespace panorama;
-void require(bool value, const char *message) {
-    if (!value)
-        throw std::runtime_error(message);
-}
+using panorama::testing::require;
 bool brute(std::size_t sources, std::span<const SeamEdge> edges, std::span<const std::uint16_t> domains,
            std::span<const std::uint16_t> rows) {
     std::size_t count = 1;

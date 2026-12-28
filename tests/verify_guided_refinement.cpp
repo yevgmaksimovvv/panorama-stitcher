@@ -1,3 +1,4 @@
+#include "test_assertions.hpp"
 #include "panorama/codecs.hpp"
 #include "panorama/detail/raster_canvas.hpp"
 #include "panorama/guided_matching.hpp"
@@ -13,10 +14,7 @@
 #include <stdexcept>
 namespace {
 using namespace panorama;
-void require(bool ok, const char *message) {
-    if (!ok)
-        throw std::runtime_error(message);
-}
+using panorama::testing::require;
 } // namespace
 int main(int argc, char **argv) {
     namespace fs = std::filesystem;

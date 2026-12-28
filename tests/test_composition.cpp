@@ -1,3 +1,4 @@
+#include "test_assertions.hpp"
 #include "pair_support.hpp"
 #include "panorama/codecs.hpp"
 #include "panorama/composition.hpp"
@@ -17,19 +18,8 @@
 
 namespace {
 using namespace panorama;
-void require(bool v, const char *s) {
-    if (!v)
-        throw std::runtime_error(s);
-}
-template <class F> void rejects(F f) {
-    bool caught = false;
-    try {
-        f();
-    } catch (const std::exception &) {
-        caught = true;
-    }
-    require(caught, "Invalid composition input accepted");
-}
+using panorama::testing::require;
+constexpr auto rejects = panorama::testing::expect_throw<std::exception>("Invalid composition input accepted");
 void cut_test() {
     std::uint64_t state = 12497;
     const auto random = [&] {

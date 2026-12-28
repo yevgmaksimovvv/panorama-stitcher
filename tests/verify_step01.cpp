@@ -1,3 +1,4 @@
+#include "test_assertions.hpp"
 #include "evidence.hpp"
 #include "fixtures.hpp"
 #include "panorama/codecs.hpp"
@@ -27,10 +28,7 @@
 namespace verification {
 namespace {
 namespace fs = std::filesystem;
-void require(bool condition, const std::string &message) {
-    if (!condition)
-        throw std::runtime_error(message);
-}
+using panorama::testing::require;
 template <class F> void expect_failure(F &&action) {
     bool caught = false;
     try {

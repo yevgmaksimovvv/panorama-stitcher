@@ -1,14 +1,11 @@
+#include "run_named_case.hpp"
+#include "test_assertions.hpp"
 #include "panorama/series_canvas.hpp"
 #include <algorithm>
 #include <cmath>
-#include <iostream>
-#include <stdexcept>
 namespace {
 using namespace panorama;
-void require(bool v, const char *m) {
-    if (!v)
-        throw std::runtime_error(m);
-}
+using panorama::testing::require;
 std::vector<RgbImage> images() {
     return {{2, 2, {255, 0, 0, 255, 0, 0, 255, 0, 0, 255, 0, 0}}, {2, 2, {0, 0, 255, 0, 0, 255, 0, 0, 255, 0, 0, 255}}};
 }
@@ -113,26 +110,17 @@ void perspective() {
 }
 } // namespace
 int main(int argc, char **argv) {
-    try {
-        require(argc == 2, "Expected canvas test");
-        const std::string_view n = argv[1];
-        if (n == "translation")
-            translation();
-        else if (n == "holes")
-            holes();
-        else if (n == "gauge")
-            gauge();
-        else if (n == "interpolation")
-            interpolation();
-        else if (n == "perspective")
-            perspective();
-        else if (n == "invalid")
-            invalid();
-        else
-            throw std::invalid_argument("Unknown canvas test");
-        std::cout << "series_canvas." << n << " passed\n";
-    } catch (const std::exception &e) {
-        std::cerr << e.what() << '\n';
-        return 1;
-    }
+    return panorama::testing::run_named_case(argc, argv,
+        {.usage = "Expected canvas test",
+         .unknown = "Unknown canvas test",
+         .prefix = "series_canvas.",
+         .suffix = " passed\n"},
+        {
+            {"translation", translation},
+            {"holes", holes},
+            {"gauge", gauge},
+            {"interpolation", interpolation},
+            {"perspective", perspective},
+            {"invalid", invalid},
+        });
 }

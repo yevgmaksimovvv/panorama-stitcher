@@ -1,3 +1,4 @@
+#include "test_assertions.hpp"
 #include "pair_fixtures.hpp"
 #include "pair_support.hpp"
 #include "panorama/adaptive_alignment.hpp"
@@ -17,10 +18,7 @@
 namespace {
 using namespace panorama;
 namespace fs = std::filesystem;
-void require(bool ok, const char *text) {
-    if (!ok)
-        throw std::runtime_error(text);
-}
+using panorama::testing::require;
 std::string kind(SpatialOmission k) {
     return k == SpatialOmission::row ? "row" : k == SpatialOmission::column ? "column" : "cell";
 }

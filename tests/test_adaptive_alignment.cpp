@@ -1,24 +1,14 @@
+#include "run_named_case.hpp"
+#include "test_assertions.hpp"
 #include "panorama/adaptive_alignment.hpp"
 #include <algorithm>
 #include <cmath>
-#include <iostream>
 #include <stdexcept>
 
 namespace {
 using namespace panorama;
-void require(bool v, const char *m) {
-    if (!v)
-        throw std::runtime_error(m);
-}
-template <class F> void rejects(F f) {
-    bool caught = false;
-    try {
-        f();
-    } catch (const std::exception &) {
-        caught = true;
-    }
-    require(caught, "Invalid adaptive input accepted");
-}
+using panorama::testing::require;
+constexpr auto rejects = panorama::testing::expect_throw<std::exception>("Invalid adaptive input accepted");
 std::vector<PointPair> grid(double shift = 0) {
     std::vector<PointPair> out;
     for (int y = 0; y < 6; ++y)
@@ -157,32 +147,19 @@ void budget() {
 }
 } // namespace
 int main(int argc, char **argv) {
-    try {
-        if (argc != 2)
-            throw std::invalid_argument("Expected adaptive alignment test");
-        const std::string_view n = argv[1];
-        if (n == "ambiguous")
-            ambiguous();
-        else if (n == "duplicate")
-            duplicate();
-        else if (n == "retained")
-            retained();
-        else if (n == "image_policy")
-            image_policy();
-        else if (n == "cumulative")
-            cumulative();
-        else if (n == "quality")
-            quality();
-        else if (n == "refusal")
-            refusal();
-        else if (n == "budget")
-            budget();
-        else
-            throw std::invalid_argument("Unknown adaptive alignment test");
-        std::cout << "adaptive_alignment." << n << " passed\n";
-        return 0;
-    } catch (const std::exception &e) {
-        std::cerr << e.what() << '\n';
-        return 1;
-    }
+    return panorama::testing::run_named_case(argc, argv,
+        {.usage = "Expected adaptive alignment test",
+         .unknown = "Unknown adaptive alignment test",
+         .prefix = "adaptive_alignment.",
+         .suffix = " passed\n"},
+        {
+            {"ambiguous", ambiguous},
+            {"duplicate", duplicate},
+            {"retained", retained},
+            {"image_policy", image_policy},
+            {"cumulative", cumulative},
+            {"quality", quality},
+            {"refusal", refusal},
+            {"budget", budget},
+        });
 }

@@ -1,3 +1,4 @@
+#include "test_assertions.hpp"
 #include "evidence.hpp"
 #include "pair_support.hpp"
 #include "panorama/alignment.hpp"
@@ -20,10 +21,7 @@ namespace {
 namespace fs = std::filesystem;
 using namespace panorama;
 using namespace verification;
-void require(bool value, const char *message) {
-    if (!value)
-        throw std::runtime_error(message);
-}
+using panorama::testing::require;
 void certify(const RegionAnalysis &a, const RgbImage &input) {
     const auto &m = a.map;
     require(m.step == 1, "Real NMS certificate requires original-resolution fixture");

@@ -1,26 +1,17 @@
+#include "run_named_case.hpp"
+#include "test_assertions.hpp"
 #include "panorama/native_blend.hpp"
 #include "panorama/resampling.hpp"
 #include <algorithm>
 #include <cmath>
-#include <iostream>
 #include <limits>
 #include <stdexcept>
 
 namespace {
 using namespace panorama;
-void require(bool ok, const char *message) {
-    if (!ok)
-        throw std::runtime_error(message);
-}
-template <class F> void rejects(F f) {
-    bool rejected = false;
-    try {
-        f();
-    } catch (const std::exception &) {
-        rejected = true;
-    }
-    require(rejected, "Invalid native blend input was accepted");
-}
+using panorama::testing::require;
+constexpr auto rejects =
+    panorama::testing::expect_throw<std::exception>("Invalid native blend input was accepted");
 struct Fixture {
     std::vector<RgbImage> originals, working_images;
     SeriesPipelineResult geometry;
@@ -240,28 +231,18 @@ void range() {
 }
 } // namespace
 int main(int argc, char **argv) {
-    try {
-        require(argc == 2, "Expected native blend test name");
-        const std::string_view name(argv[1]);
-        if (name == "transfer")
-            transfer();
-        else if (name == "detail")
-            detail();
-        else if (name == "clipping")
-            clipping();
-        else if (name == "guard")
-            guard();
-        else if (name == "binding")
-            binding();
-        else if (name == "invalid")
-            invalid();
-        else if (name == "range")
-            range();
-        else
-            throw std::invalid_argument("Unknown native blend test");
-        std::cout << "native blend " << name << " passed\n";
-    } catch (const std::exception &e) {
-        std::cerr << e.what() << '\n';
-        return 1;
-    }
+    return panorama::testing::run_named_case(argc, argv,
+        {.usage = "Expected native blend test name",
+         .unknown = "Unknown native blend test",
+         .prefix = "native blend ",
+         .suffix = " passed\n"},
+        {
+            {"transfer", transfer},
+            {"detail", detail},
+            {"clipping", clipping},
+            {"guard", guard},
+            {"binding", binding},
+            {"invalid", invalid},
+            {"range", range},
+        });
 }

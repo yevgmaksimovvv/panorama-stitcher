@@ -1,3 +1,4 @@
+#include "test_assertions.hpp"
 #include "panorama/codecs.hpp"
 #include "panorama/quality.hpp"
 #include "reference_quality.hpp"
@@ -13,22 +14,11 @@
 #include <string_view>
 
 namespace {
-void require(bool condition, const char *message) {
-    if (!condition)
-        throw std::runtime_error(message);
-}
+using panorama::testing::require;
 void near(double a, double b, double tolerance = 1e-6) {
     require(std::isfinite(a) && std::abs(a - b) <= tolerance, "Quality analytic answer mismatch");
 }
-template <class F> void throws(F action) {
-    bool caught = false;
-    try {
-        action();
-    } catch (const std::exception &) {
-        caught = true;
-    }
-    require(caught, "Quality input was not rejected");
-}
+constexpr auto throws = panorama::testing::expect_throw<std::exception>("Quality input was not rejected");
 panorama::RgbImage constant(std::size_t w, std::size_t h, std::uint8_t code) {
     return {w, h, std::vector<std::uint8_t>(3 * w * h, code)};
 }
@@ -111,6 +101,9 @@ void invalid_test() {
     check(c);
     c = {};
     c.shadow_threshold = 250;
+    check(c);
+    c = {};
+    c.channel_clip_threshold = 246;
     check(c);
     throws([] { (void)panorama::analyze_quality(panorama::RgbImage{2, 2, {1}}); });
     throws([] { (void)panorama::analyze_quality(panorama::RgbImage{8000001, 1, {}}); });

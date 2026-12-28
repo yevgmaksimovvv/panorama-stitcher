@@ -1,3 +1,4 @@
+#include "test_assertions.hpp"
 #include "panorama/codecs.hpp"
 #include "panorama/composition.hpp"
 #include "panorama/filters.hpp"
@@ -14,10 +15,7 @@
 
 namespace {
 using namespace panorama;
-void require(bool ok, const char *message) {
-    if (!ok)
-        throw std::runtime_error(message);
-}
+using panorama::testing::require;
 RgbImage fixture() {
     const auto path = std::filesystem::path(PANORAMA_SOURCE_DIR) / "data/real/coffee.png";
     require(verification::file_sha256(path) == PANORAMA_COFFEE_SHA, "Coffee fixture differs from the pinned source");

@@ -1,3 +1,5 @@
+#include "run_named_case.hpp"
+#include "test_assertions.hpp"
 #include "panorama/regional_alignment.hpp"
 #include "reference_geometry.hpp"
 #include <algorithm>
@@ -6,19 +8,9 @@
 #include <stdexcept>
 namespace {
 using namespace panorama;
-void require(bool ok, const char *text) {
-    if (!ok)
-        throw std::runtime_error(text);
-}
-template <class F> void rejects(F f) {
-    bool caught = false;
-    try {
-        f();
-    } catch (const std::exception &) {
-        caught = true;
-    }
-    require(caught, "Invalid regional controller state accepted");
-}
+using panorama::testing::require;
+constexpr auto rejects =
+    panorama::testing::expect_throw<std::exception>("Invalid regional controller state accepted");
 RgbImage texture(int shift = 0) {
     RgbImage out{320, 256, std::vector<std::uint8_t>(320 * 256 * 3)};
     for (std::size_t y = 0; y < 256; ++y)
@@ -184,30 +176,19 @@ void invalid() {
 }
 } // namespace
 int main(int argc, char **argv) {
-    try {
-        require(argc == 2, "Expected regional controller test");
-        const std::string_view n = argv[1];
-        if (n == "exact")
-            exact();
-        else if (n == "refusal")
-            refusal();
-        else if (n == "positive")
-            positive();
-        else if (n == "common")
-            common();
-        else if (n == "budget")
-            budget();
-        else if (n == "boundary")
-            boundary();
-        else if (n == "registration")
-            registration();
-        else if (n == "invalid")
-            invalid();
-        else
-            throw std::invalid_argument("Unknown regional controller test");
-        std::cout << "regional_alignment." << n << " passed\n";
-    } catch (const std::exception &e) {
-        std::cerr << e.what() << '\n';
-        return 1;
-    }
+    return panorama::testing::run_named_case(argc, argv,
+        {.usage = "Expected regional controller test",
+         .unknown = "Unknown regional controller test",
+         .prefix = "regional_alignment.",
+         .suffix = " passed\n"},
+        {
+            {"exact", exact},
+            {"refusal", refusal},
+            {"positive", positive},
+            {"common", common},
+            {"budget", budget},
+            {"boundary", boundary},
+            {"registration", registration},
+            {"invalid", invalid},
+        });
 }

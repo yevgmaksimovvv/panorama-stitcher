@@ -1,3 +1,4 @@
+#include "test_assertions.hpp"
 #include "json_root_flag.hpp"
 #include "panorama/codecs.hpp"
 #include "panorama/native_border_reconstruction.hpp"
@@ -13,19 +14,9 @@
 #include <stdexcept>
 using namespace panorama;
 namespace {
-void require(bool v, const char *m) {
-    if (!v)
-        throw std::runtime_error(m);
-}
-template <class F> void rejects(F f) {
-    bool failed = false;
-    try {
-        f();
-    } catch (const std::exception &) {
-        failed = true;
-    }
-    require(failed, "Invalid or stale area review was accepted");
-}
+using panorama::testing::require;
+constexpr auto rejects =
+    panorama::testing::expect_throw<std::exception>("Invalid or stale area review was accepted");
 struct Fixture {
     std::vector<RgbImage> images;
     SeriesComposition base;

@@ -1,3 +1,5 @@
+#include "run_named_case.hpp"
+#include "test_assertions.hpp"
 #include "panorama/geometry.hpp"
 #include <algorithm>
 #include <cmath>
@@ -6,19 +8,9 @@
 #include <stdexcept>
 namespace {
 using namespace panorama;
-void require(bool b, const char *m) {
-    if (!b)
-        throw std::runtime_error(m);
-}
-template <class F> void rejects(F f) {
-    bool caught = false;
-    try {
-        f();
-    } catch (const std::invalid_argument &) {
-        caught = true;
-    }
-    require(caught, "Invalid ranked geometry input accepted");
-}
+using panorama::testing::require;
+constexpr auto rejects =
+    panorama::testing::expect_throw<std::invalid_argument>("Invalid ranked geometry input accepted");
 std::vector<PointPair> cloud() {
     std::vector<PointPair> out;
     std::mt19937 random(7321);
@@ -100,28 +92,17 @@ void invalid() {
 }
 } // namespace
 int main(int argc, char **argv) {
-    try {
-        if (argc != 2)
-            throw std::invalid_argument("Expected ranked geometry test");
-        const std::string_view n = argv[1];
-        if (n == "ranked")
-            ranked();
-        else if (n == "adversarial")
-            adversarial();
-        else if (n == "tied")
-            tied();
-        else if (n == "budget")
-            budget();
-        else if (n == "exhaustive")
-            exhaustive();
-        else if (n == "invalid")
-            invalid();
-        else
-            throw std::invalid_argument("Unknown ranked geometry test");
-        std::cout << "ranked_geometry." << n << " passed\n";
-        return 0;
-    } catch (const std::exception &e) {
-        std::cerr << e.what() << '\n';
-        return 1;
-    }
+    return panorama::testing::run_named_case(argc, argv,
+        {.usage = "Expected ranked geometry test",
+         .unknown = "Unknown ranked geometry test",
+         .prefix = "ranked_geometry.",
+         .suffix = " passed\n"},
+        {
+            {"ranked", ranked},
+            {"adversarial", adversarial},
+            {"tied", tied},
+            {"budget", budget},
+            {"exhaustive", exhaustive},
+            {"invalid", invalid},
+        });
 }

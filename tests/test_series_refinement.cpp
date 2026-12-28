@@ -1,18 +1,16 @@
+#include "run_named_case.hpp"
+#include "test_assertions.hpp"
 #include "panorama/series_grid_matching.hpp"
 #include "panorama/series_match_refinement.hpp"
 #include "panorama/series_refinement.hpp"
 #include "reference_series_refinement.hpp"
 #include <algorithm>
 #include <cmath>
-#include <iostream>
 #include <limits>
 #include <stdexcept>
 namespace {
 using namespace panorama;
-void require(bool ok, const char *message) {
-    if (!ok)
-        throw std::runtime_error(message);
-}
+using panorama::testing::require;
 struct Fixture {
     std::vector<SeriesFrame> frames;
     std::vector<Homography> initial;
@@ -168,15 +166,7 @@ void projective_oracle() {
         }
     }
 }
-template <class F> void rejects(F f) {
-    bool rejected = false;
-    try {
-        f();
-    } catch (const std::exception &) {
-        rejected = true;
-    }
-    require(rejected, "Invalid joint fitting input accepted");
-}
+constexpr auto rejects = panorama::testing::expect_throw<std::exception>("Invalid joint fitting input accepted");
 void invalid() {
     auto f = fixture(3, true);
     rejects([&] { (void)refine_series_projective(f.frames, f.matches, f.initial, 3); });
@@ -353,36 +343,22 @@ void grid_unknown() {
 }
 } // namespace
 int main(int argc, char **argv) {
-    try {
-        require(argc == 2, "Expected joint refinement test name");
-        const std::string_view n = argv[1];
-        if (n == "exact")
-            exact();
-        else if (n == "convergence")
-            convergence();
-        else if (n == "robust")
-            robust();
-        else if (n == "oracle")
-            numerical_oracle();
-        else if (n == "projective_oracle")
-            projective_oracle();
-        else if (n == "invalid")
-            invalid();
-        else if (n == "budget")
-            budget();
-        else if (n == "image_centres")
-            image_centres();
-        else if (n == "image_bounds")
-            image_bounds();
-        else if (n == "grid_matching")
-            grid_matching();
-        else if (n == "grid_unknown")
-            grid_unknown();
-        else
-            throw std::invalid_argument("Unknown refinement test");
-        std::cout << "series_refinement." << n << " passed\n";
-    } catch (const std::exception &e) {
-        std::cerr << e.what() << '\n';
-        return 1;
-    }
+    return panorama::testing::run_named_case(argc, argv,
+        {.usage = "Expected joint refinement test name",
+         .unknown = "Unknown refinement test",
+         .prefix = "series_refinement.",
+         .suffix = " passed\n"},
+        {
+            {"exact", exact},
+            {"convergence", convergence},
+            {"robust", robust},
+            {"oracle", numerical_oracle},
+            {"projective_oracle", projective_oracle},
+            {"invalid", invalid},
+            {"budget", budget},
+            {"image_centres", image_centres},
+            {"image_bounds", image_bounds},
+            {"grid_matching", grid_matching},
+            {"grid_unknown", grid_unknown},
+        });
 }

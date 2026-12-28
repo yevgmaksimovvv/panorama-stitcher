@@ -1,3 +1,4 @@
+#include "test_assertions.hpp"
 #include "panorama/codecs.hpp"
 #include "panorama/detail/colour_correspondences.hpp"
 #include "panorama/series_photometry.hpp"
@@ -11,19 +12,9 @@
 #include <stdexcept>
 namespace {
 using namespace panorama;
-void require(bool value, const char *message) {
-    if (!value)
-        throw std::runtime_error(message);
-}
-template <class F> void rejects(F function) {
-    bool rejected = false;
-    try {
-        function();
-    } catch (const std::exception &) {
-        rejected = true;
-    }
-    require(rejected, "Malformed or refused photometry exposed accepted maps");
-}
+using panorama::testing::require;
+constexpr auto rejects =
+    panorama::testing::expect_throw<std::exception>("Malformed or refused photometry exposed accepted maps");
 constexpr std::array<double, 5> exposure{1, .8, .5, .25, .08}, offset{0, .015, .025, .005, .01};
 constexpr std::array<double, 5> warp{0, .025, -.035, .045, -.02};
 // Independent scalar polynomial and bracketed inverse; no production warp or

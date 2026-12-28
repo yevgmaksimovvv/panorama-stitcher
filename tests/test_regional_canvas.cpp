@@ -1,24 +1,14 @@
+#include "run_named_case.hpp"
+#include "test_assertions.hpp"
 #include "panorama/regional_canvas.hpp"
 #include "panorama/series_canvas.hpp"
 #include <algorithm>
 #include <cmath>
-#include <iostream>
 #include <stdexcept>
 namespace {
 using namespace panorama;
-void require(bool ok, const char *message) {
-    if (!ok)
-        throw std::runtime_error(message);
-}
-template <class F> void rejects(F f) {
-    bool caught = false;
-    try {
-        f();
-    } catch (const std::exception &) {
-        caught = true;
-    }
-    require(caught, "Invalid full-canvas input accepted");
-}
+using panorama::testing::require;
+constexpr auto rejects = panorama::testing::expect_throw<std::exception>("Invalid full-canvas input accepted");
 RgbImage image(std::size_t w = 64, std::size_t h = 64) {
     RgbImage out{w, h, std::vector<std::uint8_t>(3 * w * h)};
     for (std::size_t y = 0; y < h; ++y)
@@ -242,34 +232,21 @@ void invalid() {
 }
 } // namespace
 int main(int argc, char **argv) {
-    try {
-        require(argc == 2, "Expected regional canvas test name");
-        const std::string_view n = argv[1];
-        if (n == "translation")
-            translation();
-        else if (n == "collision")
-            collision();
-        else if (n == "gap")
-            gap();
-        else if (n == "corner")
-            corner();
-        else if (n == "target_complete")
-            target_complete();
-        else if (n == "target_missing")
-            target_missing();
-        else if (n == "target_ambiguous")
-            target_ambiguous();
-        else if (n == "clipping")
-            clipping();
-        else if (n == "projective")
-            projective();
-        else if (n == "invalid")
-            invalid();
-        else
-            throw std::invalid_argument("Unknown regional canvas test");
-        std::cout << "regional_canvas." << n << " passed\n";
-    } catch (const std::exception &e) {
-        std::cerr << e.what() << '\n';
-        return 1;
-    }
+    return panorama::testing::run_named_case(argc, argv,
+        {.usage = "Expected regional canvas test name",
+         .unknown = "Unknown regional canvas test",
+         .prefix = "regional_canvas.",
+         .suffix = " passed\n"},
+        {
+            {"translation", translation},
+            {"collision", collision},
+            {"gap", gap},
+            {"corner", corner},
+            {"target_complete", target_complete},
+            {"target_missing", target_missing},
+            {"target_ambiguous", target_ambiguous},
+            {"clipping", clipping},
+            {"projective", projective},
+            {"invalid", invalid},
+        });
 }

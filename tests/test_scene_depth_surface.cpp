@@ -1,3 +1,5 @@
+#include "run_named_case.hpp"
+#include "test_assertions.hpp"
 #include "panorama/scene_depth_surface.hpp"
 #include "panorama/scene_depth_sweep.hpp"
 #include "panorama/scene_depth_refinement.hpp"
@@ -8,16 +10,12 @@
 #include <algorithm>
 #include <cmath>
 #include <iostream>
-#include <stdexcept>
 
 namespace {
 using namespace panorama;
 constexpr PinholeIntrinsics intrinsics{241,201,100,100,120,100};
 const RotationCamera camera(intrinsics,identity_homography);
-void require(bool ok, const char *message) {
-    if (!ok)
-        throw std::runtime_error(message);
-}
+using panorama::testing::require;
 Direction3d landmark(Point2d p, double z) {
     return {(p.x-intrinsics.cx)*z/intrinsics.fx,(p.y-intrinsics.cy)*z/intrinsics.fy,z};
 }
@@ -337,31 +335,19 @@ void reanchor() {
     require(!triangulate_fixed_scene_track(cameras,centres,parallel),"Parallel rays fabricated finite depth");
 }
 } // namespace
-int main(int argc, char **argv) try {
-    require(argc == 2,"Supply a scene depth case");
-    const std::string_view name(argv[1]);
-    if (name == "plane")
-        plane();
-    else if (name == "calibrated_track_mesh")
-        calibrated_track_mesh();
-    else if (name == "occlusion")
-        occlusion();
-    else if (name == "rgb")
-        rgb();
-    else if (name == "native_lift")
-        native_lift();
-    else if (name == "sweep")
-        sweep();
-    else if (name == "depth_residual")
-        depth_residual();
-    else if (name == "refinement_guard")
-        refinement_guard();
-    else if (name == "reanchor")
-        reanchor();
-    else
-        throw std::invalid_argument("Unknown scene depth test");
-    return 0;
-} catch (const std::exception &e) {
-    std::cerr << e.what() << '\n';
-    return 1;
+int main(int argc, char **argv) {
+    return panorama::testing::run_named_case(argc, argv,
+        {.usage = "Supply a scene depth case",
+         .unknown = "Unknown scene depth test"},
+        {
+            {"plane", plane},
+            {"calibrated_track_mesh", calibrated_track_mesh},
+            {"occlusion", occlusion},
+            {"rgb", rgb},
+            {"native_lift", native_lift},
+            {"sweep", sweep},
+            {"depth_residual", depth_residual},
+            {"refinement_guard", refinement_guard},
+            {"reanchor", reanchor},
+        });
 }

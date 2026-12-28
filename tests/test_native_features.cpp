@@ -1,3 +1,4 @@
+#include "test_assertions.hpp"
 #include "panorama/codecs.hpp"
 #include "panorama/inverse_mesh.hpp"
 #include "panorama/local_projective_model.hpp"
@@ -9,10 +10,7 @@
 #include <iostream>
 #include <stdexcept>
 using namespace panorama;
-void require(bool ok, const char *message) {
-    if (!ok)
-        throw std::runtime_error(message);
-}
+using panorama::testing::require;
 RgbImage crop(const RgbImage &image, std::size_t x0, std::size_t y0, std::size_t w, std::size_t h) {
     RgbImage out{w, h, std::vector<std::uint8_t>(3 * w * h)};
     for (std::size_t y = 0; y < h; ++y)

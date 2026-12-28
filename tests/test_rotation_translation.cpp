@@ -1,9 +1,10 @@
+#include "run_named_case.hpp"
+#include "test_assertions.hpp"
 #include "panorama/rotation_translation.hpp"
 #include "panorama/fisheye_rotation.hpp"
 
 #include <cmath>
 #include <iostream>
-#include <stdexcept>
 
 namespace {
 using namespace panorama;
@@ -13,10 +14,7 @@ constexpr PinholeIntrinsics right_k{755,606,746,712,377,302.5};
 constexpr Vec baseline{.24,-.05,.09};
 constexpr double yaw = .08, left_beta = -.06, right_beta = .12;
 
-void require(bool pass, const char *message) {
-    if (!pass)
-        throw std::runtime_error(message);
-}
+using panorama::testing::require;
 struct Cameras {
     RotationCamera left{left_k,identity_homography,left_beta};
     RotationCamera right{right_k,
@@ -178,23 +176,15 @@ void fisheye() {
 }
 } // namespace
 
-int main(int argc, char **argv) try {
-    require(argc == 2, "Supply a translation geometry test");
-    const std::string_view name(argv[1]);
-    if (name == "translated")
-        translated();
-    else if (name == "pure_rotation")
-        pure_rotation();
-    else if (name == "opposite_motion")
-        opposite_motion();
-    else if (name == "rotation_bias")
-        rotation_bias();
-    else if (name == "fisheye")
-        fisheye();
-    else
-        throw std::invalid_argument("Unknown translation geometry test");
-    return 0;
-} catch (const std::exception &e) {
-    std::cerr << e.what() << '\n';
-    return 1;
+int main(int argc, char **argv) {
+    return panorama::testing::run_named_case(argc, argv,
+        {.usage = "Supply a translation geometry test",
+         .unknown = "Unknown translation geometry test"},
+        {
+            {"translated", translated},
+            {"pure_rotation", pure_rotation},
+            {"opposite_motion", opposite_motion},
+            {"rotation_bias", rotation_bias},
+            {"fisheye", fisheye},
+        });
 }

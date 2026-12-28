@@ -1,3 +1,4 @@
+#include "test_assertions.hpp"
 #include "panorama/spherical_view.hpp"
 #include "panorama/spherical_view_manifest.hpp"
 
@@ -18,10 +19,7 @@ constexpr auto pi=std::numbers::pi;
 constexpr std::size_t w=8,h=4;
 constexpr SphericalViewConfig point{1,1};
 
-void require(bool pass,const char *message) {
-    if (!pass)
-        throw std::runtime_error(message);
-}
+using panorama::testing::require;
 
 std::vector<std::uint8_t> source(auto sample) {
     std::vector<std::uint8_t> result(4*w*h);

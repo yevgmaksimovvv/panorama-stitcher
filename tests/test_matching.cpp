@@ -1,3 +1,4 @@
+#include "test_assertions.hpp"
 #include "pair_support.hpp"
 #include "panorama/matching.hpp"
 #include "reference_matching.hpp"
@@ -11,22 +12,11 @@
 
 namespace {
 using namespace panorama;
-void require(bool v, const char *s) {
-    if (!v)
-        throw std::runtime_error(s);
-}
+using panorama::testing::require;
 void near(double a, double b, double t = 1e-6) {
     require(std::isfinite(a) && std::abs(a - b) <= t, "Patch/matching numeric mismatch");
 }
-template <class F> void rejects(F f) {
-    bool caught = false;
-    try {
-        f();
-    } catch (const std::exception &) {
-        caught = true;
-    }
-    require(caught, "Invalid matching input accepted");
-}
+constexpr auto rejects = panorama::testing::expect_throw<std::exception>("Invalid matching input accepted");
 FloatImage ramp() {
     FloatImage f(61, 61);
     for (std::size_t y = 0; y < 61; ++y)

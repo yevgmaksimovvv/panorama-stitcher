@@ -1,3 +1,4 @@
+#include "test_assertions.hpp"
 #include "cnn_detector.hpp"
 #include "gpu_compute.hpp"
 #include <algorithm>
@@ -10,10 +11,7 @@
 
 namespace {
 using namespace panorama;
-void require(bool condition, const char *message) {
-    if (!condition)
-        throw std::runtime_error(message);
-}
+using panorama::testing::require;
 void near(std::span<const float> a, std::span<const float> b, double tolerance, const char *message) {
     require(a.size() == b.size(), "GPU reference dimensions differ");
     double maximum = 0;

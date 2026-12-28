@@ -1,8 +1,9 @@
+#include "run_named_case.hpp"
+#include "test_assertions.hpp"
 #include "panorama/detail/bounded_curve_qp.hpp"
 #include "panorama/response_curve.hpp"
 #include <algorithm>
 #include <cmath>
-#include <iostream>
 #include <limits>
 #include <numeric>
 #include <random>
@@ -13,19 +14,8 @@
 namespace {
 using namespace panorama;
 using namespace panorama::response;
-void require(bool ok, const char *message) {
-    if (!ok)
-        throw std::runtime_error(message);
-}
-template <class F> void rejects(F f) {
-    bool rejected = false;
-    try {
-        f();
-    } catch (const std::exception &) {
-        rejected = true;
-    }
-    require(rejected, "Invalid response request was accepted");
-}
+using panorama::testing::require;
+constexpr auto rejects = panorama::testing::expect_throw<std::exception>("Invalid response request was accepted");
 void qp() {
     const std::vector<double> identity{1, 0, 0, 0, 1, 0, 0, 0, 1};
     const auto a = detail::solve_knot_qp(identity, std::vector<double>{-.5, .2, 1.5}, .1, 4);
@@ -298,32 +288,20 @@ void budget() {
 }
 } // namespace
 int main(int argc, char **argv) {
-    try {
-        require(argc == 2, "Expected response curve test name");
-        const std::string_view name = argv[1];
-        if (name == "qp")
-            qp();
-        else if (name == "oracle")
-            oracle();
-        else if (name == "fit")
-            fit();
-        else if (name == "heldout")
-            heldout();
-        else if (name == "unknown")
-            unknown();
-        else if (name == "native")
-            native();
-        else if (name == "inverse")
-            inverse();
-        else if (name == "invalid")
-            invalid();
-        else if (name == "budget")
-            budget();
-        else
-            throw std::invalid_argument("Unknown response curve test");
-        std::cout << "response_curve." << name << " passed\n";
-    } catch (const std::exception &e) {
-        std::cerr << e.what() << '\n';
-        return 1;
-    }
+    return panorama::testing::run_named_case(argc, argv,
+        {.usage = "Expected response curve test name",
+         .unknown = "Unknown response curve test",
+         .prefix = "response_curve.",
+         .suffix = " passed\n"},
+        {
+            {"qp", qp},
+            {"oracle", oracle},
+            {"fit", fit},
+            {"heldout", heldout},
+            {"unknown", unknown},
+            {"native", native},
+            {"inverse", inverse},
+            {"invalid", invalid},
+            {"budget", budget},
+        });
 }

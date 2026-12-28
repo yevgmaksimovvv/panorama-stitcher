@@ -1,3 +1,4 @@
+#include "test_assertions.hpp"
 #include "panorama/coupled_deformation.hpp"
 #include "panorama/projective_local_refinement.hpp"
 #include "reference_kernel_bound.hpp"
@@ -11,10 +12,7 @@ namespace {
 using namespace panorama;
 using Matrix = std::array<long double, 9>;
 using Point = std::array<long double, 2>;
-void require(bool ok, const char *message) {
-    if (!ok)
-        throw std::runtime_error(message);
-}
+using panorama::testing::require;
 bool equal(std::span<const Point2d> a, std::span<const Point2d> b) {
     return a.size() == b.size() &&
            std::equal(a.begin(), a.end(), b.begin(), [](auto p, auto q) { return p.x == q.x && p.y == q.y; });

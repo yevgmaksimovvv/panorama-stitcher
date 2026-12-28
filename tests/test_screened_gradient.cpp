@@ -1,25 +1,15 @@
+#include "run_named_case.hpp"
+#include "test_assertions.hpp"
 #include "panorama/screened_gradient.hpp"
 #include <algorithm>
 #include <cmath>
-#include <iostream>
 #include <limits>
 #include <stdexcept>
 
 namespace {
 using namespace panorama;
-void require(bool ok, const char *message) {
-    if (!ok)
-        throw std::runtime_error(message);
-}
-template <class F> void rejects(F f) {
-    bool bad = false;
-    try {
-        f();
-    } catch (const std::exception &) {
-        bad = true;
-    }
-    require(bad, "Invalid gradient problem accepted");
-}
+using panorama::testing::require;
+constexpr auto rejects = panorama::testing::expect_throw<std::exception>("Invalid gradient problem accepted");
 void zero() {
     std::vector<std::uint8_t> observed(31 * 17, 1), fixed(observed.size());
     const auto r = solve_screened_gradient(31, 17, observed, fixed, {});
@@ -150,26 +140,17 @@ void budget() {
 }
 } // namespace
 int main(int argc, char **argv) {
-    try {
-        require(argc == 2, "Expected screened-gradient test");
-        const std::string_view name(argv[1]);
-        if (name == "zero")
-            zero();
-        else if (name == "step")
-            step();
-        else if (name == "reference")
-            reference();
-        else if (name == "oracle")
-            oracle();
-        else if (name == "invalid")
-            invalid();
-        else if (name == "budget")
-            budget();
-        else
-            throw std::invalid_argument("Unknown gradient test");
-        std::cout << "screened gradient " << name << " passed\n";
-    } catch (const std::exception &e) {
-        std::cerr << e.what() << '\n';
-        return 1;
-    }
+    return panorama::testing::run_named_case(argc, argv,
+        {.usage = "Expected screened-gradient test",
+         .unknown = "Unknown gradient test",
+         .prefix = "screened gradient ",
+         .suffix = " passed\n"},
+        {
+            {"zero", zero},
+            {"step", step},
+            {"reference", reference},
+            {"oracle", oracle},
+            {"invalid", invalid},
+            {"budget", budget},
+        });
 }

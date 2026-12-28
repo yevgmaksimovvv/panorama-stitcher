@@ -1,3 +1,5 @@
+#include "run_named_case.hpp"
+#include "test_assertions.hpp"
 #include "panorama/native_border_reconstruction.hpp"
 #include <algorithm>
 #include <cmath>
@@ -6,19 +8,9 @@
 #include <stdexcept>
 using namespace panorama;
 namespace {
-void require(bool v, const char *m) {
-    if (!v)
-        throw std::runtime_error(m);
-}
-template <class F> void rejects(F f) {
-    bool rejected = false;
-    try {
-        f();
-    } catch (const std::invalid_argument &) {
-        rejected = true;
-    }
-    require(rejected, "Invalid half-cell source request accepted");
-}
+using panorama::testing::require;
+constexpr auto rejects =
+    panorama::testing::expect_throw<std::invalid_argument>("Invalid half-cell source request accepted");
 std::array<double, 256> lut() {
     std::array<double, 256> r{};
     for (std::size_t i = 0; i < 256; ++i)
@@ -123,21 +115,13 @@ void invalid() {
 }
 } // namespace
 int main(int argc, char **argv) {
-    try {
-        require(argc == 2, "Supply border reconstruction test group");
-        const std::string_view n(argv[1]);
-        if (n == "ramp")
-            ramp();
-        else if (n == "bounds")
-            bounds();
-        else if (n == "symmetry")
-            symmetry();
-        else if (n == "invalid")
-            invalid();
-        else
-            throw std::invalid_argument("Unknown reconstruction test");
-    } catch (const std::exception &e) {
-        std::cerr << e.what() << '\n';
-        return 1;
-    }
+    return panorama::testing::run_named_case(argc, argv,
+        {.usage = "Supply border reconstruction test group",
+         .unknown = "Unknown reconstruction test"},
+        {
+            {"ramp", ramp},
+            {"bounds", bounds},
+            {"symmetry", symmetry},
+            {"invalid", invalid},
+        });
 }

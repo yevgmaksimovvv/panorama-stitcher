@@ -1,3 +1,4 @@
+#include "test_assertions.hpp"
 #include "panorama/convex_handoff.hpp"
 #include <algorithm>
 #include <cmath>
@@ -6,10 +7,7 @@
 #include <stdexcept>
 namespace {
 using namespace panorama;
-void require(bool v, const char *s) {
-    if (!v)
-        throw std::runtime_error(s);
-}
+using panorama::testing::require;
 void declared_group_budget() {
     std::vector<ConvexHandoffNode> nodes(300, {{0, 0, 0}, {1, 1, 1}});
     std::vector<ConvexHandoffLink> links;

@@ -1,3 +1,5 @@
+#include "run_named_case.hpp"
+#include "test_assertions.hpp"
 #include "panorama/regional_validation.hpp"
 #include "reference_geometry.hpp"
 #include <algorithm>
@@ -6,19 +8,9 @@
 #include <stdexcept>
 namespace {
 using namespace panorama;
-void require(bool ok, const char *message) {
-    if (!ok)
-        throw std::runtime_error(message);
-}
-template <class F> void rejects(F f) {
-    bool caught = false;
-    try {
-        f();
-    } catch (const std::exception &) {
-        caught = true;
-    }
-    require(caught, "Invalid regional guard input was accepted");
-}
+using panorama::testing::require;
+constexpr auto rejects =
+    panorama::testing::expect_throw<std::exception>("Invalid regional guard input was accepted");
 Homography translation(double x, double y = 0) { return {1, 0, x, 0, 1, y, 0, 0, 1}; }
 RegionalMotionMap motion(double primary = 0, double secondary = 0, double secondary_y = 0, bool target = false) {
     RegionalGeometrySplit split;
@@ -224,32 +216,20 @@ void invalid() {
 }
 } // namespace
 int main(int argc, char **argv) {
-    try {
-        require(argc == 2, "Expected regional validation test name");
-        const std::string_view name = argv[1];
-        if (name == "mapping")
-            mapping();
-        else if (name == "inverse")
-            inverse();
-        else if (name == "target")
-            target();
-        else if (name == "noop")
-            noop();
-        else if (name == "improvement")
-            improvement();
-        else if (name == "regression")
-            regression();
-        else if (name == "coverage")
-            coverage();
-        else if (name == "audit")
-            audit();
-        else if (name == "invalid")
-            invalid();
-        else
-            throw std::invalid_argument("Unknown regional validation test");
-        std::cout << "regional_validation." << name << " passed\n";
-    } catch (const std::exception &e) {
-        std::cerr << e.what() << '\n';
-        return 1;
-    }
+    return panorama::testing::run_named_case(argc, argv,
+        {.usage = "Expected regional validation test name",
+         .unknown = "Unknown regional validation test",
+         .prefix = "regional_validation.",
+         .suffix = " passed\n"},
+        {
+            {"mapping", mapping},
+            {"inverse", inverse},
+            {"target", target},
+            {"noop", noop},
+            {"improvement", improvement},
+            {"regression", regression},
+            {"coverage", coverage},
+            {"audit", audit},
+            {"invalid", invalid},
+        });
 }

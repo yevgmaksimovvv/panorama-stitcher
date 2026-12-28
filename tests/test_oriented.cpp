@@ -1,3 +1,4 @@
+#include "test_assertions.hpp"
 #include "oriented_support.hpp"
 #include "panorama/oriented_matching.hpp"
 #include "reference_oriented.hpp"
@@ -13,22 +14,11 @@
 
 namespace {
 using namespace panorama;
-void require(bool v, const char *s) {
-    if (!v)
-        throw std::runtime_error(s);
-}
+using panorama::testing::require;
 void near(double a, double b, double tolerance = 1e-6) {
     require(std::isfinite(a) && std::abs(a - b) <= tolerance, "Oriented numeric mismatch");
 }
-template <class F> void rejects(F f) {
-    bool caught = false;
-    try {
-        f();
-    } catch (const std::exception &) {
-        caught = true;
-    }
-    require(caught, "Invalid oriented input accepted");
-}
+constexpr auto rejects = panorama::testing::expect_throw<std::exception>("Invalid oriented input accepted");
 reference::Plane plane(const FloatImage &f) {
     return {f.width(), f.height(), std::vector<float>(f.pixels().begin(), f.pixels().end())};
 }

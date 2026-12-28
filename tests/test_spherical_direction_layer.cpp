@@ -1,19 +1,16 @@
+#include "run_named_case.hpp"
+#include "test_assertions.hpp"
 #include "panorama/spherical_direction_layer.hpp"
 
 #include <algorithm>
 #include <cmath>
-#include <iostream>
-#include <stdexcept>
 
 namespace {
 using namespace panorama;
 constexpr PinholeIntrinsics k{241,201,100,100,120,100};
 const RotationCamera front(k,identity_homography), back(k,{-1,0,0,0,1,0,0,0,-1});
 constexpr std::size_t width = 128, height = width/2, mid = (height/2)*width+width/2;
-void require(bool ok,const char *message) {
-    if (!ok)
-        throw std::runtime_error(message);
-}
+using panorama::testing::require;
 RgbImage texture(double level) {
     RgbImage image{k.width,k.height,std::vector<std::uint8_t>(3*k.width*k.height)};
     for (std::size_t y = 0; y < k.height; ++y)
@@ -121,21 +118,14 @@ void context() {
     check(moved,false);
 }
 } // namespace
-int main(int argc,char **argv) try {
-    require(argc == 2,"Supply a spherical direction test");
-    const std::string_view mode(argv[1]);
-    if (mode == "protected_depth")
-        protected_depth();
-    else if (mode == "colour")
-        colour();
-    else if (mode == "wrap")
-        wrap();
-    else if (mode == "context")
-        context();
-    else
-        throw std::invalid_argument("Unknown spherical direction test");
-    return 0;
-} catch (const std::exception &e) {
-    std::cerr << e.what() << '\n';
-    return 1;
+int main(int argc, char **argv) {
+    return panorama::testing::run_named_case(argc, argv,
+        {.usage = "Supply a spherical direction test",
+         .unknown = "Unknown spherical direction test"},
+        {
+            {"protected_depth", protected_depth},
+            {"colour", colour},
+            {"wrap", wrap},
+            {"context", context},
+        });
 }

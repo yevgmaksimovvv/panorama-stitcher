@@ -1,3 +1,4 @@
+#include "test_assertions.hpp"
 #include "evidence.hpp"
 #include "fixtures.hpp"
 #include "oriented_support.hpp"
@@ -21,10 +22,7 @@ namespace {
 namespace fs = std::filesystem;
 using namespace panorama;
 using namespace verification;
-void require(bool value, const std::string &message) {
-    if (!value)
-        throw std::runtime_error(message);
-}
+using panorama::testing::require;
 struct NumericalCheck {
     double pyramid = 0, descriptor = 0, orientation = 0, distance = 0;
     std::size_t variants = 0, proposals = 0;

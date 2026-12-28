@@ -1,12 +1,10 @@
+#include "test_assertions.hpp"
 #include "panorama/detail/fixed_point_iteration.hpp"
 #include <iostream>
 #include <limits>
 using namespace panorama;
 using namespace panorama::detail;
-void require(bool value, const char *message) {
-    if (!value)
-        throw std::runtime_error(message);
-}
+using panorama::testing::require;
 int main(int argc, char **argv) {
     try {
         require(argc == 2, "Supply fixed-point solver case");

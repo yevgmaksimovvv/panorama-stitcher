@@ -1,3 +1,5 @@
+#include "run_named_case.hpp"
+#include "test_assertions.hpp"
 #include "panorama/native_render.hpp"
 #include "panorama/resampling.hpp"
 #include <algorithm>
@@ -9,19 +11,9 @@
 
 namespace {
 using namespace panorama;
-void require(bool ok, const char *message) {
-    if (!ok)
-        throw std::runtime_error(message);
-}
-template <class F> void rejects(F f) {
-    bool rejected = false;
-    try {
-        f();
-    } catch (const std::exception &) {
-        rejected = true;
-    }
-    require(rejected, "Invalid native rendering input was accepted");
-}
+using panorama::testing::require;
+constexpr auto rejects =
+    panorama::testing::expect_throw<std::exception>("Invalid native rendering input was accepted");
 struct Fixture {
     std::vector<RgbImage> originals, working;
     SeriesPipelineResult geometry;
@@ -559,37 +551,21 @@ void oracle() {
 }
 } // namespace
 int main(int argc, char **argv) {
-    try {
-        require(argc == 2, "Expected native rendering test name");
-        const std::string_view name = argv[1];
-        if (name == "detail")
-            detail();
-        else if (name == "pixel_cells")
-            pixel_cells();
-        else if (name == "deformed_originals")
-            deformed_originals();
-        else if (name == "review_contract")
-            review_contract();
-        else if (name == "hdr")
-            hdr();
-        else if (name == "seams")
-            seams();
-        else if (name == "unknown")
-            unknown();
-        else if (name == "binding")
-            binding();
-        else if (name == "immutable")
-            immutable();
-        else if (name == "oracle")
-            oracle();
-        else if (name == "ledger")
-            ledger();
-        else if (name == "repair")
-            repair();
-        else
-            throw std::invalid_argument("Unknown native rendering test");
-    } catch (const std::exception &e) {
-        std::cerr << e.what() << '\n';
-        return 1;
-    }
+    return panorama::testing::run_named_case(argc, argv,
+        {.usage = "Expected native rendering test name",
+         .unknown = "Unknown native rendering test"},
+        {
+            {"detail", detail},
+            {"pixel_cells", pixel_cells},
+            {"deformed_originals", deformed_originals},
+            {"review_contract", review_contract},
+            {"hdr", hdr},
+            {"seams", seams},
+            {"unknown", unknown},
+            {"binding", binding},
+            {"immutable", immutable},
+            {"oracle", oracle},
+            {"ledger", ledger},
+            {"repair", repair},
+        });
 }

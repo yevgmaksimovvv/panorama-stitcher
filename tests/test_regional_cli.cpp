@@ -1,3 +1,4 @@
+#include "test_assertions.hpp"
 #include "alignment_cli.hpp"
 #include "json_root_flag.hpp"
 #include "panorama/codecs.hpp"
@@ -9,10 +10,7 @@
 #include <stdexcept>
 namespace {
 namespace fs = std::filesystem;
-void require(bool ok, const char *message) {
-    if (!ok)
-        throw std::runtime_error(message);
-}
+using panorama::testing::require;
 std::string read(const fs::path &p) {
     std::ifstream in(p);
     require(bool(in), "Missing regional CLI output");

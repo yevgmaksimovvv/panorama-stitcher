@@ -1,3 +1,4 @@
+#include "test_assertions.hpp"
 #include "panorama/rotation_camera_io.hpp"
 #include "panorama/rotation_camera_selection_io.hpp"
 #include "reference_camera_projection.hpp"
@@ -10,19 +11,9 @@
 #include <stdexcept>
 using namespace panorama;
 namespace {
-void require(bool v, const char *message) {
-    if (!v)
-        throw std::runtime_error(message);
-}
-template <class F> void rejects(F action) {
-    bool caught = false;
-    try {
-        action();
-    } catch (const std::invalid_argument &) {
-        caught = true;
-    }
-    require(caught, "Invalid or stale camera-family context accepted");
-}
+using panorama::testing::require;
+constexpr auto rejects =
+    panorama::testing::expect_throw<std::invalid_argument>("Invalid or stale camera-family context accepted");
 Homography multiply(const Homography &a, const Homography &b) {
     Homography c{};
     for (unsigned r = 0; r < 3; ++r)

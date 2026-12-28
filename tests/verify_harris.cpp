@@ -1,3 +1,4 @@
+#include "test_assertions.hpp"
 #include "evidence.hpp"
 #include "fixtures.hpp"
 #include "panorama/codecs.hpp"
@@ -21,10 +22,7 @@
 
 namespace {
 namespace fs = std::filesystem;
-void require(bool value, const std::string &message) {
-    if (!value)
-        throw std::runtime_error(message);
-}
+using panorama::testing::require;
 std::string number(double v) {
     std::ostringstream out;
     out << std::setprecision(17) << v;

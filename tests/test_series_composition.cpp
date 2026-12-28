@@ -1,3 +1,4 @@
+#include "test_assertions.hpp"
 #include "json_root_flag.hpp"
 #include "panorama/codecs.hpp"
 #include "panorama/detail/raster_canvas.hpp"
@@ -23,19 +24,9 @@
 
 namespace {
 using namespace panorama;
-void require(bool ok, const char *message) {
-    if (!ok)
-        throw std::runtime_error(message);
-}
-template <class F> void rejects(F f) {
-    bool refused = false;
-    try {
-        f();
-    } catch (const std::exception &) {
-        refused = true;
-    }
-    require(refused, "Invalid/refused series composition was published");
-}
+using panorama::testing::require;
+constexpr auto rejects =
+    panorama::testing::expect_throw<std::exception>("Invalid/refused series composition was published");
 std::uint64_t key(const RgbImage &image) {
     std::uint64_t v = 14695981039346656037ULL;
     for (auto extent : {image.width, image.height})

@@ -1,3 +1,5 @@
+#include "run_named_case.hpp"
+#include "test_assertions.hpp"
 #include "panorama/series_canvas.hpp"
 #include <algorithm>
 #include <cmath>
@@ -5,19 +7,9 @@
 #include <stdexcept>
 using namespace panorama;
 namespace {
-void require(bool value, const char *message) {
-    if (!value)
-        throw std::runtime_error(message);
-}
-template <class F> void rejects(F function) {
-    bool bad = false;
-    try {
-        function();
-    } catch (const std::exception &) {
-        bad = true;
-    }
-    require(bad, "Invalid series colour preview accepted");
-}
+using panorama::testing::require;
+constexpr auto rejects =
+    panorama::testing::expect_throw<std::exception>("Invalid series colour preview accepted");
 double decode(std::uint8_t code) {
     const double value = code / 255.;
     return value <= .04045 ? value / 12.92 : std::pow((value + .055) / 1.055, 2.4);
@@ -117,22 +109,15 @@ void side_budget() {
 }
 } // namespace
 int main(int argc, char **argv) {
-    try {
-        require(argc == 2, "Expected series colour preview test");
-        const std::string_view name = argv[1];
-        if (name == "identity")
-            identity();
-        else if (name == "one_pass")
-            one_pass();
-        else if (name == "invalid")
-            invalid();
-        else if (name == "side_budget")
-            side_budget();
-        else
-            throw std::invalid_argument("Unknown series colour preview test");
-        std::cout << "series_colour_canvas." << name << " passed\n";
-    } catch (const std::exception &error) {
-        std::cerr << error.what() << '\n';
-        return 1;
-    }
+    return panorama::testing::run_named_case(argc, argv,
+        {.usage = "Expected series colour preview test",
+         .unknown = "Unknown series colour preview test",
+         .prefix = "series_colour_canvas.",
+         .suffix = " passed\n"},
+        {
+            {"identity", identity},
+            {"one_pass", one_pass},
+            {"invalid", invalid},
+            {"side_budget", side_budget},
+        });
 }

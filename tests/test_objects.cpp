@@ -1,3 +1,5 @@
+#include "run_named_case.hpp"
+#include "test_assertions.hpp"
 #include "object_dataset.hpp"
 #include "panorama/objects.hpp"
 #include <algorithm>
@@ -11,19 +13,8 @@
 
 namespace {
 using namespace panorama;
-void require(bool v, const char *message) {
-    if (!v)
-        throw std::runtime_error(message);
-}
-template <class F> void rejects(F f) {
-    bool caught = false;
-    try {
-        f();
-    } catch (const std::exception &) {
-        caught = true;
-    }
-    require(caught, "Invalid object input accepted");
-}
+using panorama::testing::require;
+constexpr auto rejects = panorama::testing::expect_throw<std::exception>("Invalid object input accepted");
 RgbImage image() {
     RgbImage out{80, 64, std::vector<std::uint8_t>(80 * 64 * 3)};
     for (std::size_t y = 0; y < 64; ++y)
@@ -178,30 +169,17 @@ void mask_test() {
 }
 } // namespace
 int main(int argc, char **argv) {
-    try {
-        if (argc != 2)
-            throw std::invalid_argument("Expected own-object test name");
-        const std::string name = argv[1];
-        if (name == "descriptor")
-            descriptor_test();
-        else if (name == "gradient")
-            gradient_test();
-        else if (name == "learning")
-            learning_test();
-        else if (name == "boxes")
-            boxes_test();
-        else if (name == "io")
-            io_test();
-        else if (name == "proposals")
-            proposals_test();
-        else if (name == "mask")
-            mask_test();
-        else
-            throw std::invalid_argument("Unknown own-object test");
-        std::cout << name << " passed\n";
-        return 0;
-    } catch (const std::exception &e) {
-        std::cerr << e.what() << '\n';
-        return 1;
-    }
+    return panorama::testing::run_named_case(argc, argv,
+        {.usage = "Expected own-object test name",
+         .unknown = "Unknown own-object test",
+         .suffix = " passed\n"},
+        {
+            {"descriptor", descriptor_test},
+            {"gradient", gradient_test},
+            {"learning", learning_test},
+            {"boxes", boxes_test},
+            {"io", io_test},
+            {"proposals", proposals_test},
+            {"mask", mask_test},
+        });
 }

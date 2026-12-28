@@ -1,26 +1,17 @@
+#include "run_named_case.hpp"
+#include "test_assertions.hpp"
 #include "panorama/resampling.hpp"
 #include <algorithm>
 #include <cmath>
-#include <iostream>
 #include <random>
 #include <stdexcept>
 #include <string_view>
 
 namespace {
 using namespace panorama;
-void require(bool ok, const char *message) {
-    if (!ok)
-        throw std::runtime_error(message);
-}
-template <class F> void rejects(F f) {
-    bool refused = false;
-    try {
-        f();
-    } catch (const std::exception &) {
-        refused = true;
-    }
-    require(refused, "Invalid area resampling request accepted");
-}
+using panorama::testing::require;
+constexpr auto rejects =
+    panorama::testing::expect_throw<std::exception>("Invalid area resampling request accepted");
 long double decode(unsigned code) {
     const auto x = code / 255.L;
     return x <= .04045L ? x / 12.92L : std::pow((x + .055L) / 1.055L, 2.4L);
@@ -106,22 +97,15 @@ void invalid() {
 }
 } // namespace
 int main(int argc, char **argv) {
-    try {
-        require(argc == 2, "Supply an area-resampling test group");
-        const std::string_view name(argv[1]);
-        if (name == "oracle")
-            oracle();
-        else if (name == "gamma")
-            gamma();
-        else if (name == "coordinates")
-            coordinates();
-        else if (name == "invalid")
-            invalid();
-        else
-            throw std::invalid_argument("Unknown area-resampling test");
-        std::cout << "PASS " << name << '\n';
-    } catch (const std::exception &e) {
-        std::cerr << e.what() << '\n';
-        return 1;
-    }
+    return panorama::testing::run_named_case(argc, argv,
+        {.usage = "Supply an area-resampling test group",
+         .unknown = "Unknown area-resampling test",
+         .prefix = "PASS ",
+         .suffix = "\n"},
+        {
+            {"oracle", oracle},
+            {"gamma", gamma},
+            {"coordinates", coordinates},
+            {"invalid", invalid},
+        });
 }

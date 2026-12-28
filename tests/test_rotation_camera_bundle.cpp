@@ -1,3 +1,5 @@
+#include "run_named_case.hpp"
+#include "test_assertions.hpp"
 #include "panorama/rotation_camera_bundle.hpp"
 #include "panorama/rotation_camera_validation.hpp"
 #include <algorithm>
@@ -7,19 +9,9 @@
 #include <stdexcept>
 using namespace panorama;
 namespace {
-void require(bool ok, const char *m) {
-    if (!ok)
-        throw std::runtime_error(m);
-}
-template <class F> void rejects(F f) {
-    bool failed = false;
-    try {
-        f();
-    } catch (const std::exception &) {
-        failed = true;
-    }
-    require(failed, "Invalid camera bundle request accepted");
-}
+using panorama::testing::require;
+constexpr auto rejects =
+    panorama::testing::expect_throw<std::exception>("Invalid camera bundle request accepted");
 Homography mul(const Homography &a, const Homography &b) {
     Homography c{};
     for (unsigned r = 0; r < 3; ++r)
@@ -318,34 +310,21 @@ void boundary() {
 }
 } // namespace
 int main(int argc, char **argv) {
-    try {
-        require(argc == 2, "Supply camera bundle test");
-        const std::string_view name(argv[1]);
-        if (name == "jacobian")
-            jacobian();
-        else if (name == "fit")
-            fit();
-        else if (name == "outliers")
-            outliers();
-        else if (name == "degenerate")
-            degenerate();
-        else if (name == "increment")
-            increment();
-        else if (name == "budget")
-            budget();
-        else if (name == "invalid")
-            invalid();
-        else if (name == "protection")
-            protection();
-        else if (name == "observability")
-            observability();
-        else if (name == "boundary")
-            boundary();
-        else
-            throw std::invalid_argument("Unknown bundle test");
-        std::cout << "PASS " << name << '\n';
-    } catch (const std::exception &e) {
-        std::cerr << e.what() << '\n';
-        return 1;
-    }
+    return panorama::testing::run_named_case(argc, argv,
+        {.usage = "Supply camera bundle test",
+         .unknown = "Unknown bundle test",
+         .prefix = "PASS ",
+         .suffix = "\n"},
+        {
+            {"jacobian", jacobian},
+            {"fit", fit},
+            {"outliers", outliers},
+            {"degenerate", degenerate},
+            {"increment", increment},
+            {"budget", budget},
+            {"invalid", invalid},
+            {"protection", protection},
+            {"observability", observability},
+            {"boundary", boundary},
+        });
 }

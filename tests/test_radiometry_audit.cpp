@@ -1,3 +1,4 @@
+#include "test_assertions.hpp"
 #include "panorama/codecs.hpp"
 #include "panorama/composition.hpp"
 #include "panorama/radiometry_audit.hpp"
@@ -18,19 +19,9 @@
 
 namespace {
 using namespace panorama::radiometry;
-void require(bool ok, const char *message) {
-    if (!ok)
-        throw std::runtime_error(message);
-}
-template <class F> void rejects(F f) {
-    bool caught = false;
-    try {
-        f();
-    } catch (const std::invalid_argument &) {
-        caught = true;
-    }
-    require(caught, "Malformed residual audit input was accepted");
-}
+using panorama::testing::require;
+constexpr auto rejects =
+    panorama::testing::expect_throw<std::invalid_argument>("Malformed residual audit input was accepted");
 PairEvidence base() {
     PairEvidence e;
     e.grid_step = 4;

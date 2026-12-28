@@ -1,3 +1,4 @@
+#include "test_assertions.hpp"
 #include "oriented_support.hpp"
 #include "panorama/geometry.hpp"
 #include "panorama/guided_matching.hpp"
@@ -11,10 +12,7 @@
 
 namespace {
 using namespace panorama;
-void require(bool v, const char *message) {
-    if (!v)
-        throw std::runtime_error(message);
-}
+using panorama::testing::require;
 Point2d truth(const Homography &h, Point2d p) {
     const auto z = h[6] * p.x + h[7] * p.y + h[8];
     return {(h[0] * p.x + h[1] * p.y + h[2]) / z, (h[3] * p.x + h[4] * p.y + h[5]) / z};
@@ -273,15 +271,7 @@ void competing_test() {
                 std::ranges::find(r.rejection_reasons, "competing_geometry") != r.rejection_reasons.end(),
             "Two strong incompatible transforms were accepted as one scene plane");
 }
-template <class F> void rejects(F function) {
-    bool rejected = false;
-    try {
-        function();
-    } catch (const std::exception &) {
-        rejected = true;
-    }
-    require(rejected, "Invalid geometry request accepted");
-}
+constexpr auto rejects = panorama::testing::expect_throw<std::exception>("Invalid geometry request accepted");
 void invalid_test() {
     auto p = grid();
     p[0].left.x = std::numeric_limits<double>::quiet_NaN();

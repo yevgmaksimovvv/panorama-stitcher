@@ -1,7 +1,8 @@
+#include "run_named_case.hpp"
+#include "test_assertions.hpp"
 #include "panorama/radiometric_band.hpp"
 #include "reference_low_band.hpp"
 #include <cmath>
-#include <iostream>
 #include <limits>
 #include <random>
 #include <stdexcept>
@@ -9,19 +10,9 @@
 
 namespace {
 using namespace panorama;
-void require(bool ok, const char *message) {
-    if (!ok)
-        throw std::runtime_error(message);
-}
-template <class F> void rejects(F fn) {
-    bool caught = false;
-    try {
-        fn();
-    } catch (const std::invalid_argument &) {
-        caught = true;
-    }
-    require(caught, "Invalid low-band evidence accepted");
-}
+using panorama::testing::require;
+constexpr auto rejects =
+    panorama::testing::expect_throw<std::invalid_argument>("Invalid low-band evidence accepted");
 void oracle() {
     constexpr std::size_t w = 47, h = 39, radius = 4;
     std::mt19937 random(720114);
@@ -118,20 +109,14 @@ void invalid() {
 }
 } // namespace
 int main(int argc, char **argv) {
-    try {
-        require(argc == 2, "Supply low-band test group");
-        const std::string_view name(argv[1]);
-        if (name == "oracle")
-            oracle();
-        else if (name == "detail")
-            detail();
-        else if (name == "invalid")
-            invalid();
-        else
-            throw std::invalid_argument("Unknown low-band test");
-        std::cout << "PASS " << name << '\n';
-    } catch (const std::exception &e) {
-        std::cerr << e.what() << '\n';
-        return 1;
-    }
+    return panorama::testing::run_named_case(argc, argv,
+        {.usage = "Supply low-band test group",
+         .unknown = "Unknown low-band test",
+         .prefix = "PASS ",
+         .suffix = "\n"},
+        {
+            {"oracle", oracle},
+            {"detail", detail},
+            {"invalid", invalid},
+        });
 }

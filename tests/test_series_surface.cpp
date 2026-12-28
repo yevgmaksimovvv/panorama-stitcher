@@ -1,3 +1,4 @@
+#include "test_assertions.hpp"
 #include "panorama/codecs.hpp"
 #include "panorama/rotation_focal.hpp"
 #include "panorama/series_surface.hpp"
@@ -15,19 +16,9 @@
 
 namespace {
 using namespace panorama;
-void require(bool ok, const char *message) {
-    if (!ok)
-        throw std::runtime_error(message);
-}
-template <class F> void rejects(F f) {
-    bool bad = false;
-    try {
-        f();
-    } catch (const std::exception &) {
-        bad = true;
-    }
-    require(bad, "Invalid surface/camera request accepted");
-}
+using panorama::testing::require;
+constexpr auto rejects =
+    panorama::testing::expect_throw<std::exception>("Invalid surface/camera request accepted");
 Homography multiply(const Homography &a, const Homography &b) {
     Homography c{};
     for (std::size_t r = 0; r < 3; ++r)

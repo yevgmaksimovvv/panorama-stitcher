@@ -1,3 +1,4 @@
+#include "test_assertions.hpp"
 #include "native_read_footprint.hpp"
 #include "panorama/local_deformation.hpp"
 #include "reference_deformed_geometry.hpp"
@@ -8,10 +9,7 @@
 namespace {
 using namespace panorama;
 using verification::NativeReadReservation;
-void require(bool ok, const char *message) {
-    if (!ok)
-        throw std::runtime_error(message);
-}
+using panorama::testing::require;
 void controls() {
     const std::array<std::array<std::size_t, 2>, 2> sizes{{{80, 60}, {320, 240}}};
     NativeReadReservation pixels(sizes);

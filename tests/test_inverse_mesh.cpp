@@ -1,3 +1,4 @@
+#include "test_assertions.hpp"
 #include "panorama/inverse_mesh.hpp"
 #include "reference_source_mesh.hpp"
 #include <cmath>
@@ -5,10 +6,7 @@
 #include <numbers>
 #include <stdexcept>
 using namespace panorama;
-void require(bool value, const char *message) {
-    if (!value)
-        throw std::runtime_error(message);
-}
+using panorama::testing::require;
 template <class F> std::vector<Point2d> vertices(MeshDomain d, F f) {
     std::vector<Point2d> out;
     for (std::size_t y = 0; y < d.rows; ++y)

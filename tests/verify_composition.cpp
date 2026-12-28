@@ -1,3 +1,4 @@
+#include "test_assertions.hpp"
 #include "composition_fixture.hpp"
 #include "evidence.hpp"
 #include "fixtures.hpp"
@@ -22,10 +23,7 @@ namespace {
 namespace fs = std::filesystem;
 using namespace panorama;
 using namespace verification;
-void require(bool v, const std::string &text) {
-    if (!v)
-        throw std::runtime_error(text);
-}
+using panorama::testing::require;
 template <class T> T number(const std::string &s) {
     T value{};
     const auto [p, e] = std::from_chars(s.data(), s.data() + s.size(), value);

@@ -1,3 +1,4 @@
+#include "test_assertions.hpp"
 #include "panorama/planar_motion_discovery.hpp"
 #include <algorithm>
 #include <iostream>
@@ -8,14 +9,9 @@
 
 using namespace panorama;
 namespace {
-void require(bool value, const char *message) {
-    if (!value)
-        throw std::runtime_error(message);
-}
-template<class F> void rejects(F action) {
-    try { action(); } catch (const std::invalid_argument &) { return; }
-    throw std::runtime_error("Invalid motion discovery request accepted");
-}
+using panorama::testing::require;
+constexpr auto rejects =
+    panorama::testing::expect_throw<std::invalid_argument>("Invalid motion discovery request accepted");
 struct Reference {
     std::map<std::size_t, std::set<std::size_t>> preferences, members;
     std::vector<PreferenceMerge> merges;

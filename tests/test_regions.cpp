@@ -1,10 +1,11 @@
+#include "run_named_case.hpp"
+#include "test_assertions.hpp"
 #include "panorama/composition.hpp"
 #include "panorama/regions.hpp"
 #include "panorama/seam.hpp"
 #include "reference_regions.hpp"
 #include <algorithm>
 #include <cmath>
-#include <iostream>
 #include <map>
 #include <set>
 #include <stdexcept>
@@ -12,19 +13,8 @@
 
 namespace {
 using namespace panorama;
-void require(bool v, const char *message) {
-    if (!v)
-        throw std::runtime_error(message);
-}
-template <class F> void rejects(F f) {
-    bool bad = false;
-    try {
-        f();
-    } catch (const std::exception &) {
-        bad = true;
-    }
-    require(bad, "Invalid region input accepted");
-}
+using panorama::testing::require;
+constexpr auto rejects = panorama::testing::expect_throw<std::exception>("Invalid region input accepted");
 RgbImage picture(std::size_t w = 80, std::size_t h = 60) {
     RgbImage a{w, h, std::vector<std::uint8_t>(3 * w * h, 25)};
     for (std::size_t y = 10; y + 10 < h; ++y)
@@ -281,32 +271,18 @@ void invalid_test() {
 }
 } // namespace
 int main(int argc, char **argv) {
-    try {
-        if (argc != 2)
-            throw std::invalid_argument("Expected test name");
-        const std::string_view test = argv[1];
-        if (test == "chains")
-            chains_test();
-        else if (test == "canny")
-            canny_test();
-        else if (test == "rings")
-            rings_test();
-        else if (test == "segmentation")
-            segmentation_test();
-        else if (test == "association")
-            association_test();
-        else if (test == "groupcut")
-            groupcut_test();
-        else if (test == "composition")
-            composition_test();
-        else if (test == "invalid")
-            invalid_test();
-        else
-            throw std::invalid_argument("Unknown region test");
-        std::cout << test << " PASSED\n";
-        return 0;
-    } catch (const std::exception &e) {
-        std::cerr << e.what() << '\n';
-        return 1;
-    }
+    return panorama::testing::run_named_case(argc, argv,
+        {.usage = "Expected test name",
+         .unknown = "Unknown region test",
+         .suffix = " PASSED\n"},
+        {
+            {"chains", chains_test},
+            {"canny", canny_test},
+            {"rings", rings_test},
+            {"segmentation", segmentation_test},
+            {"association", association_test},
+            {"groupcut", groupcut_test},
+            {"composition", composition_test},
+            {"invalid", invalid_test},
+        });
 }

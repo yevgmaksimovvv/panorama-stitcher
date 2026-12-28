@@ -1,22 +1,13 @@
+#include "test_assertions.hpp"
 #include "panorama/native_footprint.hpp"
 #include <cmath>
 #include <iostream>
 #include <limits>
 #include <stdexcept>
 using namespace panorama;
-void require(bool v, const char *m) {
-    if (!v)
-        throw std::runtime_error(m);
-}
-template <class F> void rejects(F f) {
-    bool bad = false;
-    try {
-        f();
-    } catch (const std::invalid_argument &) {
-        bad = true;
-    }
-    require(bad, "Malformed native footprint accepted");
-}
+using panorama::testing::require;
+constexpr auto rejects =
+    panorama::testing::expect_throw<std::invalid_argument>("Malformed native footprint accepted");
 int main() {
     try {
         const auto identity = make_native_footprints({1, 0, 0, 1});

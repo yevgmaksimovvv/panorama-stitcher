@@ -1,3 +1,4 @@
+#include "test_assertions.hpp"
 #include "panorama/native_refinement_guard.hpp"
 #include "native_guard_diagnostics.hpp"
 #include <cmath>
@@ -5,19 +6,9 @@
 #include <stdexcept>
 namespace {
 using namespace panorama;
-void require(bool v, const char *m) {
-    if (!v)
-        throw std::runtime_error(m);
-}
-template <class F> void rejects(F fn) {
-    bool bad = false;
-    try {
-        fn();
-    } catch (const std::invalid_argument &) {
-        bad = true;
-    }
-    require(bad, "Native update accepted incompatible audits");
-}
+using panorama::testing::require;
+constexpr auto rejects =
+    panorama::testing::expect_throw<std::invalid_argument>("Native update accepted incompatible audits");
 struct Fixture {
     std::vector<RgbImage> images;
     std::vector<Homography> poses{identity_homography, identity_homography};

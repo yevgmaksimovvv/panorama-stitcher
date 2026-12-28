@@ -1,3 +1,4 @@
+#include "test_assertions.hpp"
 #include "evidence.hpp"
 #include "pair_support.hpp"
 #include "panorama/series_graph.hpp"
@@ -19,10 +20,7 @@ namespace {
 using namespace panorama;
 using namespace verification;
 namespace fs = std::filesystem;
-void require(bool ok, const char *message) {
-    if (!ok)
-        throw std::runtime_error(message);
-}
+using panorama::testing::require;
 ReferenceHomography product(const ReferenceHomography &a, const ReferenceHomography &b) {
     ReferenceHomography out{};
     long double maximum = 0;

@@ -1,3 +1,4 @@
+#include "test_assertions.hpp"
 #include "json_root_flag.hpp"
 #include "panorama/codecs.hpp"
 #include "panorama/geometry.hpp"
@@ -12,10 +13,7 @@
 #include <stdexcept>
 namespace {
 namespace fs = std::filesystem;
-void require(bool value, const char *message) {
-    if (!value)
-        throw std::runtime_error(message);
-}
+using panorama::testing::require;
 std::string read(const fs::path &path) {
     std::ifstream in(path);
     require(bool(in), "Missing series colour CLI artifact");

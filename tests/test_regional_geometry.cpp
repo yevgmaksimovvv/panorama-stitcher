@@ -1,25 +1,16 @@
+#include "run_named_case.hpp"
+#include "test_assertions.hpp"
 #include "panorama/regional_geometry.hpp"
 #include "reference_geometry.hpp"
 #include <algorithm>
 #include <cmath>
-#include <iostream>
 #include <limits>
 #include <stdexcept>
 namespace {
 using namespace panorama;
-void require(bool ok, const char *text) {
-    if (!ok)
-        throw std::runtime_error(text);
-}
-template <class F> void rejects(F f) {
-    bool yes = false;
-    try {
-        f();
-    } catch (const std::exception &) {
-        yes = true;
-    }
-    require(yes, "Invalid regional comparison input accepted");
-}
+using panorama::testing::require;
+constexpr auto rejects =
+    panorama::testing::expect_throw<std::exception>("Invalid regional comparison input accepted");
 Point2d projection(const Homography &h, Point2d p) {
     const long double w = static_cast<long double>(h[6]) * p.x + static_cast<long double>(h[7]) * p.y + h[8];
     return {double((static_cast<long double>(h[0]) * p.x + static_cast<long double>(h[1]) * p.y + h[2]) / w),
@@ -320,38 +311,23 @@ void invalid() {
 }
 } // namespace
 int main(int argc, char **argv) {
-    try {
-        require(argc == 2, "Expected regional test group");
-        const std::string_view name = argv[1];
-        if (name == "exact")
-            exact();
-        else if (name == "two_models")
-            two_models();
-        else if (name == "noise")
-            noise();
-        else if (name == "local_regression")
-            local_regression();
-        else if (name == "isolated")
-            isolated();
-        else if (name == "critical")
-            critical();
-        else if (name == "coherent")
-            coherent();
-        else if (name == "row_boundary")
-            row_boundary();
-        else if (name == "oracle")
-            oracle();
-        else if (name == "order")
-            order();
-        else if (name == "unknown")
-            unknown();
-        else if (name == "invalid")
-            invalid();
-        else
-            throw std::invalid_argument("Unknown regional test group");
-        std::cout << "regional_geometry." << name << " passed\n";
-    } catch (const std::exception &e) {
-        std::cerr << e.what() << '\n';
-        return 1;
-    }
+    return panorama::testing::run_named_case(argc, argv,
+        {.usage = "Expected regional test group",
+         .unknown = "Unknown regional test group",
+         .prefix = "regional_geometry.",
+         .suffix = " passed\n"},
+        {
+            {"exact", exact},
+            {"two_models", two_models},
+            {"noise", noise},
+            {"local_regression", local_regression},
+            {"isolated", isolated},
+            {"critical", critical},
+            {"coherent", coherent},
+            {"row_boundary", row_boundary},
+            {"oracle", oracle},
+            {"order", order},
+            {"unknown", unknown},
+            {"invalid", invalid},
+        });
 }

@@ -1,3 +1,4 @@
+#include "test_assertions.hpp"
 #include "oriented_support.hpp"
 #include <algorithm>
 #include <charconv>
@@ -10,10 +11,7 @@
 
 namespace verification {
 namespace {
-void require(bool v, const char *s) {
-    if (!v)
-        throw std::runtime_error(s);
-}
+using panorama::testing::require;
 template <class T> T number(const std::string &text) {
     T value{};
     const auto [p, e] = std::from_chars(text.data(), text.data() + text.size(), value);

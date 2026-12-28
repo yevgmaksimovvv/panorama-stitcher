@@ -1,3 +1,4 @@
+#include "test_assertions.hpp"
 #include "json_root_flag.hpp"
 #include "panorama/codecs.hpp"
 #include "series_cli.hpp"
@@ -9,10 +10,7 @@
 #include <sstream>
 #include <stdexcept>
 namespace {
-void require(bool v, const char *m) {
-    if (!v)
-        throw std::runtime_error(m);
-}
+using panorama::testing::require;
 std::string read(const std::filesystem::path &p) {
     std::ifstream in(p);
     if (!in)

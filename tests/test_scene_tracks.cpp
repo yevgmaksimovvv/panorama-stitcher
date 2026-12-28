@@ -1,3 +1,5 @@
+#include "run_named_case.hpp"
+#include "test_assertions.hpp"
 #include "panorama/scene_position_seed.hpp"
 #include "panorama/scene_native_reanchor.hpp"
 #include "panorama/fisheye_rotation.hpp"
@@ -14,14 +16,10 @@
 #include <cmath>
 #include <iostream>
 #include <ranges>
-#include <stdexcept>
 
 namespace {
 using namespace panorama;
-void require(bool ok, const char *message) {
-    if (!ok)
-        throw std::runtime_error(message);
-}
+using panorama::testing::require;
 void assembly() {
     const std::vector<SeriesFrame> frames(4,{360,240});
     const std::vector<SeriesFitMatch> matches{
@@ -542,33 +540,20 @@ void anchored_scale() {
 }
 } // namespace
 
-int main(int argc, char **argv) try {
-    require(argc == 2,"Supply scene-track test case");
-    const std::string_view name(argv[1]);
-    if (name == "assembly")
-        assembly();
-    else if (name == "position")
-        position();
-    else if (name == "fisheye_position")
-        fisheye_position();
-    else if (name == "rank")
-        rank();
-    else if (name == "extension")
-        extension();
-    else if (name == "direct_triplets")
-        direct_triplets();
-    else if (name == "bundle_jacobian")
-        bundle_jacobian();
-    else if (name == "joint_bundle")
-        joint_bundle();
-    else if (name == "bundle_validation")
-        bundle_validation();
-    else if (name == "anchored_scale")
-        anchored_scale();
-    else
-        throw std::invalid_argument("Unknown scene-track test");
-    return 0;
-} catch (const std::exception &e) {
-    std::cerr << e.what() << '\n';
-    return 1;
+int main(int argc, char **argv) {
+    return panorama::testing::run_named_case(argc, argv,
+        {.usage = "Supply scene-track test case",
+         .unknown = "Unknown scene-track test"},
+        {
+            {"assembly", assembly},
+            {"position", position},
+            {"fisheye_position", fisheye_position},
+            {"rank", rank},
+            {"extension", extension},
+            {"direct_triplets", direct_triplets},
+            {"bundle_jacobian", bundle_jacobian},
+            {"joint_bundle", joint_bundle},
+            {"bundle_validation", bundle_validation},
+            {"anchored_scale", anchored_scale},
+        });
 }

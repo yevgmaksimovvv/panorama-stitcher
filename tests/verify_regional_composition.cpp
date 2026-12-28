@@ -1,3 +1,4 @@
+#include "test_assertions.hpp"
 #include "json_root_flag.hpp"
 #include "pair_fixtures.hpp"
 #include "pair_support.hpp"
@@ -23,10 +24,7 @@ namespace fs = std::filesystem;
 using Matrix = std::array<long double, 9>;
 using Point = std::array<long double, 2>;
 using Colour = std::array<double, 3>;
-void require(bool ok, const char *message) {
-    if (!ok)
-        throw std::runtime_error(message);
-}
+using panorama::testing::require;
 std::string read(const fs::path &path) {
     std::ifstream in(path);
     require(bool(in), "Missing regional composition artifact");

@@ -1,12 +1,10 @@
+#include "test_assertions.hpp"
 #include "panorama/projective_lattice.hpp"
 #include <cmath>
 #include <iostream>
 #include <stdexcept>
 using namespace panorama;
-void require(bool ok, const char *message) {
-    if (!ok)
-        throw std::runtime_error(message);
-}
+using panorama::testing::require;
 int main() {
     try {
         const MeshDomain grid{-100, -100, 300, 300, 9, 9};

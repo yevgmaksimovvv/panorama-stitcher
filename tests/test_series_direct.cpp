@@ -1,3 +1,4 @@
+#include "test_assertions.hpp"
 #include "panorama/detail/direct_patch.hpp"
 #include "panorama/series_direct_refinement.hpp"
 #include "reference_direct_patch.hpp"
@@ -9,19 +10,8 @@
 #include <stdexcept>
 namespace {
 using namespace panorama;
-void require(bool v, const char *m) {
-    if (!v)
-        throw std::runtime_error(m);
-}
-template <class F> void rejects(F f) {
-    bool caught = false;
-    try {
-        f();
-    } catch (const std::exception &) {
-        caught = true;
-    }
-    require(caught, "Invalid direct fitting input accepted");
-}
+using panorama::testing::require;
+constexpr auto rejects = panorama::testing::expect_throw<std::exception>("Invalid direct fitting input accepted");
 Homography multiply(const Homography &a, const Homography &b) {
     Homography c{};
     for (std::size_t i = 0; i < 3; ++i)

@@ -1,3 +1,4 @@
+#include "test_assertions.hpp"
 #include "evidence_space.hpp"
 #include "pair_support.hpp"
 #include "panorama/codecs.hpp"
@@ -19,10 +20,7 @@
 namespace {
 using namespace panorama;
 namespace fs = std::filesystem;
-void require(bool ok, const char *message) {
-    if (!ok)
-        throw std::runtime_error(message);
-}
+using panorama::testing::require;
 void finish(std::ofstream &out) {
     out.flush();
     require(bool(out), "Cannot save native experiment evidence");
