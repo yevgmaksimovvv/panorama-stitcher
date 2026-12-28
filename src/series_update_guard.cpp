@@ -1,3 +1,4 @@
+#include "projected_corners.hpp"
 #include "panorama/series_update_guard.hpp"
 #include "panorama/series_surface.hpp"
 #include "panorama/detail/sorted_sample.hpp"
@@ -38,16 +39,8 @@ bool footprint(std::span<const SeriesFrame> frames, std::span<const Homography> 
             return false;
         if (!fields.empty() && fields[i] && !deformed_series_surface_bounds(frames[i], *h, {}, &*fields[i]))
             return false;
-        double sign = 0;
-        for (const auto p : {Point2d{0, 0}, Point2d{double(frames[i].width - 1), 0},
-                             Point2d{double(frames[i].width - 1), double(frames[i].height - 1)},
-                             Point2d{0, double(frames[i].height - 1)}}) {
-            const double w = (*h)[6] * p.x + (*h)[7] * p.y + (*h)[8];
-            const auto q = project(*h, p);
-            if (!q || (sign && sign * w <= 0) || std::abs(q->x) > 200000 || std::abs(q->y) > 200000)
-                return false;
-            sign = w;
-        }
+        if (!detail::bounded_projected_corners(*h, frames[i].width, frames[i].height))
+            return false;
     }
     return true;
 }

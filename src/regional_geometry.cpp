@@ -1,3 +1,4 @@
+#include "projected_corners.hpp"
 #include "panorama/regional_geometry.hpp"
 #include "panorama/image.hpp"
 #include <algorithm>
@@ -32,18 +33,6 @@ double hull(std::vector<Point2d> p, std::size_t w, std::size_t h) {
         area += static_cast<long double>(a.x) * b.y - static_cast<long double>(a.y) * b.x;
     }
     return double(std::abs(area) / (2.L * w * h));
-}
-bool footprint(const Homography &h, std::size_t w, std::size_t height) {
-    double sign = 0;
-    for (auto p : {Point2d{0, 0}, Point2d{double(w - 1), 0}, Point2d{double(w - 1), double(height - 1)},
-                   Point2d{0, double(height - 1)}}) {
-        const auto q = project(h, p);
-        const double divisor = h[6] * p.x + h[7] * p.y + h[8];
-        if (!q || (sign && sign * divisor <= 0) || std::abs(q->x) > 200000 || std::abs(q->y) > 200000)
-            return false;
-        sign = divisor;
-    }
-    return true;
 }
 RegionalErrorStats statistics(const std::vector<double> &errors, double huber) {
     RegionalErrorStats s;
@@ -186,7 +175,7 @@ RegionalGeometryAudit audit_regional_geometry(std::span<const PointPair> points,
     };
     const auto supported_footprint = [&](const std::optional<Homography> &h) {
         const auto inverse = h ? invert_homography(*h) : std::nullopt;
-        return inverse && footprint(*h, aw, ah) && footprint(*inverse, bw, bh);
+        return inverse && detail::bounded_projected_corners(*h, aw, ah) && detail::bounded_projected_corners(*inverse, bw, bh);
     };
     out.full_model = fit(selected);
     if (!supported_footprint(out.full_model)) {

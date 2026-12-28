@@ -1,3 +1,4 @@
+#include "projected_corners.hpp"
 #include "panorama/detail/colour_correspondences.hpp"
 #include "panorama/series_photometry.hpp"
 #include "panorama/detail/sorted_sample.hpp"
@@ -35,17 +36,7 @@ std::optional<Colour> sample(const LinearImage &image, Point2d point) {
 }
 std::uint64_t key(const RgbImage &image) { return rgb8_fingerprint(image); }
 bool finite_pose(const Homography &h, const RgbImage &image) {
-    double sign = 0;
-    for (auto p :
-         {Point2d{0, 0}, Point2d{double(image.width - 1), 0},
-          Point2d{double(image.width - 1), double(image.height - 1)}, Point2d{0, double(image.height - 1)}}) {
-        const auto q = project(h, p);
-        const double z = h[6] * p.x + h[7] * p.y + h[8];
-        if (!q || (sign && sign * z <= 0) || std::abs(q->x) > 200000 || std::abs(q->y) > 200000)
-            return false;
-        sign = z;
-    }
-    return true;
+    return detail::bounded_projected_corners(h, image.width, image.height).has_value();
 }
 void observe(SeriesColourEdge &edge, const LinearImage &source, const LinearImage &target,
              const Homography &target_to_source, std::size_t step, std::size_t radius,

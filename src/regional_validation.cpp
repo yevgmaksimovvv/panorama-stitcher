@@ -1,3 +1,4 @@
+#include "projected_corners.hpp"
 #include "panorama/regional_validation.hpp"
 #include <algorithm>
 #include <cmath>
@@ -42,18 +43,6 @@ double quantile(std::vector<double> values, double q) {
 void add(RegionalUpdateAudit &out, std::string_view reason) {
     if (std::find(out.reasons.begin(), out.reasons.end(), reason) == out.reasons.end())
         out.reasons.push_back(reason);
-}
-bool footprint(const Homography &h, std::size_t w, std::size_t height) {
-    double sign = 0;
-    for (const auto p : {Point2d{0, 0}, Point2d{double(w - 1), 0}, Point2d{double(w - 1), double(height - 1)},
-                         Point2d{0, double(height - 1)}}) {
-        const auto q = project(h, p);
-        const double z = h[6] * p.x + h[7] * p.y + h[8];
-        if (!q || (sign && sign * z <= 0) || std::abs(q->x) > 200000 || std::abs(q->y) > 200000)
-            return false;
-        sign = z;
-    }
-    return true;
 }
 std::optional<double> sample(const FloatImage &image, Point2d p) {
     if (!inside(p, image.width(), image.height()))
@@ -145,7 +134,7 @@ std::optional<RegionalMotionMap> make_regional_motion(const RegionalGeometrySpli
             if (!std::isfinite(value))
                 return std::nullopt;
         const auto inverse = invert_homography(*split.full_models[k]);
-        if (!inverse || !footprint(*split.full_models[k], aw, ah))
+        if (!inverse || !detail::bounded_projected_corners(*split.full_models[k], aw, ah))
             return std::nullopt;
         out.forward[k] = *split.full_models[k];
         out.inverse[k] = *inverse;
@@ -192,14 +181,14 @@ RegionalUpdateAudit guard_regional_update(const RgbImage &a, const RgbImage &b,
     out.columns = columns;
     out.rows = rows;
     const auto inverse = invert_homography(baseline);
-    if (!inverse || !footprint(baseline, a.width, a.height)) {
+    if (!inverse || !detail::bounded_projected_corners(baseline, a.width, a.height)) {
         out.status = "rejected_regional_update";
         add(out, "invalid_baseline_footprint");
         return out;
     }
     for (std::size_t k = 0; k < 2; ++k) {
         const auto expected = invert_homography(proposal.forward[k]);
-        if (!expected || *expected != proposal.inverse[k] || !footprint(proposal.forward[k], a.width, a.height))
+        if (!expected || *expected != proposal.inverse[k] || !detail::bounded_projected_corners(proposal.forward[k], a.width, a.height))
             throw std::invalid_argument("Regional map bypassed validated construction");
     }
     const AlignmentPointMapping before_forward = [baseline](Point2d p) { return project(baseline, p); };
