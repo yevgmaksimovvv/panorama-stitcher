@@ -1,8 +1,6 @@
 add_executable(panorama_tests tests/test_core.cpp)
 target_link_libraries(panorama_tests PRIVATE panorama_codecs)
-foreach(test_name IN ITEMS image grayscale borders correlation gaussian sobel laplacian invalid io)
-    add_test(NAME "core.${test_name}" COMMAND panorama_tests "${test_name}")
-endforeach()
+panorama_cases(core panorama_tests image grayscale borders correlation gaussian sobel laplacian invalid io)
 foreach(photo IN ITEMS astronaut camera coffee)
     add_test(NAME "real.${photo}" COMMAND panorama_step01
         "${CMAKE_CURRENT_SOURCE_DIR}/data/real/${photo}.png"
@@ -29,9 +27,8 @@ add_executable(panorama_photometry_tests tests/test_photometry.cpp)
 target_link_libraries(panorama_photometry_tests PRIVATE panorama_codecs panorama_reference panorama_sha256)
 target_compile_definitions(panorama_photometry_tests PRIVATE
     PANORAMA_SOURCE_DIR="${CMAKE_CURRENT_SOURCE_DIR}" PANORAMA_COFFEE_SHA="${PANORAMA_COFFEE_SHA}")
-foreach(test_name IN ITEMS direct reversed ordinary boundary offset quantiles refusal uncertainty channel_eligibility local_shape)
-    add_test(NAME "photometry.${test_name}" COMMAND panorama_photometry_tests "${test_name}")
-endforeach()
+panorama_cases(photometry panorama_photometry_tests
+    direct reversed ordinary boundary offset quantiles refusal uncertainty channel_eligibility local_shape)
 add_executable(panorama_radiometric_relation_tests experiments/radiometry/test_affine.cpp)
 target_link_libraries(panorama_radiometric_relation_tests PRIVATE panorama_core)
 add_test(NAME photometry.affine COMMAND panorama_radiometric_relation_tests)
@@ -62,17 +59,21 @@ add_test(NAME cli.validation COMMAND panorama_verify_step01
     --output "${CMAKE_CURRENT_BINARY_DIR}/cli-evidence")
 set_tests_properties(reference.real_images PROPERTIES TIMEOUT 180)
 
+function(panorama_photo_tests group stage field)
+    foreach(photo IN ITEMS astronaut camera coffee)
+        add_test(NAME "${group}.real.${photo}" COMMAND "${CMAKE_COMMAND}"
+            "-DCLI=$<TARGET_FILE:panorama_step0${stage}>" "-DSTAGE=${stage}" "-DFIELD=${field}"
+            "-DINPUT=${CMAKE_CURRENT_SOURCE_DIR}/data/real/${photo}.png"
+            "-DOUTPUT=${CMAKE_CURRENT_BINARY_DIR}/${group}-smoke/${photo}"
+            -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/check_photo_output.cmake")
+    endforeach()
+endfunction()
+
 add_executable(panorama_quality_tests tests/test_quality.cpp)
 target_include_directories(panorama_quality_tests PRIVATE src)
 target_link_libraries(panorama_quality_tests PRIVATE panorama_step02_app panorama_reference)
-foreach(test_name IN ITEMS constant exposure windows validity invalid oracle cli)
-    add_test(NAME "quality.${test_name}" COMMAND panorama_quality_tests "${test_name}")
-endforeach()
-foreach(photo IN ITEMS astronaut camera coffee)
-    add_test(NAME "quality.real.${photo}" COMMAND panorama_step02
-        "${CMAKE_CURRENT_SOURCE_DIR}/data/real/${photo}.png"
-        "${CMAKE_CURRENT_BINARY_DIR}/quality-smoke/${photo}")
-endforeach()
+panorama_cases(quality panorama_quality_tests constant exposure windows validity invalid oracle cli)
+panorama_photo_tests(quality 2 mean_luminance)
 add_executable(panorama_verify_step02 tests/verify_quality.cpp)
 target_include_directories(panorama_verify_step02 PRIVATE src "${CMAKE_CURRENT_BINARY_DIR}/generated")
 target_link_libraries(panorama_verify_step02 PRIVATE panorama_step02_app panorama_test_evidence panorama_reference panorama_sha256)
@@ -84,14 +85,8 @@ set_tests_properties(quality.reference.real_images PROPERTIES TIMEOUT 300)
 add_executable(panorama_harris_tests tests/test_harris.cpp)
 target_include_directories(panorama_harris_tests PRIVATE src)
 target_link_libraries(panorama_harris_tests PRIVATE panorama_step03_app panorama_reference)
-foreach(test_name IN ITEMS constant edge corners translation nms ties oracle invalid cli)
-    add_test(NAME "harris.${test_name}" COMMAND panorama_harris_tests "${test_name}")
-endforeach()
-foreach(photo IN ITEMS astronaut camera coffee)
-    add_test(NAME "harris.real.${photo}" COMMAND panorama_step03
-        "${CMAKE_CURRENT_SOURCE_DIR}/data/real/${photo}.png"
-        "${CMAKE_CURRENT_BINARY_DIR}/harris-smoke/${photo}")
-endforeach()
+panorama_cases(harris panorama_harris_tests constant edge corners translation nms ties oracle invalid cli)
+panorama_photo_tests(harris 3 response)
 add_executable(panorama_verify_step03 tests/verify_harris.cpp)
 target_include_directories(panorama_verify_step03 PRIVATE src "${CMAKE_CURRENT_BINARY_DIR}/generated")
 target_link_libraries(panorama_verify_step03 PRIVATE panorama_step03_app panorama_test_evidence panorama_reference panorama_sha256)
@@ -105,9 +100,8 @@ set_tests_properties(harris.reference.real_images PROPERTIES TIMEOUT 600)
 add_executable(panorama_matching_tests tests/test_matching.cpp)
 target_include_directories(panorama_matching_tests PRIVATE src)
 target_link_libraries(panorama_matching_tests PRIVATE panorama_step04_app panorama_reference panorama_test_pairs)
-foreach(test_name IN ITEMS normalization affine borders ratio mutual ambiguity invalid oracle diagnostics cli)
-    add_test(NAME "matching.${test_name}" COMMAND panorama_matching_tests "${test_name}")
-endforeach()
+panorama_cases(matching panorama_matching_tests
+    normalization affine borders ratio mutual ambiguity invalid oracle diagnostics cli)
 set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS data/pairs/manifest.json)
 file(READ "${CMAKE_CURRENT_SOURCE_DIR}/data/pairs/manifest.json" PAIR_MANIFEST)
 string(JSON pair_count LENGTH "${PAIR_MANIFEST}" pairs)
@@ -153,6 +147,5 @@ endif()
 add_executable(panorama_oriented_tests tests/test_oriented.cpp)
 target_include_directories(panorama_oriented_tests PRIVATE src)
 target_link_libraries(panorama_oriented_tests PRIVATE panorama_oriented_app panorama_reference panorama_test_pairs)
-foreach(test_name IN ITEMS pyramid orientation rotation grouping oracle extraction invalid cli repeatability)
-    add_test(NAME "oriented.${test_name}" COMMAND panorama_oriented_tests "${test_name}")
-endforeach()
+panorama_cases(oriented panorama_oriented_tests
+    pyramid orientation rotation grouping oracle extraction invalid cli repeatability)

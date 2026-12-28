@@ -126,13 +126,13 @@ panorama_experiment(panorama_diagnose_guided_support tests/diagnose_guided_suppo
 panorama_experiment(panorama_probe_robust_homography tests/probe_robust_homography.cpp
     panorama_codecs panorama_reference panorama_sha256 panorama_test_pairs)
 panorama_experiment(panorama_probe_native_series tests/probe_native_series.cpp
-    panorama_native_render_io panorama_series_app panorama_sha256 panorama_test_pairs)
+    panorama_series_app panorama_native_render_io panorama_sha256 panorama_test_pairs)
 panorama_experiment(panorama_probe_native_spatial tests/probe_native_spatial.cpp
     panorama_native_render_io panorama_sha256)
 panorama_experiment(panorama_probe_native_gradient tests/probe_native_gradient.cpp
     panorama_native_render_io panorama_sha256)
 panorama_experiment(panorama_probe_native_image_geometry tests/probe_native_image_geometry.cpp
-    panorama_native_render_io panorama_series_app panorama_sha256 panorama_test_pairs)
+    panorama_series_app panorama_native_render_io panorama_sha256 panorama_test_pairs)
 panorama_experiment(panorama_visualize_quality_comparison tests/visualize_quality_comparison.cpp
     panorama_codecs)
 panorama_experiment(panorama_replay_series_grid tests/replay_series_grid.cpp

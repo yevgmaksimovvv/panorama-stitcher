@@ -46,7 +46,6 @@ target_link_libraries(panorama_verify_fisheye_render PRIVATE panorama_fisheye_op
 if(BUILD_TESTING)
     add_test(NAME opencv_reference.port_integrity
         COMMAND "${CMAKE_COMMAND}" -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/check_opencv_ports.cmake")
-    target_link_libraries(panorama_fisheye_rotation_tests PRIVATE panorama_fisheye_opencv_exposure)
     add_test(NAME fisheye_rotation.floor_gain COMMAND panorama_fisheye_rotation_tests floor_gain)
     add_test(NAME spherical_composition.full_multiband_precision
         COMMAND panorama_verify_fisheye_render --verify-full-multiband-precision)
