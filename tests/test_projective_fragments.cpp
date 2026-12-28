@@ -1,3 +1,4 @@
+#include "test_assertions.hpp"
 #include "panorama/native_area_fragments.hpp"
 #include "panorama/native_coverage_union.hpp"
 #include "panorama/native_projective_source.hpp"
@@ -8,10 +9,7 @@
 #include <stdexcept>
 using namespace panorama;
 namespace {
-void require(bool v, const char *m) {
-    if (!v)
-        throw std::runtime_error(m);
-}
+using panorama::testing::require;
 using P = verification::coverage_oracle::P;
 using Quad = verification::coverage_oracle::Quad;
 P reference(const Homography &h, long double x, long double y) {

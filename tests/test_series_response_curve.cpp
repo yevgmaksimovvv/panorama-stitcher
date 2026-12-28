@@ -1,3 +1,5 @@
+#include "run_named_case.hpp"
+#include "test_assertions.hpp"
 #include "panorama/detail/bounded_curve_qp.hpp"
 #include "panorama/response_holdout.hpp"
 #include "panorama/series_response_curve.hpp"
@@ -11,19 +13,9 @@
 namespace {
 using namespace panorama;
 using namespace panorama::response;
-void require(bool value, const char *message) {
-    if (!value)
-        throw std::runtime_error(message);
-}
-template <class F> void rejects(F f) {
-    bool rejected = false;
-    try {
-        f();
-    } catch (const std::invalid_argument &) {
-        rejected = true;
-    }
-    require(rejected, "Invalid series response input was accepted");
-}
+using panorama::testing::require;
+constexpr auto rejects =
+    panorama::testing::expect_throw<std::invalid_argument>("Invalid series response input was accepted");
 double raw(std::size_t frame, std::size_t reference, double common) {
     return frame == reference ? common : (common - (.02 + .002 * frame)) / (.85 + .005 * frame);
 }
@@ -237,36 +229,22 @@ void invalid() {
 }
 } // namespace
 int main(int argc, char **argv) {
-    try {
-        require(argc == 2, "Supply one series response test group");
-        const std::string_view name(argv[1]);
-        if (name == "blocks")
-            blocks();
-        else if (name == "fit")
-            fit();
-        else if (name == "heldout")
-            heldout();
-        else if (name == "chain")
-            chain();
-        else if (name == "permutation")
-            permutation();
-        else if (name == "disconnected")
-            disconnected();
-        else if (name == "rank")
-            rank();
-        else if (name == "composition")
-            composition();
-        else if (name == "holdout_pixels")
-            holdout_pixels();
-        else if (name == "capacity")
-            capacity();
-        else if (name == "invalid")
-            invalid();
-        else
-            throw std::invalid_argument("Unknown series response group");
-        std::cout << "PASS " << name << '\n';
-    } catch (const std::exception &e) {
-        std::cerr << e.what() << '\n';
-        return 1;
-    }
+    return panorama::testing::run_named_case(argc, argv,
+        {.usage = "Supply one series response test group",
+         .unknown = "Unknown series response group",
+         .prefix = "PASS ",
+         .suffix = "\n"},
+        {
+            {"blocks", blocks},
+            {"fit", fit},
+            {"heldout", heldout},
+            {"chain", chain},
+            {"permutation", permutation},
+            {"disconnected", disconnected},
+            {"rank", rank},
+            {"composition", composition},
+            {"holdout_pixels", holdout_pixels},
+            {"capacity", capacity},
+            {"invalid", invalid},
+        });
 }

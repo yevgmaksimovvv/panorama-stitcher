@@ -1,3 +1,4 @@
+#include "test_assertions.hpp"
 #include "panorama/adaptive_native_refinement.hpp"
 #include <algorithm>
 #include <cmath>
@@ -8,10 +9,7 @@
 namespace {
 using namespace panorama;
 using Point = std::array<long double, 2>;
-void require(bool ok, const char *message) {
-    if (!ok)
-        throw std::runtime_error(message);
-}
+using panorama::testing::require;
 // Closed-form physical model independent of production H/field evaluators.
 Point displacement(Point p) {
     const auto r = std::hypot(p[0] - .5L, p[1] - .5L) / .25L;

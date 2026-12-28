@@ -1,3 +1,5 @@
+#include "run_named_case.hpp"
+#include "test_assertions.hpp"
 #include "panorama/division_lens.hpp"
 #include "panorama/rotation_camera_bundle.hpp"
 #include "panorama/rotation_camera_validation.hpp"
@@ -10,19 +12,9 @@
 
 using namespace panorama;
 namespace {
-void require(bool value, const char *message) {
-    if (!value)
-        throw std::runtime_error(message);
-}
-template <class F> void rejects(F action) {
-    bool rejected = false;
-    try {
-        action();
-    } catch (const std::invalid_argument &) {
-        rejected = true;
-    }
-    require(rejected, "Noninvertible or invalid lens context accepted");
-}
+using panorama::testing::require;
+constexpr auto rejects =
+    panorama::testing::expect_throw<std::invalid_argument>("Noninvertible or invalid lens context accepted");
 Homography multiply(const Homography &a, const Homography &b) {
     Homography out{};
     for (unsigned i = 0; i < 3; ++i)
@@ -305,31 +297,18 @@ void invalid() {
 }
 } // namespace
 int main(int argc, char **argv) {
-    try {
-        require(argc == 2, "Supply division-lens case");
-        const std::string_view name = argv[1];
-        if (name == "inverse")
-            inverse();
-        else if (name == "derivative")
-            derivative();
-        else if (name == "rays")
-            rays();
-        else if (name == "bundle_derivative")
-            bundle_derivative();
-        else if (name == "recovery")
-            recovery();
-        else if (name == "shared_recovery")
-            recovery(true);
-        else if (name == "scale")
-            scale();
-        else if (name == "observability")
-            observability();
-        else if (name == "invalid")
-            invalid();
-        else
-            throw std::invalid_argument("Unknown division-lens case");
-    } catch (const std::exception &e) {
-        std::cerr << e.what() << '\n';
-        return 1;
-    }
+    return panorama::testing::run_named_case(argc, argv,
+        {.usage = "Supply division-lens case",
+         .unknown = "Unknown division-lens case"},
+        {
+            {"inverse", inverse},
+            {"derivative", derivative},
+            {"rays", rays},
+            {"bundle_derivative", bundle_derivative},
+            {"recovery", [] { recovery(); }},
+            {"shared_recovery", [] { recovery(true); }},
+            {"scale", scale},
+            {"observability", observability},
+            {"invalid", invalid},
+        });
 }

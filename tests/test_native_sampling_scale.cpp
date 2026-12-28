@@ -1,13 +1,11 @@
+#include "test_assertions.hpp"
 #include "panorama/codecs.hpp"
 #include "panorama/native_image_geometry.hpp"
 #include "panorama/resampling.hpp"
 #include <iostream>
 #include <stdexcept>
 using namespace panorama;
-void require(bool b, const char *m) {
-    if (!b)
-        throw std::runtime_error(m);
-}
+using panorama::testing::require;
 int main(int argc, char **argv) {
     try {
         require(argc == 2 || (argc == 3 && (std::string_view(argv[2]) == "--gaussian-grid" || std::string_view(argv[2]) == "--harris-gaussian")),

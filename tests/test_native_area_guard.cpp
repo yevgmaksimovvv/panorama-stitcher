@@ -1,3 +1,4 @@
+#include "test_assertions.hpp"
 #include "panorama/codecs.hpp"
 #include "panorama/detail/raster_canvas.hpp"
 #include "panorama/filters.hpp"
@@ -14,10 +15,7 @@
 using namespace panorama;
 namespace {
 using Colour = std::array<float, 3>;
-void require(bool v, const char *m) {
-    if (!v)
-        throw std::runtime_error(m);
-}
+using panorama::testing::require;
 const NativeAreaContrast flat = [](auto, auto, bool) {
     return std::optional{std::array<double, 3>{0, 0, 0}};
 };

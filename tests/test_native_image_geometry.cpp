@@ -1,3 +1,5 @@
+#include "run_named_case.hpp"
+#include "test_assertions.hpp"
 #include "panorama/detail/native_local_minima.hpp"
 #include "panorama/detail/native_descriptor_filter.hpp"
 #include "panorama/native_image_geometry.hpp"
@@ -11,19 +13,9 @@
 
 namespace {
 using namespace panorama;
-void require(bool ok, const char *message) {
-    if (!ok)
-        throw std::runtime_error(message);
-}
-template <class F> void rejects(F fn) {
-    bool rejected = false;
-    try {
-        fn();
-    } catch (const std::exception &) {
-        rejected = true;
-    }
-    require(rejected, "Invalid native image geometry accepted");
-}
+using panorama::testing::require;
+constexpr auto rejects =
+    panorama::testing::expect_throw<std::exception>("Invalid native image geometry accepted");
 RgbImage rich(std::size_t width = 192, std::size_t height = 160, double dx = 0, double dy = 0) {
     RgbImage out{width, height, std::vector<std::uint8_t>(3 * width * height)};
     for (std::size_t y = 0; y < height; ++y)
@@ -828,52 +820,30 @@ void immutable() {
 }
 } // namespace
 int main(int argc, char **argv) {
-    try {
-        require(argc == 2, "Expected native image geometry test");
-        const std::string_view name(argv[1]);
-        if (name == "identity")
-            identity();
-        else if (name == "gaussian_grid")
-            gaussian_grid();
-        else if (name == "source_harris_grid")
-            source_harris_grid();
-        else if (name == "colour_window_means")
-            colour_window_means();
-        else if (name == "window_supplement")
-            window_supplement();
-        else if (name == "point_queries")
-            point_queries();
-        else if (name == "deformed_queries")
-            deformed_queries();
-        else if (name == "deformed_audit")
-            deformed_audit();
-        else if (name == "deformed_audit_unknown")
-            deformed_audit_unknown();
-        else if (name == "channel_queries")
-            channel_queries();
-        else if(name=="mesh_audit")
-            mesh_audit();
-        else if (name == "colour_bias")
-            colour_bias();
-        else if (name == "shift")
-            shift();
-        else if (name == "fractional")
-            fractional();
-        else if (name == "ambiguous")
-            ambiguous();
-        else if (name == "unobservable")
-            unobservable();
-        else if (name == "missing_cluster")
-            missing_cluster();
-        else if (name == "invalid")
-            invalid();
-        else if (name == "immutable")
-            immutable();
-        else
-            throw std::invalid_argument("Unknown native image geometry test");
-        std::cout << "native image geometry " << name << " passed\n";
-    } catch (const std::exception &e) {
-        std::cerr << e.what() << '\n';
-        return 1;
-    }
+    return panorama::testing::run_named_case(argc, argv,
+        {.usage = "Expected native image geometry test",
+         .unknown = "Unknown native image geometry test",
+         .prefix = "native image geometry ",
+         .suffix = " passed\n"},
+        {
+            {"identity", identity},
+            {"gaussian_grid", gaussian_grid},
+            {"source_harris_grid", source_harris_grid},
+            {"colour_window_means", colour_window_means},
+            {"window_supplement", window_supplement},
+            {"point_queries", point_queries},
+            {"deformed_queries", deformed_queries},
+            {"deformed_audit", deformed_audit},
+            {"deformed_audit_unknown", deformed_audit_unknown},
+            {"channel_queries", channel_queries},
+            {"mesh_audit", mesh_audit},
+            {"colour_bias", colour_bias},
+            {"shift", shift},
+            {"fractional", fractional},
+            {"ambiguous", ambiguous},
+            {"unobservable", unobservable},
+            {"missing_cluster", missing_cluster},
+            {"invalid", invalid},
+            {"immutable", immutable},
+        });
 }

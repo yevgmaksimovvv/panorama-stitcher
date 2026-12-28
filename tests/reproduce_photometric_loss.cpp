@@ -1,3 +1,4 @@
+#include "test_assertions.hpp"
 #include "evidence.hpp"
 #include "panorama/codecs.hpp"
 #include "panorama/composition.hpp"
@@ -14,10 +15,7 @@
 namespace {
 using namespace panorama;
 namespace fs = std::filesystem;
-void require(bool ok, const char *message) {
-    if (!ok)
-        throw std::runtime_error(message);
-}
+using panorama::testing::require;
 RgbImage crop(const RgbImage &image, std::size_t offset, double contrast) {
     RgbImage result{480, image.height, std::vector<std::uint8_t>(480 * image.height * 3)};
     for (std::size_t y = 0; y < image.height; ++y)

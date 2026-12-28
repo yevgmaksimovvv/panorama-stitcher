@@ -1,3 +1,5 @@
+#include "run_named_case.hpp"
+#include "test_assertions.hpp"
 #include "panorama/native_projective_source.hpp"
 #include <algorithm>
 #include <cmath>
@@ -6,10 +8,7 @@
 #include <stdexcept>
 using namespace panorama;
 namespace {
-void require(bool v, const char *m) {
-    if (!v)
-        throw std::runtime_error(m);
-}
+using panorama::testing::require;
 Point2d reference(const Homography &h, Point2d p) {
     const long double x = p.x, y = p.y, z = static_cast<long double>(h[6]) * x + h[7] * y + h[8];
     return {double((h[0] * x + h[1] * y + h[2]) / z), double((h[3] * x + h[4] * y + h[5]) / z)};
@@ -92,23 +91,14 @@ void invalid() {
 }
 } // namespace
 int main(int argc, char **argv) {
-    try {
-        require(argc == 2, "Supply native projective source test");
-        const std::string_view name(argv[1]);
-        if (name == "dense")
-            dense(perspective);
-        else if (name == "reflection")
-            dense({-.9, .15, 12, .11, 1.2, 3, .001, .002, 1});
-        else if (name == "quad")
-            quad();
-        else if (name == "scale")
-            scale();
-        else if (name == "invalid")
-            invalid();
-        else
-            throw std::invalid_argument("Unknown projective source test");
-    } catch (const std::exception &e) {
-        std::cerr << e.what() << '\n';
-        return 1;
-    }
+    return panorama::testing::run_named_case(argc, argv,
+        {.usage = "Supply native projective source test",
+         .unknown = "Unknown projective source test"},
+        {
+            {"dense", [] { dense(perspective); }},
+            {"reflection", [] { dense({-.9, .15, 12, .11, 1.2, 3, .001, .002, 1}); }},
+            {"quad", quad},
+            {"scale", scale},
+            {"invalid", invalid},
+        });
 }

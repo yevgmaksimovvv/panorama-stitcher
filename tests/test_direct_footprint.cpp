@@ -1,23 +1,14 @@
+#include "run_named_case.hpp"
+#include "test_assertions.hpp"
 #include "panorama/detail/direct_patch.hpp"
 #include <algorithm>
 #include <cmath>
-#include <iostream>
 #include <stdexcept>
 namespace {
 using namespace panorama;
-void require(bool ok, const char *message) {
-    if (!ok)
-        throw std::runtime_error(message);
-}
-template <class F> void rejects(F fn) {
-    bool bad = false;
-    try {
-        fn();
-    } catch (const std::invalid_argument &) {
-        bad = true;
-    }
-    require(bad, "Invalid matched-footprint input accepted");
-}
+using panorama::testing::require;
+constexpr auto rejects =
+    panorama::testing::expect_throw<std::invalid_argument>("Invalid matched-footprint input accepted");
 FloatImage rich() {
     FloatImage im(137, 113);
     for (std::size_t y = 0; y < 113; ++y)
@@ -155,20 +146,14 @@ void invalid() {
 }
 } // namespace
 int main(int argc, char **argv) {
-    try {
-        require(argc == 2, "Expected footprint test");
-        const std::string_view name(argv[1]);
-        if (name == "identity")
-            identity();
-        else if (name == "jacobian")
-            jacobian();
-        else if (name == "invalid")
-            invalid();
-        else
-            throw std::invalid_argument("Unknown footprint test");
-        std::cout << "direct footprint " << name << " passed\n";
-    } catch (const std::exception &e) {
-        std::cerr << e.what() << '\n';
-        return 1;
-    }
+    return panorama::testing::run_named_case(argc, argv,
+        {.usage = "Expected footprint test",
+         .unknown = "Unknown footprint test",
+         .prefix = "direct footprint ",
+         .suffix = " passed\n"},
+        {
+            {"identity", identity},
+            {"jacobian", jacobian},
+            {"invalid", invalid},
+        });
 }

@@ -1,3 +1,5 @@
+#include "run_named_case.hpp"
+#include "test_assertions.hpp"
 #include "panorama/rotation_camera_validation.hpp"
 #include <algorithm>
 #include <cmath>
@@ -7,19 +9,8 @@
 #include <stdexcept>
 using namespace panorama;
 namespace {
-void require(bool b, const char *m) {
-    if (!b)
-        throw std::runtime_error(m);
-}
-template <class F> void rejects(F f) {
-    bool threw = false;
-    try {
-        f();
-    } catch (const std::exception &) {
-        threw = true;
-    }
-    require(threw, "Invalid camera request accepted");
-}
+using panorama::testing::require;
+constexpr auto rejects = panorama::testing::expect_throw<std::exception>("Invalid camera request accepted");
 Homography product(const Homography &a, const Homography &b) {
     Homography r{};
     for (unsigned i = 0; i < 3; ++i)
@@ -316,36 +307,22 @@ void invalid() {
 }
 } // namespace
 int main(int argc, char **argv) {
-    try {
-        require(argc == 2, "Supply camera test");
-        const std::string_view name(argv[1]);
-        if (name == "fit")
-            fit();
-        else if (name == "gauge")
-            gauge();
-        else if (name == "roundtrip")
-            roundtrip();
-        else if (name == "sphere")
-            sphere();
-        else if (name == "cheirality")
-            cheirality();
-        else if (name == "negative")
-            negative();
-        else if (name == "zoom")
-            zoom();
-        else if (name == "polar_oracle")
-            polar_oracle();
-        else if (name == "coverage")
-            coverage();
-        else if (name == "horizon")
-            horizon();
-        else if (name == "invalid")
-            invalid();
-        else
-            throw std::invalid_argument("Unknown camera test");
-        std::cout << "PASS " << name << '\n';
-    } catch (const std::exception &e) {
-        std::cerr << e.what() << '\n';
-        return 1;
-    }
+    return panorama::testing::run_named_case(argc, argv,
+        {.usage = "Supply camera test",
+         .unknown = "Unknown camera test",
+         .prefix = "PASS ",
+         .suffix = "\n"},
+        {
+            {"fit", fit},
+            {"gauge", gauge},
+            {"roundtrip", roundtrip},
+            {"sphere", sphere},
+            {"cheirality", cheirality},
+            {"negative", negative},
+            {"zoom", zoom},
+            {"polar_oracle", polar_oracle},
+            {"coverage", coverage},
+            {"horizon", horizon},
+            {"invalid", invalid},
+        });
 }

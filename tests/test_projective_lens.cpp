@@ -1,3 +1,5 @@
+#include "run_named_case.hpp"
+#include "test_assertions.hpp"
 #include "panorama/projective_lens_bundle.hpp"
 #include "reference_projective_lens.hpp"
 #include <algorithm>
@@ -5,19 +7,8 @@
 #include <stdexcept>
 using namespace panorama;
 namespace {
-void require(bool v, const char *m) {
-    if (!v)
-        throw std::runtime_error(m);
-}
-template <class F> void rejects(F f) {
-    bool rejected = false;
-    try {
-        f();
-    } catch (const std::exception &) {
-        rejected = true;
-    }
-    require(rejected, "Invalid plane lens request accepted");
-}
+using panorama::testing::require;
+constexpr auto rejects = panorama::testing::expect_throw<std::exception>("Invalid plane lens request accepted");
 void domain() {
     const Homography h{1, 0, 0, 0, 1, 0, .0145, 0, 1 - .0145 * 99.5};
     const ProjectiveLensSource s({200, 200}, h, .8);
@@ -259,33 +250,19 @@ void budget() {
 }
 } // namespace
 int main(int argc, char **argv) {
-    try {
-        require(argc == 2, "Supply projective-lens case");
-        const std::string_view name = argv[1];
-        if (name == "domain")
-            domain();
-        else if (name == "padding")
-            padding();
-        else if (name == "inverse")
-            inverse();
-        else if (name == "jacobian")
-            jacobian();
-        else if (name == "fit")
-            fit(true);
-        else if (name == "plain")
-            fit(false);
-        else if (name == "degenerate")
-            degenerate();
-        else if (name == "bounds")
-            bounds();
-        else if (name == "gauge")
-            gauge();
-        else if (name == "budget")
-            budget();
-        else
-            throw std::invalid_argument("Unknown projective-lens case");
-    } catch (const std::exception &e) {
-        std::cerr << e.what() << '\n';
-        return 1;
-    }
+    return panorama::testing::run_named_case(argc, argv,
+        {.usage = "Supply projective-lens case",
+         .unknown = "Unknown projective-lens case"},
+        {
+            {"domain", domain},
+            {"padding", padding},
+            {"inverse", inverse},
+            {"jacobian", jacobian},
+            {"fit", [] { fit(true); }},
+            {"plain", [] { fit(false); }},
+            {"degenerate", degenerate},
+            {"bounds", bounds},
+            {"gauge", gauge},
+            {"budget", budget},
+        });
 }

@@ -1,3 +1,4 @@
+#include "test_assertions.hpp"
 #include "native_probe_io.hpp"
 #include "panorama/coupled_deformation.hpp"
 #include "panorama/native_image_geometry_io.hpp"
@@ -400,15 +401,8 @@ NativeImageGeometryAudit audited(const Fixture &f, std::span<const RotationCamer
     return audit_native_image_geometry(f.images, poses, pairs, rotation_camera_native_config(), progress, {},
                                        {}, f.poses, cameras);
 }
-template <class F> void rejects(F call) {
-    bool failed = false;
-    try {
-        call();
-    } catch (const std::exception &) {
-        failed = true;
-    }
-    require(failed, "Invalid/stale camera-domain context was accepted");
-}
+constexpr auto rejects =
+    panorama::testing::expect_throw<std::exception>("Invalid/stale camera-domain context was accepted");
 void required() {
     auto f = fixture();
     for (auto &p : f.pairs)

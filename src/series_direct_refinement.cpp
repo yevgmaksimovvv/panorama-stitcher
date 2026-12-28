@@ -1,3 +1,4 @@
+#include "series_refinement_math.hpp"
 #include "panorama/series_direct_refinement.hpp"
 #include "panorama/detail/dense_normal.hpp"
 #include "panorama/detail/direct_patch.hpp"
@@ -8,15 +9,8 @@
 #include <memory>
 #include <stdexcept>
 namespace panorama {
+using detail::raw_product;
 namespace {
-Homography product(const Homography &a, const Homography &b) {
-    Homography out{};
-    for (std::size_t i = 0; i < 3; ++i)
-        for (std::size_t j = 0; j < 3; ++j)
-            for (std::size_t k = 0; k < 3; ++k)
-                out[3 * i + j] += a[3 * i + k] * b[3 * k + j];
-    return out;
-}
 std::optional<Homography> scaled(Homography h) {
     double scale = 0;
     for (auto v : h) {
@@ -29,36 +23,6 @@ std::optional<Homography> scaled(Homography h) {
     for (auto &v : h)
         v /= scale;
     return h;
-}
-Homography coordinates(SeriesFrame f) {
-    return {2. / (f.width - 1), 0, -1, 0, 2. / (f.height - 1), -1, 0, 0, 1};
-}
-std::array<Homography, 8> generators() {
-    std::array<Homography, 8> e{};
-    for (std::size_t k = 0; k < 8; ++k)
-        e[k][k] = 1;
-    e[0][8] = -1;
-    e[4][8] = -1;
-    return e;
-}
-bool footprint(std::span<const Homography> g, std::span<const Homography> to_normalized,
-               const Homography &from_reference, std::span<const SeriesFrame> frames) {
-    for (std::size_t i = 0; i < g.size(); ++i) {
-        const auto h = product(from_reference, product(g[i], to_normalized[i]));
-        if (!invert_homography(h))
-            return false;
-        double sign = 0;
-        for (auto p : {Point2d{0, 0}, Point2d{double(frames[i].width - 1), 0},
-                       Point2d{double(frames[i].width - 1), double(frames[i].height - 1)},
-                       Point2d{0, double(frames[i].height - 1)}}) {
-            const auto q = project(h, p);
-            const double w = h[6] * p.x + h[7] * p.y + h[8];
-            if (!q || (sign && sign * w <= 0) || std::abs(q->x) > 200000 || std::abs(q->y) > 200000)
-                return false;
-            sign = w;
-        }
-    }
-    return true;
 }
 double tensor(std::span<const double, 81> values) {
     double xx = 0, xy = 0, yy = 0;
@@ -122,14 +86,14 @@ double evaluate(std::span<const Homography> g, std::span<const FloatImage> gray,
             return std::numeric_limits<double>::infinity();
         inverse.push_back(*inv);
     }
-    const auto basis = generators();
+    const auto basis = detail::refinement_generators();
     double cost = 0;
     for (const auto &group : groups) {
-        const auto model = product(inverse[group.to], g[group.from]);
+        const auto model = raw_product(inverse[group.to], g[group.from]);
         std::array<Homography, 8> derivatives{};
         if (normal)
             for (std::size_t k = 0; k < 8; ++k)
-                derivatives[k] = product(inverse[group.to], product(basis[k], g[group.from]));
+                derivatives[k] = raw_product(inverse[group.to], raw_product(basis[k], g[group.from]));
         for (const auto &patch : group.patches) {
             const auto lin = linearize(gray[group.to], patch, group, model, derivatives, bool(normal),
                                        c.normalization_stddev_floor, 0, c);
@@ -240,7 +204,7 @@ SeriesDirectRefinement refine_series_direct_luminance(std::span<const FloatImage
             throw std::invalid_argument("Direct luminance must be linear and normalized");
         total += area;
         frames.push_back({image.width(), image.height()});
-        coordinates_to.push_back(coordinates(frames.back()));
+        coordinates_to.push_back(detail::refinement_coordinates(frames.back()));
     }
     const auto reference_pose = scaled(initial[reference]);
     const auto inverse_reference = reference_pose ? invert_homography(*reference_pose) : std::nullopt;
@@ -256,20 +220,20 @@ SeriesDirectRefinement refine_series_direct_luminance(std::span<const FloatImage
             fit.status = "rejected_direct_initial_pose";
             return out;
         }
-        const auto physical = scaled(product(*inverse_reference, *pose));
+        const auto physical = scaled(raw_product(*inverse_reference, *pose));
         if (!physical) {
             fit.status = "rejected_direct_initial_pose";
             return out;
         }
         rebased.push_back(*physical);
         g.push_back(*scaled(
-            product(coordinates_to[reference], product(*physical, *invert_homography(coordinates_to[i])))));
+            raw_product(coordinates_to[reference], raw_product(*physical, *invert_homography(coordinates_to[i])))));
     }
     fit.initial = std::move(rebased);
     g[reference] = identity_homography;
     fit.initial[reference] = identity_homography;
     fit.proposed = fit.initial;
-    if (!footprint(g, coordinates_to, *from_reference, frames)) {
+    if (!detail::valid_refinement_footprints(g, frames, *from_reference, coordinates_to)) {
         fit.status = "rejected_direct_initial_footprint";
         return out;
     }
@@ -307,12 +271,12 @@ SeriesDirectRefinement refine_series_direct_luminance(std::span<const FloatImage
             group.source_dimensions = {frames[from].width, frames[from].height};
             if (c.sampling == DirectSampling::gradient_field)
                 group.target_gradients = &gradients[to];
-            const auto model = product(*invert_homography(g[to]), g[from]);
+            const auto model = raw_product(*invert_homography(g[to]), g[from]);
             auto pixel_model = identity_homography;
             if (c.sampling == DirectSampling::matched_footprint) {
                 group.footprint_step = detail::direct_footprint_step(frames[from].width, frames[from].height);
                 pixel_model =
-                    product(*invert_homography(coordinates_to[to]), product(model, coordinates_to[from]));
+                    raw_product(*invert_homography(coordinates_to[to]), raw_product(model, coordinates_to[from]));
             }
             for (std::size_t y = 0; y < c.rows; ++y)
                 for (std::size_t x = 0; x < c.columns; ++x) {
@@ -442,7 +406,7 @@ SeriesDirectRefinement refine_series_direct_luminance(std::span<const FloatImage
         fit.status = "rejected_direct_initial_observations";
         return out;
     }
-    const auto basis = generators();
+    const auto basis = detail::refinement_generators();
     fit.converged = cost < 1e-12;
     for (std::size_t iteration = 0; iteration < c.maximum_iterations && !fit.converged; ++iteration) {
         if (iteration)
@@ -477,13 +441,13 @@ SeriesDirectRefinement refine_series_direct_luminance(std::span<const FloatImage
                 for (std::size_t k = 0; k < 8; ++k)
                     for (std::size_t j = 0; j < 9; ++j)
                         update[j] += scale * step[offset + k] * basis[k][j];
-                const auto next = scaled(product(update, g[i]));
+                const auto next = scaled(raw_product(update, g[i]));
                 if (!next)
                     throw std::logic_error("Invalid bounded direct retraction");
                 candidate[i] = *next;
             }
             unsigned invalid_patch = 0;
-            const bool valid_footprint = footprint(candidate, coordinates_to, *from_reference, frames);
+            const bool valid_footprint = detail::valid_refinement_footprints(candidate, frames, *from_reference, coordinates_to);
             const double next = valid_footprint ? evaluate(candidate, gray, groups, reference, c, nullptr,
                                                            nullptr, &invalid_patch)
                                                 : std::numeric_limits<double>::infinity();
@@ -508,7 +472,7 @@ SeriesDirectRefinement refine_series_direct_luminance(std::span<const FloatImage
             break;
     }
     for (std::size_t i = 0; i < g.size(); ++i)
-        fit.proposed[i] = *scaled(product(*from_reference, product(g[i], coordinates_to[i])));
+        fit.proposed[i] = *scaled(raw_product(*from_reference, raw_product(g[i], coordinates_to[i])));
     fit.proposed[reference] = identity_homography;
     fit.final_cost = cost;
     fit.improved_fit = cost < fit.initial_cost - 1e-8 * std::max(1., fit.initial_cost);
@@ -516,7 +480,7 @@ SeriesDirectRefinement refine_series_direct_luminance(std::span<const FloatImage
                  : fit.improved_fit        ? "improved_direct_fit_proposal"
                                            : "no_material_direct_fit_improvement";
     for (const auto &group : groups) {
-        const auto model = product(*invert_homography(g[group.to]), g[group.from]);
+        const auto model = raw_product(*invert_homography(g[group.to]), g[group.from]);
         for (const auto &patch : group.patches) {
             const auto lin =
                 linearize(gray[group.to], patch, group, model, {}, false, c.normalization_stddev_floor, 0, c);

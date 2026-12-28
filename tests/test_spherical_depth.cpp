@@ -1,8 +1,8 @@
+#include "run_named_case.hpp"
+#include "test_assertions.hpp"
 #include "panorama/spherical_depth_composition.hpp"
 
 #include <algorithm>
-#include <iostream>
-#include <stdexcept>
 
 namespace {
 using namespace panorama;
@@ -10,10 +10,7 @@ constexpr PinholeIntrinsics k{241,201,100,100,120,100};
 const RotationCamera front(k,identity_homography), back(k,{-1,0,0,0,1,0,0,0,-1});
 constexpr Direction3d origin{0,0,0}, a{-.25,0,0}, b{.25,0,0};
 constexpr std::size_t width = 128, mid = (width/4)*width+width/2;
-void require(bool ok,const char *message) {
-    if (!ok)
-        throw std::runtime_error(message);
-}
+using panorama::testing::require;
 SceneDepthSurface layer(double z) {
     const auto &camera = z > 0 ? front : back;
     // Keep angular coverage fixed, so both planes satisfy the same native
@@ -97,19 +94,13 @@ void colour() {
             "Two conflicting pairs at the same surface produced an arbitrary owner");
 }
 } // namespace
-int main(int argc,char **argv) try {
-    require(argc == 2,"Supply spherical-depth case");
-    const std::string_view mode(argv[1]);
-    if (mode == "seam")
-        seam();
-    else if (mode == "occlusion")
-        occlusion();
-    else if (mode == "colour")
-        colour();
-    else
-        throw std::invalid_argument("Unknown spherical-depth case");
-    return 0;
-} catch (const std::exception &e) {
-    std::cerr << e.what() << '\n';
-    return 1;
+int main(int argc, char **argv) {
+    return panorama::testing::run_named_case(argc, argv,
+        {.usage = "Supply spherical-depth case",
+         .unknown = "Unknown spherical-depth case"},
+        {
+            {"seam", seam},
+            {"occlusion", occlusion},
+            {"colour", colour},
+        });
 }

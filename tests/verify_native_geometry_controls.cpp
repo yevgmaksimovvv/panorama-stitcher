@@ -1,3 +1,4 @@
+#include "test_assertions.hpp"
 #include "evidence_space.hpp"
 #include "panorama/codecs.hpp"
 #include "panorama/native_image_geometry_io.hpp"
@@ -15,19 +16,9 @@
 namespace {
 using namespace panorama;
 namespace fs = std::filesystem;
-void require(bool ok, const char *message) {
-    if (!ok)
-        throw std::runtime_error(message);
-}
-template <class F> void rejects(F fn) {
-    bool bad = false;
-    try {
-        fn();
-    } catch (const std::exception &) {
-        bad = true;
-    }
-    require(bad, "Native geometry contract accepted mismatched evidence");
-}
+using panorama::testing::require;
+constexpr auto rejects =
+    panorama::testing::expect_throw<std::exception>("Native geometry contract accepted mismatched evidence");
 RgbImage cropped(const RgbImage &im, std::size_t x, std::size_t y, std::size_t w, std::size_t h) {
     require(x + w <= im.width && y + h <= im.height, "Native geometry control crop is outside photo");
     RgbImage out{w, h, std::vector<std::uint8_t>(3 * w * h)};

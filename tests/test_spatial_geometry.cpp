@@ -1,25 +1,15 @@
+#include "run_named_case.hpp"
+#include "test_assertions.hpp"
 #include "panorama/spatial_geometry.hpp"
 #include "reference_geometry.hpp"
 #include <algorithm>
 #include <cmath>
-#include <iostream>
 #include <limits>
 #include <stdexcept>
 namespace {
 using namespace panorama;
-void require(bool ok, const char *message) {
-    if (!ok)
-        throw std::runtime_error(message);
-}
-template <class F> void rejects(F f) {
-    bool rejected = false;
-    try {
-        f();
-    } catch (const std::exception &) {
-        rejected = true;
-    }
-    require(rejected, "Invalid spatial audit input accepted");
-}
+using panorama::testing::require;
+constexpr auto rejects = panorama::testing::expect_throw<std::exception>("Invalid spatial audit input accepted");
 struct Fixture {
     std::vector<PointPair> points;
     std::vector<std::uint8_t> support;
@@ -243,26 +233,17 @@ void invalid() {
 }
 } // namespace
 int main(int argc, char **argv) {
-    try {
-        require(argc == 2, "Expected spatial audit test name");
-        const std::string_view name = argv[1];
-        if (name == "exact")
-            exact();
-        else if (name == "oracle")
-            oracle();
-        else if (name == "localized")
-            localized();
-        else if (name == "noisy")
-            noisy();
-        else if (name == "unknown")
-            unknown();
-        else if (name == "invalid")
-            invalid();
-        else
-            throw std::invalid_argument("Unknown spatial audit test");
-        std::cout << "spatial_geometry." << name << " passed\n";
-    } catch (const std::exception &e) {
-        std::cerr << e.what() << '\n';
-        return 1;
-    }
+    return panorama::testing::run_named_case(argc, argv,
+        {.usage = "Expected spatial audit test name",
+         .unknown = "Unknown spatial audit test",
+         .prefix = "spatial_geometry.",
+         .suffix = " passed\n"},
+        {
+            {"exact", exact},
+            {"oracle", oracle},
+            {"localized", localized},
+            {"noisy", noisy},
+            {"unknown", unknown},
+            {"invalid", invalid},
+        });
 }

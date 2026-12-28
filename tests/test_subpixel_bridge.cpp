@@ -1,3 +1,4 @@
+#include "test_assertions.hpp"
 #include "panorama/subpixel_bridge.hpp"
 #include <cmath>
 #include <iostream>
@@ -5,19 +6,9 @@
 #include <stdexcept>
 namespace {
 using namespace panorama;
-void require(bool x, const char *s) {
-    if (!x)
-        throw std::runtime_error(s);
-}
-template <class F> void rejects(F f) {
-    bool caught = false;
-    try {
-        f();
-    } catch (const std::exception &) {
-        caught = true;
-    }
-    require(caught, "Invalid subpixel evidence was accepted");
-}
+using panorama::testing::require;
+constexpr auto rejects =
+    panorama::testing::expect_throw<std::exception>("Invalid subpixel evidence was accepted");
 void controls() {
     using C = std::array<float, 3>;
     const auto a = [](Point2d p) -> std::optional<C> {

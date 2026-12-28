@@ -1,3 +1,4 @@
+#include "test_assertions.hpp"
 #include "reference_camera_projection.hpp"
 #include "native_probe_io.hpp"
 #include "panorama/rotation_camera_initialization.hpp"
@@ -9,19 +10,9 @@
 #include <stdexcept>
 using namespace panorama;
 namespace {
-void require(bool value, const char *message) {
-    if (!value)
-        throw std::runtime_error(message);
-}
-template <class F> void rejects(F action) {
-    bool rejected = false;
-    try {
-        action();
-    } catch (const std::invalid_argument &) {
-        rejected = true;
-    }
-    require(rejected, "Malformed multi-start context was silently skipped");
-}
+using panorama::testing::require;
+constexpr auto rejects =
+    panorama::testing::expect_throw<std::invalid_argument>("Malformed multi-start context was silently skipped");
 Homography multiply(const Homography &a, const Homography &b) {
     Homography c{};
     for (unsigned r = 0; r < 3; ++r)

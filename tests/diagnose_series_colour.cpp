@@ -1,3 +1,4 @@
+#include "test_assertions.hpp"
 #include "json_root_flag.hpp"
 #include "panorama/codecs.hpp"
 #include "panorama/detail/raster_canvas.hpp"
@@ -21,10 +22,7 @@ using Matrix = std::array<long double, 9>;
 using Point = std::array<long double, 2>;
 using Colour = std::array<float, 3>;
 using Table = std::vector<std::vector<std::string>>;
-void require(bool ok, const char *message) {
-    if (!ok)
-        throw std::runtime_error(message);
-}
+using panorama::testing::require;
 long double number(const std::string &s) {
     std::size_t used = 0;
     const auto v = std::stold(s, &used);

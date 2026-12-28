@@ -1,3 +1,4 @@
+#include "test_assertions.hpp"
 #include "panorama/spherical_coverage.hpp"
 #include <algorithm>
 #include <cmath>
@@ -8,10 +9,7 @@
 namespace {
 using namespace panorama;
 
-void require(bool condition, const char *failure) {
-    if (!condition)
-        throw std::runtime_error(failure);
-}
+using panorama::testing::require;
 
 std::vector<RotationCamera> cube_rig(double tangent, double beta=0, double heading=0) {
     constexpr std::array<Homography,6> orientations{{

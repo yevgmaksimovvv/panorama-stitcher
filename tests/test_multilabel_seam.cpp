@@ -1,7 +1,8 @@
+#include "run_named_case.hpp"
+#include "test_assertions.hpp"
 #include "panorama/multilabel_seam.hpp"
 #include <algorithm>
 #include <cmath>
-#include <iostream>
 #include <limits>
 #include <random>
 #include <stdexcept>
@@ -9,19 +10,9 @@
 
 namespace {
 using namespace panorama;
-void require(bool ok, const char *message) {
-    if (!ok)
-        throw std::runtime_error(message);
-}
-template <class F> void rejects(F f) {
-    bool rejected = false;
-    try {
-        f();
-    } catch (const std::invalid_argument &) {
-        rejected = true;
-    }
-    require(rejected, "Invalid multilabel seam accepted");
-}
+using panorama::testing::require;
+constexpr auto rejects =
+    panorama::testing::expect_throw<std::invalid_argument>("Invalid multilabel seam accepted");
 double evaluate(std::span<const double> costs, std::size_t count, std::span<const SeamEdge> edges,
                 std::span<const std::uint8_t> labels) {
     double result = 0;
@@ -209,30 +200,19 @@ void invalid() {
 }
 } // namespace
 int main(int argc, char **argv) {
-    try {
-        require(argc == 2, "Supply a multilabel seam test group");
-        const std::string_view name(argv[1]);
-        if (name == "binary_oracle")
-            random_oracle(2);
-        else if (name == "potts_oracle")
-            random_oracle(3);
-        else if (name == "groups")
-            exact_groups();
-        else if (name == "budget")
-            budget();
-        else if (name == "fifteen")
-            fifteen();
-        else if (name == "deep_fan")
-            deep_fan();
-        else if (name == "hard_preflight")
-            hard_preflight();
-        else if (name == "invalid")
-            invalid();
-        else
-            throw std::invalid_argument("Unknown multilabel seam test");
-        std::cout << "PASS " << name << '\n';
-    } catch (const std::exception &e) {
-        std::cerr << e.what() << '\n';
-        return 1;
-    }
+    return panorama::testing::run_named_case(argc, argv,
+        {.usage = "Supply a multilabel seam test group",
+         .unknown = "Unknown multilabel seam test",
+         .prefix = "PASS ",
+         .suffix = "\n"},
+        {
+            {"binary_oracle", [] { random_oracle(2); }},
+            {"potts_oracle", [] { random_oracle(3); }},
+            {"groups", exact_groups},
+            {"budget", budget},
+            {"fifteen", fifteen},
+            {"deep_fan", deep_fan},
+            {"hard_preflight", hard_preflight},
+            {"invalid", invalid},
+        });
 }

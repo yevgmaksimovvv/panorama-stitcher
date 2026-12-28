@@ -1,3 +1,4 @@
+#include "test_assertions.hpp"
 #include "panorama/local_deformation.hpp"
 #include <algorithm>
 #include <cmath>
@@ -7,19 +8,9 @@
 
 namespace {
 using namespace panorama;
-void require(bool value, const char *message) {
-    if (!value)
-        throw std::runtime_error(message);
-}
-template <class F> void rejects(F action) {
-    bool rejected = false;
-    try {
-        action();
-    } catch (const std::exception &) {
-        rejected = true;
-    }
-    require(rejected, "Invalid or uncertified local deformation was accepted");
-}
+using panorama::testing::require;
+constexpr auto rejects =
+    panorama::testing::expect_throw<std::exception>("Invalid or uncertified local deformation was accepted");
 Point2d oracle(Point2d p, Point2d centre, Point2d coefficient, double radius) {
     const auto r = std::hypot(p.x - centre.x, p.y - centre.y) / radius;
     const auto w = r >= 1 ? 0 : std::pow(1 - r, 4) * (1 + 4 * r);

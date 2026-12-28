@@ -1,10 +1,11 @@
+#include "run_named_case.hpp"
+#include "test_assertions.hpp"
 #include "panorama/reliability_visualization.hpp"
 #include "reference_geometry.hpp"
 #include "reference_reliability.hpp"
 #include "reliability_fixture.hpp"
 #include <algorithm>
 #include <cmath>
-#include <iostream>
 #include <limits>
 #include <numeric>
 #include <random>
@@ -13,19 +14,9 @@
 namespace {
 using namespace panorama;
 using namespace verification;
-void require(bool v, const char *m) {
-    if (!v)
-        throw std::runtime_error(m);
-}
-template <class F> void rejects(F f) {
-    bool rejected = false;
-    try {
-        f();
-    } catch (const std::invalid_argument &) {
-        rejected = true;
-    }
-    require(rejected, "Invalid reliability input accepted");
-}
+using panorama::testing::require;
+constexpr auto rejects =
+    panorama::testing::expect_throw<std::invalid_argument>("Invalid reliability input accepted");
 void close(double a, double b) { require(std::abs(a - b) <= 2e-7, "Independent reliability numeric mismatch"); }
 void oracle(const PairReliability &r, std::size_t aw = 256, std::size_t ah = 256) {
     std::vector<reference::ReliabilitySample> p;
@@ -223,34 +214,20 @@ void invalid() {
 }
 } // namespace
 int main(int argc, char **argv) {
-    try {
-        if (argc != 2)
-            throw std::invalid_argument("Expected reliability test name");
-        const std::string_view n = argv[1];
-        if (n == "gates")
-            gates();
-        else if (n == "spatial")
-            spatial();
-        else if (n == "empty")
-            empty();
-        else if (n == "degradation")
-            degradation();
-        else if (n == "conflict")
-            conflict();
-        else if (n == "bootstrap")
-            bootstrap();
-        else if (n == "repeatability")
-            repeatability();
-        else if (n == "render")
-            render();
-        else if (n == "invalid")
-            invalid();
-        else
-            throw std::invalid_argument("Unknown reliability test");
-        std::cout << "reliability." << n << " passed\n";
-        return 0;
-    } catch (const std::exception &e) {
-        std::cerr << e.what() << '\n';
-        return 1;
-    }
+    return panorama::testing::run_named_case(argc, argv,
+        {.usage = "Expected reliability test name",
+         .unknown = "Unknown reliability test",
+         .prefix = "reliability.",
+         .suffix = " passed\n"},
+        {
+            {"gates", gates},
+            {"spatial", spatial},
+            {"empty", empty},
+            {"degradation", degradation},
+            {"conflict", conflict},
+            {"bootstrap", bootstrap},
+            {"repeatability", repeatability},
+            {"render", render},
+            {"invalid", invalid},
+        });
 }

@@ -1,3 +1,4 @@
+#include "test_assertions.hpp"
 #include "reference.hpp"
 
 #include <algorithm>
@@ -12,10 +13,7 @@
 
 namespace reference {
 namespace {
-void require(bool condition, const char *message) {
-    if (!condition)
-        throw std::runtime_error(message);
-}
+using panorama::testing::require;
 void validate(const Plane &p) {
     require(p.width > 0 && p.height > 0 && p.width <= 32'000'000 / p.height, "Oracle image dimensions invalid");
     require(p.pixels.size() == p.width * p.height, "Oracle buffer size mismatch");

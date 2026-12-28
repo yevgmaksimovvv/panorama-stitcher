@@ -1,3 +1,4 @@
+#include "test_assertions.hpp"
 #include "fisheye_factory_gravity.hpp"
 
 #include <iostream>
@@ -5,10 +6,7 @@
 namespace {
 using namespace capture_calibration;
 
-void require(bool condition,const char *message) {
-    if (!condition)
-        throw std::runtime_error(message);
-}
+using panorama::testing::require;
 
 void append_varint(std::vector<std::uint8_t> &data,std::uint64_t value) {
     while (value>127) {

@@ -1,3 +1,4 @@
+#include "test_assertions.hpp"
 #include "panorama/series_composition.hpp"
 #include <string_view>
 #include <cmath>
@@ -10,9 +11,7 @@ constexpr std::size_t frames = 5, side = 256, changed = 4;
 constexpr std::size_t blue = 2;
 double exposure(std::size_t frame) { return 1 - .05 * frame; }
 
-void require(bool ok, const char *why) {
-    if (!ok) throw std::runtime_error(why);
-}
+using panorama::testing::require;
 bool holdout(std::size_t x, std::size_t y) { return (x / 32 + y / 32) % 4 == 0; }
 
 // Translating by (+32, -32) preserves the 32-pixel blocks AND their validation

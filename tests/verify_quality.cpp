@@ -1,3 +1,4 @@
+#include "test_assertions.hpp"
 #include "evidence.hpp"
 #include "fixtures.hpp"
 #include "panorama/codecs.hpp"
@@ -22,10 +23,7 @@
 
 namespace {
 namespace fs = std::filesystem;
-void require(bool value, const std::string &message) {
-    if (!value)
-        throw std::runtime_error(message);
-}
+using panorama::testing::require;
 double mean(const reference::Plane &field) {
     return std::accumulate(field.pixels.begin(), field.pixels.end(), 0.0) / static_cast<double>(field.pixels.size());
 }

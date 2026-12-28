@@ -1,3 +1,5 @@
+#include "run_named_case.hpp"
+#include "test_assertions.hpp"
 #include "panorama/native_geometry.hpp"
 #include <algorithm>
 #include <array>
@@ -11,19 +13,9 @@
 namespace {
 using namespace panorama;
 using Point = std::array<long double, 2>;
-void require(bool ok, const char *message) {
-    if (!ok)
-        throw std::runtime_error(message);
-}
-template <class F> void rejects(F f) {
-    bool rejected = false;
-    try {
-        f();
-    } catch (const std::invalid_argument &) {
-        rejected = true;
-    }
-    require(rejected, "Invalid native coordinate input was accepted");
-}
+using panorama::testing::require;
+constexpr auto rejects =
+    panorama::testing::expect_throw<std::invalid_argument>("Invalid native coordinate input was accepted");
 Point reference_project(const Homography &h, Point p) {
     const long double z = h[6] * p[0] + h[7] * p[1] + h[8];
     return {(h[0] * p[0] + h[1] * p[1] + h[2]) / z, (h[3] * p[0] + h[4] * p[1] + h[5]) / z};
@@ -186,25 +178,15 @@ void invalid() {
 }
 } // namespace
 int main(int argc, char **argv) {
-    try {
-        require(argc == 2, "Expected native geometry test name");
-        const std::string_view name = argv[1];
-        if (name == "grid")
-            grid();
-        else if (name == "oracle")
-            oracle();
-        else if (name == "half_pixel")
-            half_pixel();
-        else if (name == "bounds")
-            bounds();
-        else if (name == "large_frames")
-            large_frames();
-        else if (name == "invalid")
-            invalid();
-        else
-            throw std::invalid_argument("Unknown native geometry test");
-    } catch (const std::exception &e) {
-        std::cerr << e.what() << '\n';
-        return 1;
-    }
+    return panorama::testing::run_named_case(argc, argv,
+        {.usage = "Expected native geometry test name",
+         .unknown = "Unknown native geometry test"},
+        {
+            {"grid", grid},
+            {"oracle", oracle},
+            {"half_pixel", half_pixel},
+            {"bounds", bounds},
+            {"large_frames", large_frames},
+            {"invalid", invalid},
+        });
 }

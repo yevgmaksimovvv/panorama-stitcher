@@ -1,29 +1,19 @@
+#include "run_named_case.hpp"
+#include "test_assertions.hpp"
 #include "alignment_cli.hpp"
 #include "panorama/registration.hpp"
 #include "reference_geometry.hpp"
 #include "reference_oriented.hpp"
 #include <algorithm>
 #include <cmath>
-#include <iostream>
 #include <limits>
 #include <sstream>
 #include <stdexcept>
 
 namespace {
 using namespace panorama;
-void require(bool v, const char *message) {
-    if (!v)
-        throw std::runtime_error(message);
-}
-template <class F> void rejects(F function) {
-    bool rejected = false;
-    try {
-        function();
-    } catch (const std::exception &) {
-        rejected = true;
-    }
-    require(rejected, "Invalid alignment input accepted");
-}
+using panorama::testing::require;
+constexpr auto rejects = panorama::testing::expect_throw<std::exception>("Invalid alignment input accepted");
 FloatImage texture(std::size_t w = 96, std::size_t h = 96) {
     FloatImage p(w, h);
     for (std::size_t y = 0; y < h; ++y)
@@ -203,30 +193,18 @@ void cli_test() {
 }
 } // namespace
 int main(int argc, char **argv) {
-    try {
-        if (argc != 2)
-            throw std::invalid_argument("Expected alignment test name");
-        const std::string_view name = argv[1];
-        if (name == "qr")
-            qr_test();
-        else if (name == "projective")
-            projective_test();
-        else if (name == "subpixel")
-            subpixel_test();
-        else if (name == "registration")
-            registration_test();
-        else if (name == "backward")
-            backward_test();
-        else if (name == "refusal")
-            refusal_test();
-        else if (name == "cli")
-            cli_test();
-        else
-            throw std::invalid_argument("Unknown alignment test");
-        std::cout << "alignment." << name << " passed\n";
-        return 0;
-    } catch (const std::exception &e) {
-        std::cerr << e.what() << '\n';
-        return 1;
-    }
+    return panorama::testing::run_named_case(argc, argv,
+        {.usage = "Expected alignment test name",
+         .unknown = "Unknown alignment test",
+         .prefix = "alignment.",
+         .suffix = " passed\n"},
+        {
+            {"qr", qr_test},
+            {"projective", projective_test},
+            {"subpixel", subpixel_test},
+            {"registration", registration_test},
+            {"backward", backward_test},
+            {"refusal", refusal_test},
+            {"cli", cli_test},
+        });
 }

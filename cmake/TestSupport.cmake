@@ -1,3 +1,10 @@
+# One separately selectable CTest entry per named case.
+function(panorama_cases group target)
+    foreach(case_name IN LISTS ARGN)
+        add_test(NAME "${group}.${case_name}" COMMAND ${target} "${case_name}")
+    endforeach()
+endfunction()
+
 add_library(panorama_test_pairs STATIC tests/pair_support.cpp tests/oriented_support.cpp)
 target_link_libraries(panorama_test_pairs PUBLIC panorama_core)
 

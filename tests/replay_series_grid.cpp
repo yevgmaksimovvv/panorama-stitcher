@@ -1,3 +1,4 @@
+#include "test_assertions.hpp"
 #include "evidence.hpp"
 #include "pair_support.hpp"
 #include "panorama/series_direct_refinement.hpp"
@@ -18,10 +19,7 @@ namespace {
 using namespace panorama;
 using namespace verification;
 namespace fs = std::filesystem;
-void require(bool value, const char *message) {
-    if (!value)
-        throw std::runtime_error(message);
-}
+using panorama::testing::require;
 std::vector<std::vector<double>> numeric_csv(const fs::path &path, std::string_view header, std::size_t columns,
                                              std::size_t maximum_rows = 10000) {
     std::ifstream input(path);

@@ -1,3 +1,4 @@
+#include "test_assertions.hpp"
 #include "panorama/detail/dense_normal.hpp"
 #include "panorama/detail/normal_rank.hpp"
 #include <array>
@@ -9,10 +10,7 @@
 
 using namespace panorama::detail;
 namespace {
-void require(bool condition, const char *message) {
-    if (!condition)
-        throw std::runtime_error(message);
-}
+using panorama::testing::require;
 
 void solve() {
     std::vector<double> step;

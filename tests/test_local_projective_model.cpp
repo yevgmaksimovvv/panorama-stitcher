@@ -1,3 +1,4 @@
+#include "test_assertions.hpp"
 #include "panorama/local_projective_model.hpp"
 #include <algorithm>
 #include <cmath>
@@ -6,10 +7,7 @@
 using namespace panorama;
 using M = std::array<long double, 9>;
 using P = std::array<long double, 2>;
-void require(bool ok, const char *message) {
-    if (!ok)
-        throw std::runtime_error(message);
-}
+using panorama::testing::require;
 M inverse(M h) {
     return {h[4] * h[8] - h[5] * h[7], h[2] * h[7] - h[1] * h[8], h[1] * h[5] - h[2] * h[4],
             h[5] * h[6] - h[3] * h[8], h[0] * h[8] - h[2] * h[6], h[2] * h[3] - h[0] * h[5],

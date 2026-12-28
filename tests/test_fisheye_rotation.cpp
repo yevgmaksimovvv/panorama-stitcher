@@ -1,3 +1,5 @@
+#include "run_named_case.hpp"
+#include "test_assertions.hpp"
 #include "panorama/fisheye_rotation.hpp"
 #include "panorama/fisheye_refinement.hpp"
 #include "panorama/fisheye_plane.hpp"
@@ -8,16 +10,12 @@
 
 #include <algorithm>
 #include <cmath>
-#include <iostream>
 #include <numbers>
 #include <stdexcept>
 
 namespace {
 using namespace panorama;
-void require(bool yes,const char *message) {
-    if (!yes)
-        throw std::runtime_error(message);
-}
+using panorama::testing::require;
 void centre_model_selection() {
     const auto supported = [](std::size_t first,std::size_t second) {
         FisheyePairEvidence pair;
@@ -1258,69 +1256,39 @@ void floor_gain() {
 }
 #endif
 } // namespace
-int main(int argc,char **argv) try {
-    require(argc == 2,"Supply an analytic fisheye test case");
-    const std::string_view test(argv[1]);
-    if (test == "lens")
-        lens_roundtrip();
-    else if (test == "ring")
-        rigid_ring();
-    else if (test == "disconnected")
-        disconnected();
-    else if (test == "native_refit")
-        native_refit();
-    else if (test == "native_refit_outside_seed")
-        native_refit(false,true);
-    else if (test == "native_refit_outer_bend")
-        native_refit(false,false,FisheyeRadialPolicy::quintic);
-    else if (test == "native_refit_joint_profile")
-        native_refit(true,false,FisheyeRadialPolicy::cubic,true);
-    else if (test == "displaced_view")
-        displaced_view();
-    else if (test == "optical_centre_refit")
-        native_refit(true);
-    else if (test == "separate_dual_optical_centres")
-        separate_dual_optical_centres();
-    else if (test == "centre_model_selection")
-        centre_model_selection();
-    else if (test == "translated_plane")
-        translated_plane();
-    else if (test == "separate_floor_surfaces")
-        separate_floor_surfaces();
-    else if (test == "attachment_principal_point")
-        attachment_principal_point();
-    else if (test == "floor_raster_orientation")
-        floor_raster_orientation();
-    else if (test == "optical_aperture")
-        optical_aperture();
-    else if (test == "rectangular_aperture")
-        rectangular_aperture();
-    else if (test == "spherical_floor_patch")
-        spherical_floor_patch();
-    else if (test == "floor_preview")
-        floor_preview();
-    else if (test == "guided_floor_preview")
-        guided_floor_preview();
-    else if (test == "floor_guide_registration")
-        floor_guide_registration();
-    else if (test == "floor_seam_crossing")
-        floor_seam_crossing();
-    else if (test == "floor_seam_angular_reach")
-        floor_seam_angular_reach();
+int main(int argc, char **argv) {
+    return panorama::testing::run_named_case(argc, argv,
+        {.usage = "Supply an analytic fisheye test case",
+         .unknown = "Unknown fisheye test case"},
+        {
+            {"lens", lens_roundtrip},
+            {"ring", rigid_ring},
+            {"disconnected", disconnected},
+            {"native_refit", [] { native_refit(); }},
+            {"native_refit_outside_seed", [] { native_refit(false, true); }},
+            {"native_refit_outer_bend", [] { native_refit(false, false, FisheyeRadialPolicy::quintic); }},
+            {"native_refit_joint_profile", [] { native_refit(true, false, FisheyeRadialPolicy::cubic, true); }},
+            {"displaced_view", displaced_view},
+            {"optical_centre_refit", [] { native_refit(true); }},
+            {"separate_dual_optical_centres", separate_dual_optical_centres},
+            {"centre_model_selection", centre_model_selection},
+            {"translated_plane", translated_plane},
+            {"separate_floor_surfaces", separate_floor_surfaces},
+            {"attachment_principal_point", attachment_principal_point},
+            {"floor_raster_orientation", floor_raster_orientation},
+            {"optical_aperture", optical_aperture},
+            {"rectangular_aperture", rectangular_aperture},
+            {"spherical_floor_patch", spherical_floor_patch},
+            {"floor_preview", floor_preview},
+            {"guided_floor_preview", guided_floor_preview},
+            {"floor_guide_registration", floor_guide_registration},
+            {"floor_seam_crossing", floor_seam_crossing},
+            {"floor_seam_angular_reach", floor_seam_angular_reach},
 #ifdef PANORAMA_HAVE_OPENCV_EXPOSURE
-    else if (test == "floor_gain")
-        floor_gain();
+            {"floor_gain", floor_gain},
 #endif
-    else if (test == "reflected_optical_aperture")
-        reflected_optical_aperture();
-    else if (test == "lifted_black_optical_aperture")
-        reflected_optical_aperture(true);
-    else if (test == "optical_cell_bound")
-        optical_cell_bound();
-    else
-        throw std::invalid_argument("Unknown fisheye test case");
-    return 0;
-} catch (const std::exception &e) {
-    std::cerr << e.what() << '\n';
-    return 1;
+            {"reflected_optical_aperture", [] { reflected_optical_aperture(); }},
+            {"lifted_black_optical_aperture", [] { reflected_optical_aperture(true); }},
+            {"optical_cell_bound", optical_cell_bound},
+        });
 }

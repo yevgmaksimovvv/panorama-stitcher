@@ -1,25 +1,15 @@
+#include "run_named_case.hpp"
+#include "test_assertions.hpp"
 #include "panorama/spatial_radiometry.hpp"
 #include <algorithm>
 #include <cmath>
-#include <iostream>
 #include <limits>
 #include <stdexcept>
 
 namespace {
 using namespace panorama;
-void require(bool ok, const char *message) {
-    if (!ok)
-        throw std::runtime_error(message);
-}
-template <class F> void rejects(F f) {
-    bool rejected = false;
-    try {
-        f();
-    } catch (const std::exception &) {
-        rejected = true;
-    }
-    require(rejected, "Invalid spatial colour input accepted");
-}
+using panorama::testing::require;
+constexpr auto rejects = panorama::testing::expect_throw<std::exception>("Invalid spatial colour input accepted");
 struct Fixture {
     std::vector<SpatialColourField> truth = std::vector<SpatialColourField>(5);
     std::vector<SpatialColourObservation> observations;
@@ -149,26 +139,17 @@ void invalid() {
 }
 } // namespace
 int main(int argc, char **argv) {
-    try {
-        require(argc == 2, "Expected spatial colour test name");
-        const std::string_view name(argv[1]);
-        if (name == "recovery")
-            recovery();
-        else if (name == "heldout")
-            heldout();
-        else if (name == "rank")
-            rank();
-        else if (name == "bounds")
-            bounds();
-        else if (name == "extrema")
-            extrema();
-        else if (name == "invalid")
-            invalid();
-        else
-            throw std::invalid_argument("Unknown spatial colour test");
-        std::cout << "spatial colour " << name << " passed\n";
-    } catch (const std::exception &e) {
-        std::cerr << e.what() << '\n';
-        return 1;
-    }
+    return panorama::testing::run_named_case(argc, argv,
+        {.usage = "Expected spatial colour test name",
+         .unknown = "Unknown spatial colour test",
+         .prefix = "spatial colour ",
+         .suffix = " passed\n"},
+        {
+            {"recovery", recovery},
+            {"heldout", heldout},
+            {"rank", rank},
+            {"bounds", bounds},
+            {"extrema", extrema},
+            {"invalid", invalid},
+        });
 }

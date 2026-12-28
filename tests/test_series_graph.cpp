@@ -1,9 +1,10 @@
+#include "run_named_case.hpp"
+#include "test_assertions.hpp"
 #include "panorama/series_graph.hpp"
 #include "panorama/detail/adaptive_feature_cache.hpp"
 #include "panorama/series_validation.hpp"
 #include <algorithm>
 #include <cmath>
-#include <iostream>
 #include <limits>
 #include <stdexcept>
 #include <string>
@@ -11,10 +12,7 @@
 
 namespace {
 using namespace panorama;
-void require(bool ok, const char *message) {
-    if (!ok)
-        throw std::runtime_error(message);
-}
+using panorama::testing::require;
 std::vector<SeriesFrame> frames(std::size_t n) { return std::vector<SeriesFrame>(n, {640, 480}); }
 SeriesEdge edge(std::size_t a, std::size_t b, double extra = 0) {
     SeriesEdge e;
@@ -46,15 +44,7 @@ void pose_truth(const SeriesGraph &g) {
                     "Global tree composition does not recover known frame coordinates");
         }
 }
-template <class F> void rejects(F f) {
-    bool rejected = false;
-    try {
-        f();
-    } catch (const std::exception &) {
-        rejected = true;
-    }
-    require(rejected, "Invalid graph input accepted");
-}
+constexpr auto rejects = panorama::testing::expect_throw<std::exception>("Invalid graph input accepted");
 void consistent() {
     auto edges = complete(6);
     const auto g = build_series_graph(frames(6), edges);
@@ -427,30 +417,19 @@ void images() {
 }
 } // namespace
 int main(int argc, char **argv) {
-    try {
-        require(argc == 2, "Expected series graph test name");
-        const std::string_view name = argv[1];
-        if (name == "consistent")
-            consistent();
-        else if (name == "wrong_edge")
-            wrong_edge();
-        else if (name == "ambiguous")
-            ambiguous();
-        else if (name == "disconnected")
-            disconnected();
-        else if (name == "tree_only")
-            tree_only();
-        else if (name == "invalid")
-            invalid();
-        else if (name == "budget")
-            budget();
-        else if (name == "images")
-            images();
-        else
-            throw std::invalid_argument("Unknown series graph test");
-        std::cout << "series_graph." << name << " passed\n";
-    } catch (const std::exception &e) {
-        std::cerr << e.what() << '\n';
-        return 1;
-    }
+    return panorama::testing::run_named_case(argc, argv,
+        {.usage = "Expected series graph test name",
+         .unknown = "Unknown series graph test",
+         .prefix = "series_graph.",
+         .suffix = " passed\n"},
+        {
+            {"consistent", consistent},
+            {"wrong_edge", wrong_edge},
+            {"ambiguous", ambiguous},
+            {"disconnected", disconnected},
+            {"tree_only", tree_only},
+            {"invalid", invalid},
+            {"budget", budget},
+            {"images", images},
+        });
 }

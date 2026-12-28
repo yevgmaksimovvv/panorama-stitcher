@@ -1,3 +1,4 @@
+#include "projected_corners.hpp"
 #include "panorama/series_pipeline.hpp"
 #include "panorama/detail/series_gauge.hpp"
 #include <algorithm>
@@ -39,21 +40,16 @@ std::vector<SeriesPlanarGauge> finite_series_planar_gauges(std::span<const Serie
                 break;
             }
             candidate.poses.push_back(i == reference ? identity_homography : *h);
-            double sign = 0;
-            for (const auto p : {Point2d{0, 0}, Point2d{double(frames[i].width - 1), 0},
-                                 Point2d{double(frames[i].width - 1), double(frames[i].height - 1)},
-                                 Point2d{0, double(frames[i].height - 1)}}) {
-                const auto q = project(*h, p);
-                const auto denominator = (*h)[6] * p.x + (*h)[7] * p.y + (*h)[8];
-                if (!q || (sign && sign * denominator <= 0) || std::abs(q->x) > 200000 || std::abs(q->y) > 200000) {
-                    valid = false;
-                    break;
-                }
-                sign = denominator;
-                minx = std::min(minx, q->x);
-                maxx = std::max(maxx, q->x);
-                miny = std::min(miny, q->y);
-                maxy = std::max(maxy, q->y);
+            const auto corners = bounded_projected_corners(*h, frames[i].width, frames[i].height);
+            if (!corners) {
+                valid = false;
+                break;
+            }
+            for (const auto &q : *corners) {
+                minx = std::min(minx, q.x);
+                maxx = std::max(maxx, q.x);
+                miny = std::min(miny, q.y);
+                maxy = std::max(maxy, q.y);
             }
         }
         if (valid) {

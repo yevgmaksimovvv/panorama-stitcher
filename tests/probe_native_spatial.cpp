@@ -1,3 +1,4 @@
+#include "test_assertions.hpp"
 #include "evidence_space.hpp"
 #include "json_root_flag.hpp"
 #include "panorama/codecs.hpp"
@@ -22,10 +23,7 @@ namespace fs = std::filesystem;
 using Colour = std::array<double, 3>;
 using FloatColour = std::array<float, 3>;
 using Table = std::vector<std::vector<std::string>>;
-void require(bool ok, const char *message) {
-    if (!ok)
-        throw std::runtime_error(message);
-}
+using panorama::testing::require;
 void finish(std::ofstream &out) {
     out.flush();
     require(bool(out), "Cannot save native spatial evidence");

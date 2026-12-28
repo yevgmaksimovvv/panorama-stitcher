@@ -1,16 +1,11 @@
+#include "test_assertions.hpp"
 #include "reference_image_binding.hpp"
 #include <array>
 #include <iostream>
 
 namespace {
-template <class F> void rejects(F action) {
-    try {
-        action();
-    } catch (const std::runtime_error &) {
-        return;
-    }
-    throw std::runtime_error("Invalid reference identity was accepted");
-}
+constexpr auto rejects =
+    panorama::testing::expect_throw<std::runtime_error>("Invalid reference identity was accepted");
 }
 int main() {
     try {

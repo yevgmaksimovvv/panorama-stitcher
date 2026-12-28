@@ -5,6 +5,13 @@ string(RANDOM LENGTH 16 run)
 set(root "${CMAKE_CURRENT_BINARY_DIR}/fisheye-cli-${run}")
 file(MAKE_DIRECTORY "${root}")
 
+execute_process(COMMAND "${CLI}" --help WORKING_DIRECTORY "${root}"
+    RESULT_VARIABLE code OUTPUT_VARIABLE help)
+if(NOT code STREQUAL "0" OR NOT help MATCHES "Usage: panorama_fisheye" OR
+   NOT help MATCHES "--experiment-source-repair" OR NOT help MATCHES "--experiment-device-aperture")
+    message(FATAL_ERROR "Incomplete fisheye usage: ${help}")
+endif()
+
 function(reject name option)
     set(dir "${root}/invalid/${name}")
     file(MAKE_DIRECTORY "${dir}")
@@ -18,7 +25,7 @@ function(reject name option)
             RESULT_VARIABLE code ERROR_VARIABLE error)
     endif()
     file(GLOB children RELATIVE "${dir}" "${dir}/*")
-    # The usage string lists every option. It is not a diagnosis of the offending argument.
+    # Reject generic usage in place of a diagnosis of the offending argument.
     if(NOT code STREQUAL "2" OR NOT children STREQUAL "" OR
        NOT error MATCHES "${option}" OR error MATCHES "^panorama_fisheye: Usage:")
         message(SEND_ERROR "${name}: exit ${code}, created [${children}], stderr: ${error}")

@@ -1,3 +1,4 @@
+#include "test_assertions.hpp"
 #include "panorama/harris.hpp"
 #include "panorama/detail/oriented_harris.hpp"
 #include "local_maxima.hpp"
@@ -16,19 +17,8 @@
 
 namespace {
 using namespace panorama;
-void require(bool value, const char *message) {
-    if (!value)
-        throw std::runtime_error(message);
-}
-template <class F> void rejects(F f) {
-    bool caught = false;
-    try {
-        f();
-    } catch (const std::exception &) {
-        caught = true;
-    }
-    require(caught, "Invalid Harris/NMS input accepted");
-}
+using panorama::testing::require;
+constexpr auto rejects = panorama::testing::expect_throw<std::exception>("Invalid Harris/NMS input accepted");
 FloatImage square(std::size_t dx = 0, std::size_t dy = 0) {
     FloatImage image(96, 96, 0.1F);
     for (std::size_t y = 24 + dy; y < 64 + dy; ++y)
@@ -228,7 +218,7 @@ void invalid_test() {
     rejects([&] { (void)harris_response(input, h); });
     rejects([] { (void)harris_response(FloatImage(2, 2, -1)); });
     for (auto c : {NmsConfig{0, 0, 0.01, 1e-12, 400}, NmsConfig{65, 0, 0.01, 1e-12, 400}, NmsConfig{5, 0, 1.1, 0, 400},
-                   NmsConfig{5, 0, 0, -1, 400}, NmsConfig{5, 0, 0, 0, 0}})
+                   NmsConfig{5, 0, 0, -1, 400}, NmsConfig{5, 0, 0, 0, 0}, NmsConfig{5, 4097, 0.01, 1e-12, 400}})
         rejects([&] { (void)suppress_nonmaxima(input, c); });
     FloatImage bad(2, 2);
     bad.at(0, 0) = std::numeric_limits<float>::infinity();

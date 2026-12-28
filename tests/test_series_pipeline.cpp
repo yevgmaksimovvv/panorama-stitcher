@@ -1,24 +1,14 @@
+#include "run_named_case.hpp"
+#include "test_assertions.hpp"
 #include "panorama/detail/series_gauge.hpp"
 #include "panorama/series_pipeline.hpp"
 #include <algorithm>
 #include <cmath>
-#include <iostream>
 #include <stdexcept>
 namespace {
 using namespace panorama;
-void require(bool v, const char *m) {
-    if (!v)
-        throw std::runtime_error(m);
-}
-template <class F> void rejects(F f) {
-    bool caught = false;
-    try {
-        f();
-    } catch (const std::exception &) {
-        caught = true;
-    }
-    require(caught, "Invalid pipeline state accepted");
-}
+using panorama::testing::require;
+constexpr auto rejects = panorama::testing::expect_throw<std::exception>("Invalid pipeline state accepted");
 struct Fixture {
     std::vector<RgbImage> images;
     SeriesAlignment alignment;
@@ -208,26 +198,17 @@ void gauge() {
 }
 } // namespace
 int main(int argc, char **argv) {
-    try {
-        require(argc == 2, "Expected pipeline test name");
-        const std::string_view n = argv[1];
-        if (n == "resume")
-            resume();
-        else if (n == "budget")
-            budget();
-        else if (n == "cumulative")
-            cumulative();
-        else if (n == "refused")
-            refused();
-        else if (n == "invalid")
-            invalid();
-        else if (n == "gauge")
-            gauge();
-        else
-            throw std::invalid_argument("Unknown pipeline test");
-        std::cout << "series_pipeline." << n << " passed\n";
-    } catch (const std::exception &e) {
-        std::cerr << e.what() << '\n';
-        return 1;
-    }
+    return panorama::testing::run_named_case(argc, argv,
+        {.usage = "Expected pipeline test name",
+         .unknown = "Unknown pipeline test",
+         .prefix = "series_pipeline.",
+         .suffix = " passed\n"},
+        {
+            {"resume", resume},
+            {"budget", budget},
+            {"cumulative", cumulative},
+            {"refused", refused},
+            {"invalid", invalid},
+            {"gauge", gauge},
+        });
 }

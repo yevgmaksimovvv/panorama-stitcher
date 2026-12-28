@@ -1,7 +1,8 @@
+#include "run_named_case.hpp"
+#include "test_assertions.hpp"
 #include "panorama/safe_fusion.hpp"
 #include <array>
 #include <cmath>
-#include <iostream>
 #include <limits>
 #include <random>
 #include <stdexcept>
@@ -9,19 +10,8 @@
 
 namespace {
 using namespace panorama;
-void require(bool ok, const char *message) {
-    if (!ok)
-        throw std::runtime_error(message);
-}
-template <class F> void rejects(F f) {
-    bool caught = false;
-    try {
-        f();
-    } catch (const std::invalid_argument &) {
-        caught = true;
-    }
-    require(caught, "Invalid fusion input accepted");
-}
+using panorama::testing::require;
+constexpr auto rejects = panorama::testing::expect_throw<std::invalid_argument>("Invalid fusion input accepted");
 void oracle() {
     std::mt19937 rng(381301);
     constexpr std::size_t n = 5, k = 3;
@@ -124,23 +114,15 @@ void invalid() {
 }
 } // namespace
 int main(int argc, char **argv) {
-    try {
-        require(argc == 2, "Supply a safe fusion test group");
-        const std::string_view name(argv[1]);
-        if (name == "oracle")
-            oracle();
-        else if (name == "frontier")
-            frontier();
-        else if (name == "infeasible")
-            infeasible();
-        else if (name == "invalid")
-            invalid();
-        else
-            throw std::invalid_argument("Unknown group");
-        std::cout << "PASS " << name << '\n';
-        return 0;
-    } catch (const std::exception &e) {
-        std::cerr << e.what() << '\n';
-        return 1;
-    }
+    return panorama::testing::run_named_case(argc, argv,
+        {.usage = "Supply a safe fusion test group",
+         .unknown = "Unknown group",
+         .prefix = "PASS ",
+         .suffix = "\n"},
+        {
+            {"oracle", oracle},
+            {"frontier", frontier},
+            {"infeasible", infeasible},
+            {"invalid", invalid},
+        });
 }

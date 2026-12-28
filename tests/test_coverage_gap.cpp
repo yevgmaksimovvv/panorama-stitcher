@@ -1,13 +1,11 @@
+#include "test_assertions.hpp"
 #include "panorama/coverage_gap.hpp"
 #include <cmath>
 #include <iostream>
 #include <stdexcept>
 namespace {
 using namespace panorama;
-void require(bool value, const char *message) {
-    if (!value)
-        throw std::runtime_error(message);
-}
+using panorama::testing::require;
 void controls() {
     const auto mesh_at=[](double offset) {
         std::vector<Point2d> vertices;

@@ -1,3 +1,4 @@
+#include "test_assertions.hpp"
 #include "native_probe_io.hpp"
 #include "panorama/native_border_reconstruction.hpp"
 #include "panorama/native_projective_source.hpp"
@@ -8,19 +9,9 @@
 #include <iostream>
 using namespace panorama;
 namespace {
-void require(bool v, const char *m) {
-    if (!v)
-        throw std::runtime_error(m);
-}
-template <class F> void rejects(F f) {
-    bool caught = false;
-    try {
-        f();
-    } catch (const std::exception &) {
-        caught = true;
-    }
-    require(caught, "Stale or substituted projective area context accepted");
-}
+using panorama::testing::require;
+constexpr auto rejects =
+    panorama::testing::expect_throw<std::exception>("Stale or substituted projective area context accepted");
 struct Fixture {
     std::vector<RgbImage> images;
     SeriesComposition base;

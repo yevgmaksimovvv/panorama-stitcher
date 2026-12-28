@@ -1,3 +1,4 @@
+#include "test_assertions.hpp"
 #include "panorama/codecs.hpp"
 #include "panorama/detail/raster_canvas.hpp"
 #include "panorama/radiometry_evidence.hpp"
@@ -22,10 +23,7 @@
 namespace {
 using namespace panorama;
 namespace fs = std::filesystem;
-void require(bool ok, const char *message) {
-    if (!ok)
-        throw std::runtime_error(message);
-}
+using panorama::testing::require;
 void finish(std::ofstream &out) {
     out.flush();
     require(bool(out), "Cannot save direct pair probe evidence");

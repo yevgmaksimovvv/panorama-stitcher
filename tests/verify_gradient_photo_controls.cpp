@@ -1,3 +1,4 @@
+#include "test_assertions.hpp"
 #include "evidence_space.hpp"
 #include "json_root_flag.hpp"
 #include "panorama/codecs.hpp"
@@ -16,10 +17,7 @@ namespace {
 using namespace panorama;
 namespace fs = std::filesystem;
 using Colour = std::array<float, 3>;
-void require(bool ok, const char *message) {
-    if (!ok)
-        throw std::runtime_error(message);
-}
+using panorama::testing::require;
 long double decode(std::uint8_t code) {
     const auto v = code / 255.L;
     return v <= .04045L ? v / 12.92L : std::pow((v + .055L) / 1.055L, 2.4L);

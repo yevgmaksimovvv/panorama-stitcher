@@ -1,3 +1,4 @@
+#include "test_assertions.hpp"
 #include "panorama/area_view.hpp"
 
 #include <algorithm>
@@ -16,10 +17,7 @@ constexpr std::array<code,32> fine{
     255,0,0,255, 0,255,0,0, 0,255,0,0, 0,0,255,255};
 const std::array detail{AreaViewTile{0,1,2,fine}};
 
-void require(bool condition,const char *message) {
-    if (!condition)
-        throw std::runtime_error(message);
-}
+using panorama::testing::require;
 
 void magnified() {
     const auto view=render_area_view(2,1,base,detail,{4,2,.5,0,2});

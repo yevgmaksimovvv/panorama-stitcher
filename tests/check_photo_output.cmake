@@ -1,0 +1,32 @@
+cmake_minimum_required(VERSION 3.24)
+
+# Test the command with a fresh destination. A previous run must not mask a missing export.
+string(RANDOM LENGTH 16 run)
+set(dir "${OUTPUT}-${run}")
+execute_process(COMMAND "${CLI}" "${INPUT}" "${dir}" COMMAND_ERROR_IS_FATAL ANY)
+file(READ "${dir}/metrics.json" metrics)
+string(JSON actual_stage GET "${metrics}" stage)
+string(JSON width GET "${metrics}" width)
+string(JSON height GET "${metrics}" height)
+file(READ "${INPUT}" dimensions OFFSET 16 LIMIT 8 HEX)
+string(SUBSTRING "${dimensions}" 0 8 png_width)
+string(SUBSTRING "${dimensions}" 8 8 png_height)
+if(NOT actual_stage EQUAL STAGE OR NOT width EQUAL 0x${png_width} OR NOT height EQUAL 0x${png_height})
+    message(FATAL_ERROR "Wrong stage or dimensions for ${INPUT}")
+endif()
+
+set(map "${dir}/${FIELD}.pfm")
+file(STRINGS "${map}" header LIMIT_COUNT 3 LIMIT_INPUT 64)
+file(SIZE "${map}" size)
+if(NOT header MATCHES "^Pf;${width} ${height};-?1[.]0$")
+    message(FATAL_ERROR "Invalid PFM header in ${map}")
+endif()
+# Semicolons replace the first two newlines. Count the last newline as well.
+string(LENGTH "${header}" header_length)
+math(EXPR expected "${header_length} + 1 + 4 * ${width} * ${height}")
+if(NOT size EQUAL expected)
+    message(FATAL_ERROR "Expected ${expected} bytes for ${map}, got ${size}")
+endif()
+
+file(COPY "${dir}/" DESTINATION "${OUTPUT}")
+file(REMOVE_RECURSE "${dir}")

@@ -1,3 +1,5 @@
+#include "run_named_case.hpp"
+#include "test_assertions.hpp"
 #include "panorama/detail/gradient_patch.hpp"
 #include <algorithm>
 #include <cmath>
@@ -6,19 +8,9 @@
 #include <stdexcept>
 namespace {
 using namespace panorama;
-void require(bool ok, const char *s) {
-    if (!ok)
-        throw std::runtime_error(s);
-}
-template <class F> void rejects(F f) {
-    bool bad = false;
-    try {
-        f();
-    } catch (const std::invalid_argument &) {
-        bad = true;
-    }
-    require(bad, "Invalid gradient patch accepted");
-}
+using panorama::testing::require;
+constexpr auto rejects =
+    panorama::testing::expect_throw<std::invalid_argument>("Invalid gradient patch accepted");
 FloatImage rich() {
     FloatImage im(137, 113);
     for (std::size_t y = 0; y < 113; ++y)
@@ -186,22 +178,15 @@ void invalid() {
 }
 } // namespace
 int main(int argc, char **argv) {
-    try {
-        require(argc == 2, "Expected gradient patch test");
-        const std::string_view name(argv[1]);
-        if (name == "identity")
-            identity();
-        else if (name == "jacobian")
-            jacobian();
-        else if (name == "flat_and_contrast")
-            flat_and_contrast();
-        else if (name == "invalid")
-            invalid();
-        else
-            throw std::invalid_argument("Unknown gradient patch test");
-        std::cout << "gradient patch " << name << " passed\n";
-    } catch (const std::exception &e) {
-        std::cerr << e.what() << '\n';
-        return 1;
-    }
+    return panorama::testing::run_named_case(argc, argv,
+        {.usage = "Expected gradient patch test",
+         .unknown = "Unknown gradient patch test",
+         .prefix = "gradient patch ",
+         .suffix = " passed\n"},
+        {
+            {"identity", identity},
+            {"jacobian", jacobian},
+            {"flat_and_contrast", flat_and_contrast},
+            {"invalid", invalid},
+        });
 }

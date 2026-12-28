@@ -3472,24 +3472,79 @@ void stitch_auto_fisheye(const PipelineStreams &streams,const fs::path &output,s
 }
 #endif
 
-} // namespace
+struct FisheyeCommand {
+    StitchConfig config;
+    bool factory_calibration=false, factory_edge_limits=false, factory_imu_horizon=false;
+    bool factory_seam_geometry=false, factory_auto_plane=false;
+    bool exposure_brackets=false, common_exposure=false;
+    bool mixed_calibration=false, auto_fisheye=false;
 
-int main(int argc, char **argv) try {
-    bool preview_requested=false,block_exposure=false,export_requested=false,opencv_sift=false,coupled_seams=false;
-    bool rectilinear=false,search_relative_rim=false,rectangular_insets=false,rotation_bundle=false;
-    bool rectangular_regions=false,verify_boundary_seams=false;
-    bool ring_horizon_requested=false,line_horizon_requested=false,exposure_brackets=false,common_exposure=false;
-    bool source_line_horizon=false,floor_seam_geometry=false,floor_seam_recovery=false;
-    bool dual_seam_geometry=false;
-    bool dual_fisheye=false,factory_calibration=false,factory_edge_limits=false,factory_imu_horizon=false;
-    bool factory_seam_geometry=false,factory_auto_plane=false;
-    std::optional<fs::path> device_reference;
-    auto sphere_width=panorama::fisheye_cli::default_sphere_width;
-    bool bearing_profile=false,encoded_split_seams=false,guard_floor_tone=false,native_floor_samples=false,cut_floor_grid=false;
-    bool repair_sources=false,guard_full_multiband=false,saturated_tone=false,full_bearing_review=false;
-    bool aligned_tone=false,mixed_calibration=false,auto_fisheye=false;
-    bool duplicate_review=false,dual_overlap_sift=false,dual_neighbourhood_sift=false,dual_optical_centres=false;
-    bool coverage_diagnostic=false;
+    int parse(int argc, char **argv);
+    void validate() const;
+    int run(std::span<char *> paths);
+};
+
+int FisheyeCommand::parse(int argc, char **argv) {
+    auto &[lens, seams, floor, out] = config;
+    bool dual_overlap_sift=false, dual_neighbourhood_sift=false, guard_full_multiband=false;
+    struct Switch {
+        std::string_view name;
+        bool &enabled;
+    };
+    const Switch switches[] = {
+        {"--floor-preview", out.preview_requested},
+        {"--export", out.export_requested},
+        {"--coverage-diagnostic", out.coverage_diagnostic},
+        {"--experiment-opencv-sift", lens.opencv_sift},
+        {"--experiment-mixed-calibration", mixed_calibration},
+        {"--experiment-auto-fisheye", auto_fisheye},
+        {"--experiment-dual-fisheye", lens.dual_fisheye},
+        {"--experiment-dual-overlap-sift", dual_overlap_sift},
+        {"--experiment-dual-neighbourhood-sift", dual_neighbourhood_sift},
+        {"--experiment-dual-seam-geometry", seams.dual_seam_geometry},
+        {"--experiment-dual-optical-centres", lens.dual_optical_centres},
+        {"--experiment-factory-calibration", factory_calibration},
+        {"--experiment-factory-edge-limits", factory_edge_limits},
+        {"--experiment-factory-imu-horizon", factory_imu_horizon},
+        {"--experiment-factory-seam-geometry", factory_seam_geometry},
+        {"--experiment-factory-auto-plane", factory_auto_plane},
+        {"--experiment-bearing-profile", lens.bearing_profile},
+        {"--experiment-full-bearing-review", lens.full_bearing_review},
+        {"--experiment-coupled-seams", seams.coupled_seams},
+        {"--experiment-boundary-seams", seams.verify_boundary_seams},
+        {"--experiment-encoded-split-seams", seams.encoded_split_seams},
+        {"--experiment-duplicate-review", out.duplicate_review},
+        {"--experiment-source-repair", seams.repair_sources},
+        {"--experiment-guarded-multiband", guard_full_multiband},
+        {"--experiment-saturated-seam-tone", seams.saturated_tone},
+        {"--experiment-aligned-seam-tone", seams.aligned_tone},
+        {"--experiment-guard-floor-tone", floor.guard_floor_tone},
+        {"--experiment-native-floor-samples", floor.native_floor_samples},
+        {"--experiment-floor-grid-cut", floor.cut_floor_grid},
+        {"--experiment-rectilinear", lens.rectilinear},
+        {"--experiment-rotation-bundle", lens.rotation_bundle},
+        {"--experiment-rectangular-insets", lens.rectangular_insets},
+        {"--experiment-rectangular-regions", lens.rectangular_regions},
+        {"--experiment-exposure-brackets", exposure_brackets},
+        {"--experiment-common-exposure", common_exposure},
+        {"--experiment-relative-rim-search", lens.search_relative_rim},
+        {"--experiment-ring-horizon", out.ring_horizon_requested},
+        {"--experiment-floor-seam-recovery", floor.floor_seam_recovery},
+        {"--experiment-floor-seam-geometry", floor.floor_seam_geometry},
+        {"--experiment-line-horizon", out.line_horizon_requested},
+        {"--experiment-source-line-horizon", out.source_line_horizon},
+        {"--experiment-block-exposure", seams.block_exposure},
+    };
+    constexpr auto usage = "Usage: panorama_fisheye [--floor-preview|--export] [--sphere-width 1024|2048|3840] "
+                           "[--coverage-diagnostic] [--] NEW_OUTPUT IMAGE_DIRECTORY | ORIGINALS...";
+    if (argc==2 && std::string_view(argv[1])=="--help") {
+        std::cout << usage << "\n\nExperimental options (opt in explicitly)\n";
+        for (const auto &sw : switches)
+            if (sw.name.starts_with("--experiment-"))
+                std::cout << "  " << sw.name << '\n';
+        std::cout << "  --experiment-device-aperture REFERENCE_JPEG_DIR\n";
+        return 0;
+    }
     int destination=1;
     const auto option_value=[&]() {
         const std::string_view next=destination+1<argc ? argv[destination+1] : "";
@@ -3505,98 +3560,15 @@ int main(int argc, char **argv) try {
         }
         if (!option.starts_with('-'))
             break;
-        if (option=="--floor-preview")
-            preview_requested=true;
-        else if (option=="--export")
-            export_requested=preview_requested=true;
-        else if (option=="--coverage-diagnostic")
-            coverage_diagnostic=true;
-        else if (option=="--experiment-opencv-sift")
-            opencv_sift=true;
-        else if (option=="--experiment-mixed-calibration")
-            mixed_calibration=true;
-        else if (option=="--experiment-auto-fisheye")
-            auto_fisheye=true;
-        else if (option=="--experiment-dual-fisheye")
-            dual_fisheye=true;
-        else if (option=="--experiment-dual-overlap-sift")
-            dual_overlap_sift=true;
-        else if (option=="--experiment-dual-neighbourhood-sift")
-            dual_neighbourhood_sift=true;
-        else if (option=="--experiment-dual-seam-geometry")
-            dual_seam_geometry=true;
-        else if (option=="--experiment-dual-optical-centres")
-            dual_optical_centres=true;
-        else if (option=="--experiment-factory-calibration")
-            factory_calibration=true;
-        else if (option=="--experiment-factory-edge-limits")
-            factory_edge_limits=true;
-        else if (option=="--experiment-factory-imu-horizon")
-            factory_imu_horizon=true;
-        else if (option=="--experiment-factory-seam-geometry")
-            factory_seam_geometry=true;
-        else if (option=="--experiment-factory-auto-plane")
-            factory_auto_plane=true;
-        else if (option=="--experiment-bearing-profile")
-            bearing_profile=true;
-        else if (option=="--experiment-full-bearing-review")
-            full_bearing_review=bearing_profile=true;
-        else if (option=="--experiment-coupled-seams")
-            coupled_seams=true;
-        else if (option=="--experiment-boundary-seams")
-            verify_boundary_seams=true;
-        else if (option=="--experiment-encoded-split-seams")
-            encoded_split_seams=true;
-        else if (option=="--experiment-duplicate-review")
-            duplicate_review=true;
-        else if (option=="--experiment-source-repair")
-            repair_sources=true;
-        else if (option=="--experiment-guarded-multiband")
-            guard_full_multiband=true;
-        else if (option=="--experiment-saturated-seam-tone")
-            saturated_tone=true;
-        else if (option=="--experiment-aligned-seam-tone")
-            aligned_tone=true;
-        else if (option=="--experiment-guard-floor-tone")
-            guard_floor_tone=true;
-        else if (option=="--experiment-native-floor-samples")
-            native_floor_samples=true;
-        else if (option=="--experiment-floor-grid-cut")
-            cut_floor_grid=true;
-        else if (option=="--experiment-rectilinear")
-            rectilinear=true;
-        else if (option=="--experiment-rotation-bundle")
-            rotation_bundle=true;
-        else if (option=="--experiment-rectangular-insets")
-            rectangular_insets=true;
-        else if (option=="--experiment-rectangular-regions")
-            rectangular_regions=true;
-        else if (option=="--experiment-exposure-brackets")
-            exposure_brackets=true;
-        else if (option=="--experiment-common-exposure")
-            common_exposure=true;
-        else if (option=="--experiment-relative-rim-search")
-            search_relative_rim=true;
+        const auto sw = std::ranges::find(switches, option, &Switch::name);
+        if (sw != std::end(switches))
+            sw->enabled = true;
         else if (option=="--experiment-device-aperture")
-            device_reference=option_value();
-        else if (option=="--experiment-ring-horizon")
-            ring_horizon_requested=true;
-        else if (option=="--experiment-floor-seam-recovery") {
-            floor_seam_recovery=floor_seam_geometry=full_bearing_review=bearing_profile=true;
-            export_requested=preview_requested=opencv_sift=line_horizon_requested=coupled_seams=true;
-        }
-        else if (option=="--experiment-floor-seam-geometry")
-            floor_seam_geometry=true;
-        else if (option=="--experiment-line-horizon")
-            line_horizon_requested=true;
-        else if (option=="--experiment-source-line-horizon")
-            source_line_horizon=true;
-        else if (option=="--experiment-block-exposure")
-            block_exposure=true;
+            lens.device_reference=option_value();
         else if (option=="--sphere-width") {
             const auto value=option_value();
             try {
-                sphere_width=panorama::fisheye_cli::parse_sphere_width(value);
+                out.sphere_width=panorama::fisheye_cli::parse_sphere_width(value);
             } catch (const std::invalid_argument &error) {
                 throw std::invalid_argument(std::string(option)+": "+error.what());
             }
@@ -3604,71 +3576,84 @@ int main(int argc, char **argv) try {
             throw std::invalid_argument("Unknown option "+std::string(option));
         ++destination;
     }
-    require(argc-destination>=2,
-            "Usage: panorama_fisheye [--floor-preview|--export] [--coverage-diagnostic] [--experiment-block-exposure] [--experiment-opencv-sift] [--experiment-mixed-calibration|--experiment-auto-fisheye] [--experiment-dual-fisheye] [--experiment-dual-overlap-sift] [--experiment-dual-neighbourhood-sift] [--experiment-dual-seam-geometry] [--experiment-dual-optical-centres] [--experiment-factory-calibration] [--experiment-factory-edge-limits] [--experiment-factory-imu-horizon] [--experiment-factory-seam-geometry] [--experiment-factory-auto-plane] [--experiment-bearing-profile] [--experiment-full-bearing-review] [--experiment-floor-seam-geometry] [--experiment-floor-seam-recovery] [--experiment-coupled-seams] [--experiment-boundary-seams] [--experiment-encoded-split-seams] [--experiment-duplicate-review] [--experiment-guarded-multiband] [--experiment-saturated-seam-tone] [--experiment-aligned-seam-tone] [--experiment-guard-floor-tone] [--experiment-native-floor-samples] [--experiment-floor-grid-cut] [--experiment-rectilinear] [--experiment-rotation-bundle] [--experiment-rectangular-insets] [--experiment-rectangular-regions] [--experiment-exposure-brackets] [--experiment-common-exposure] [--experiment-relative-rim-search] [--experiment-device-aperture REFERENCE_JPEG_DIR] [--experiment-ring-horizon] [--experiment-line-horizon] [--experiment-source-line-horizon] [--sphere-width 1024|2048|3840] [--] NEW_OUTPUT IMAGE_DIRECTORY | ORIGINALS...\n"
-            "--experiment-guarded-multiband requires --export without --experiment-factory-calibration, "
-            "--experiment-auto-fisheye or --experiment-mixed-calibration");
-    require(!bearing_profile || (export_requested && opencv_sift && !rectilinear && !block_exposure),
-            full_bearing_review
+    require(argc-destination>=2, usage);
+
+    // Resolve shortcuts once, independently of the order of the switches.
+    if (floor.floor_seam_recovery) {
+        floor.floor_seam_geometry = lens.full_bearing_review = lens.opencv_sift = true;
+        out.export_requested = out.line_horizon_requested = seams.coupled_seams = true;
+    }
+    if (out.export_requested) out.preview_requested = true;
+    if (lens.full_bearing_review) lens.bearing_profile = true;
+    if (guard_full_multiband) seams.multiband = MultibandPolicy::requested;
+    lens.dual_overlap=dual_neighbourhood_sift ? DualOverlapMatcher::nearby
+        : dual_overlap_sift ? DualOverlapMatcher::full_ring
+        : lens.dual_optical_centres && lens.dual_fisheye ? DualOverlapMatcher::recover : DualOverlapMatcher::none;
+    validate();
+    return destination;
+}
+
+void FisheyeCommand::validate() const {
+    const auto &[lens, seams, floor, out] = config;
+    require(!lens.bearing_profile || (out.export_requested && lens.opencv_sift && !lens.rectilinear && !seams.block_exposure),
+            lens.full_bearing_review
                 ? "--experiment-full-bearing-review requires --export --experiment-opencv-sift with fisheye optics"
                 : "--experiment-bearing-profile requires --export --experiment-opencv-sift with fisheye optics");
-    require(!floor_seam_recovery || (!auto_fisheye && !mixed_calibration && !factory_calibration && !dual_fisheye),
+    require(!floor.floor_seam_recovery || (!auto_fisheye && !mixed_calibration && !factory_calibration && !lens.dual_fisheye),
             "--experiment-floor-seam-recovery needs original separate JPEGs and the fisheye export route");
-    require(!floor_seam_geometry || (full_bearing_review && line_horizon_requested),
+    require(!floor.floor_seam_geometry || (lens.full_bearing_review && out.line_horizon_requested),
             "--experiment-floor-seam-geometry requires --experiment-full-bearing-review and --experiment-line-horizon");
-    require(!coverage_diagnostic || (export_requested && !factory_calibration),
+    require(!out.coverage_diagnostic || (out.export_requested && !factory_calibration),
             "--coverage-diagnostic requires --export with measured optical apertures");
-    require(!block_exposure || preview_requested,"--experiment-block-exposure requires --floor-preview");
-    require(!opencv_sift || export_requested,"--experiment-opencv-sift requires --export");
-    require(!rectilinear || export_requested,"--experiment-rectilinear requires --export");
-    require(!rotation_bundle || (export_requested && rectilinear),
+    require(!seams.block_exposure || out.preview_requested,"--experiment-block-exposure requires --floor-preview");
+    require(!lens.opencv_sift || out.export_requested,"--experiment-opencv-sift requires --export");
+    require(!lens.rectilinear || out.export_requested,"--experiment-rectilinear requires --export");
+    require(!lens.rotation_bundle || (out.export_requested && lens.rectilinear),
             "--experiment-rotation-bundle requires --export and --experiment-rectilinear");
-    require(!rectangular_insets || export_requested,
+    require(!lens.rectangular_insets || out.export_requested,
             "--experiment-rectangular-insets requires --export");
-    require(!rectangular_regions || (export_requested && rectilinear),
+    require(!lens.rectangular_regions || (out.export_requested && lens.rectilinear),
             "--experiment-rectangular-regions requires --export and --experiment-rectilinear");
-    require(!exposure_brackets || (export_requested && !rectilinear),
+    require(!exposure_brackets || (out.export_requested && !lens.rectilinear),
             "--experiment-exposure-brackets requires a fisheye --export");
     require(!common_exposure || exposure_brackets,
             "--experiment-common-exposure requires --experiment-exposure-brackets");
-    require(!search_relative_rim || export_requested,"--experiment-relative-rim-search requires --export");
-    require(!device_reference || (export_requested && !rectilinear),
+    require(!lens.search_relative_rim || out.export_requested,"--experiment-relative-rim-search requires --export");
+    require(!lens.device_reference || (out.export_requested && !lens.rectilinear),
             "--experiment-device-aperture requires a fisheye --export");
-    require(!ring_horizon_requested || device_reference.has_value() || exposure_brackets,
+    require(!out.ring_horizon_requested || lens.device_reference.has_value() || exposure_brackets,
             "--experiment-ring-horizon requires device aperture evidence or exposure brackets");
-    require(!coupled_seams || (export_requested && !block_exposure),
+    require(!seams.coupled_seams || (out.export_requested && !seams.block_exposure),
             "--experiment-coupled-seams requires --export without block exposure");
-    require(!verify_boundary_seams || coupled_seams,
+    require(!seams.verify_boundary_seams || seams.coupled_seams,
             "--experiment-boundary-seams requires --experiment-coupled-seams");
-    require(!encoded_split_seams || export_requested,"--experiment-encoded-split-seams requires --export");
-    require(!duplicate_review || export_requested,"--experiment-duplicate-review requires --export");
-    require(!repair_sources || export_requested,"--experiment-source-repair requires --export");
-    require(!guard_full_multiband || export_requested,"--experiment-guarded-multiband requires --export");
+    require(!seams.encoded_split_seams || out.export_requested,"--experiment-encoded-split-seams requires --export");
+    require(!out.duplicate_review || out.export_requested,"--experiment-duplicate-review requires --export");
+    require(!seams.repair_sources || out.export_requested,"--experiment-source-repair requires --export");
+    const bool guard_full_multiband = seams.multiband==MultibandPolicy::requested;
+    require(!guard_full_multiband || out.export_requested,"--experiment-guarded-multiband requires --export");
     require(!guard_full_multiband || !factory_calibration,
             "--experiment-guarded-multiband is incompatible with --experiment-factory-calibration");
     require(!guard_full_multiband || !auto_fisheye,
             "--experiment-guarded-multiband is incompatible with --experiment-auto-fisheye");
     require(!guard_full_multiband || !mixed_calibration,
             "--experiment-guarded-multiband is incompatible with --experiment-mixed-calibration");
-    require(!saturated_tone || export_requested,"--experiment-saturated-seam-tone requires --export");
-    require(!aligned_tone || (export_requested && rectilinear),
+    require(!seams.saturated_tone || out.export_requested,"--experiment-saturated-seam-tone requires --export");
+    require(!seams.aligned_tone || (out.export_requested && lens.rectilinear),
             "--experiment-aligned-seam-tone requires --export --experiment-rectilinear");
-    require(!guard_floor_tone || export_requested,"--experiment-guard-floor-tone requires --export");
-    require(!native_floor_samples || export_requested,"--experiment-native-floor-samples requires --export");
-    require(!cut_floor_grid || export_requested,"--experiment-floor-grid-cut requires --export");
-    require(!line_horizon_requested || export_requested,"--experiment-line-horizon requires --export");
-    require(!source_line_horizon || (export_requested && rectilinear),
+    require(!floor.guard_floor_tone || out.export_requested,"--experiment-guard-floor-tone requires --export");
+    require(!floor.native_floor_samples || out.export_requested,"--experiment-native-floor-samples requires --export");
+    require(!floor.cut_floor_grid || out.export_requested,"--experiment-floor-grid-cut requires --export");
+    require(!out.line_horizon_requested || out.export_requested,"--experiment-line-horizon requires --export");
+    require(!out.source_line_horizon || (out.export_requested && lens.rectilinear),
             "--experiment-source-line-horizon requires --export --experiment-rectilinear");
-    require(!dual_fisheye || (export_requested && !rectilinear && !exposure_brackets),
+    require(!lens.dual_fisheye || (out.export_requested && !lens.rectilinear && !exposure_brackets),
             "--experiment-dual-fisheye requires a fisheye --export without exposure brackets");
-    require(!dual_seam_geometry || (dual_fisheye && !factory_calibration),
+    require(!seams.dual_seam_geometry || (lens.dual_fisheye && !factory_calibration),
             "--experiment-dual-seam-geometry requires --export --experiment-dual-fisheye without factory calibration");
-    require(!dual_optical_centres || (export_requested && !rectilinear && !factory_calibration && !bearing_profile && !exposure_brackets),
+    require(!lens.dual_optical_centres || (out.export_requested && !lens.rectilinear && !factory_calibration && !lens.bearing_profile && !exposure_brackets),
             "--experiment-dual-optical-centres requires export with a compatible fisheye pair");
-    const auto dual_overlap=dual_neighbourhood_sift ? DualOverlapMatcher::nearby
-        : dual_overlap_sift ? DualOverlapMatcher::full_ring
-        : dual_optical_centres && dual_fisheye ? DualOverlapMatcher::recover : DualOverlapMatcher::none;
-    require(dual_overlap==DualOverlapMatcher::none || (dual_fisheye && !factory_calibration),
+    require(lens.dual_overlap==DualOverlapMatcher::none || (lens.dual_fisheye && !factory_calibration),
             "Projected overlap matching requires the single-capture dual-fisheye review");
     require(!factory_edge_limits || factory_calibration,
             "--experiment-factory-edge-limits requires --experiment-factory-calibration");
@@ -3683,40 +3668,45 @@ int main(int argc, char **argv) try {
             "Mixed and automatic calibration require an OpenSSL-enabled panorama_fisheye build");
 #endif
     if (mixed_calibration || auto_fisheye) {
-        require(export_requested,"Mixed and automatic calibration require --export");
+        require(out.export_requested,"Mixed and automatic calibration require --export");
         require(!(mixed_calibration && auto_fisheye),"Select one experimental calibration route");
-        require(!(factory_calibration || dual_fisheye || dual_optical_centres || rectilinear || bearing_profile ||
-                  block_exposure || exposure_brackets || device_reference || repair_sources || coupled_seams ||
-                  encoded_split_seams || duplicate_review || saturated_tone || guard_floor_tone || native_floor_samples ||
-                  cut_floor_grid || rectangular_insets || rectangular_regions || coverage_diagnostic ||
-                  search_relative_rim || ring_horizon_requested),
+        require(!(factory_calibration || lens.dual_fisheye || lens.dual_optical_centres || lens.rectilinear || lens.bearing_profile ||
+                  seams.block_exposure || exposure_brackets || lens.device_reference || seams.repair_sources || seams.coupled_seams ||
+                  seams.encoded_split_seams || out.duplicate_review || seams.saturated_tone || floor.guard_floor_tone || floor.native_floor_samples ||
+                  floor.cut_floor_grid || lens.rectangular_insets || lens.rectangular_regions || out.coverage_diagnostic ||
+                  lens.search_relative_rim || out.ring_horizon_requested),
                 "Mixed calibration is a separate native JPEG export route");
     }
     if (factory_calibration) {
-        require(export_requested, "--experiment-factory-calibration requires --export");
-        require(!(opencv_sift || bearing_profile || block_exposure || coupled_seams || verify_boundary_seams ||
-                  encoded_split_seams || duplicate_review || repair_sources || saturated_tone || guard_floor_tone || native_floor_samples ||
-                  cut_floor_grid || rectilinear || rotation_bundle || rectangular_insets || rectangular_regions ||
-                  exposure_brackets || common_exposure || device_reference ||
-                  ring_horizon_requested),
+        require(out.export_requested, "--experiment-factory-calibration requires --export");
+        require(!(lens.opencv_sift || lens.bearing_profile || seams.block_exposure || seams.coupled_seams || seams.verify_boundary_seams ||
+                  seams.encoded_split_seams || out.duplicate_review || seams.repair_sources || seams.saturated_tone || floor.guard_floor_tone || floor.native_floor_samples ||
+                  floor.cut_floor_grid || lens.rectilinear || lens.rotation_bundle || lens.rectangular_insets || lens.rectangular_regions ||
+                  exposure_brackets || common_exposure || lens.device_reference ||
+                  out.ring_horizon_requested),
                 "Factory calibration accepts --export, --sphere-width, --experiment-dual-fisheye, "
                 "--experiment-line-horizon, --experiment-factory-edge-limits, "
                 "--experiment-relative-rim-search, --experiment-factory-imu-horizon and "
                 "--experiment-factory-seam-geometry or --experiment-factory-auto-plane");
     }
-    const auto output=fs::absolute(argv[destination]).lexically_normal();
-    if (export_requested)
+}
+
+int FisheyeCommand::run(std::span<char *> paths) {
+    auto &[lens, seams, floor, out] = config;
+    const bool requested_rim_search = lens.search_relative_rim;
+    const auto output=fs::absolute(paths.front()).lexically_normal();
+    if (out.export_requested)
         require(fs::create_directory(output),"Output directory already exists");
     try {
-        auto images=collect_images(std::span(argv+destination+1,std::size_t(argc-destination-1)),
-                                   dual_fisheye || factory_calibration || auto_fisheye,factory_calibration);
+        auto images=collect_images(paths.subspan(1), lens.dual_fisheye || factory_calibration || auto_fisheye,
+                                   factory_calibration);
 #ifdef PANORAMA_HAVE_MIXED_CALIBRATION
         if (auto_fisheye) {
-            stitch_auto_fisheye({std::cout,std::cerr},output,images,sphere_width);
+            stitch_auto_fisheye({std::cout,std::cerr},output,images,out.sphere_width);
             return 0;
         }
         if (mixed_calibration) {
-            panorama::fisheye_cli::stitch_mixed_fisheye(std::cerr,output,images,sphere_width);
+            panorama::fisheye_cli::stitch_mixed_fisheye(std::cerr,output,images,out.sphere_width);
             std::cout<<"review_required "<<(output/"result"/"panorama.png")<<'\n';
             return 0;
         }
@@ -3725,8 +3715,8 @@ int main(int argc, char **argv) try {
             require(images.size()==1, "Factory calibration requires one JPEG containing a simultaneous pair of lens views");
             try {
                 using panorama::fisheye_cli::FactoryImuMode;
-                panorama::fisheye_cli::stitch_factory_capture({std::cout,std::cerr},output,images.front(),sphere_width,line_horizon_requested,
-                                                               factory_edge_limits,search_relative_rim,
+                panorama::fisheye_cli::stitch_factory_capture({std::cout,std::cerr},output,images.front(),out.sphere_width,out.line_horizon_requested,
+                                                               factory_edge_limits,lens.search_relative_rim,
                                                                factory_imu_horizon?FactoryImuMode::requested:FactoryImuMode::off,
                                                                factory_seam_geometry,factory_auto_plane);
             } catch (const std::exception &error) {
@@ -3734,60 +3724,36 @@ int main(int argc, char **argv) try {
             }
             return 0;
         }
-        require(!dual_seam_geometry || images.size()==1,
+        require(!seams.dual_seam_geometry || images.size()==1,
                 "Dual seam geometry requires one JPEG containing both sensor views");
-        require(dual_overlap==DualOverlapMatcher::none || images.size()==1,
+        require(lens.dual_overlap==DualOverlapMatcher::none || images.size()==1,
                 "Projected overlap is defined for one simultaneously recorded lens pair");
-        if (dual_fisheye)
+        if (lens.dual_fisheye)
             images=split_dual_fisheye(images,output);
-        require(!dual_optical_centres || images.size()==2,
+        require(!lens.dual_optical_centres || images.size()==2,
                 "Separate optical centres require exactly two acquired lens images");
         const auto exposures=exposure_brackets
             ? std::optional(panorama::select_pro2_exposures(images,common_exposure)) : std::nullopt;
         const auto &selected=exposures ? exposures->selected : images;
-        opencv_sift=opencv_sift || dual_fisheye || dual_optical_centres || rotation_bundle ||
-                    selected.size()>panorama::default_fisheye_source_limit;
-        if (!export_requested)
+        if (lens.dual_fisheye || lens.dual_optical_centres || lens.rotation_bundle ||
+            selected.size()>panorama::default_fisheye_source_limit)
+            lens.opencv_sift=true;
+        if (!out.export_requested)
             require(fs::create_directory(output),"Output directory already exists");
-        const StitchConfig config{
-            .calibration={
-                .opencv_sift=opencv_sift, .rectilinear=rectilinear,
-                .search_relative_rim=search_relative_rim || exposure_brackets || dual_fisheye,
-                .device_reference=device_reference, .rectangular_insets=rectangular_insets || exposure_brackets,
-                .rotation_bundle=rotation_bundle, .rectangular_regions=rectangular_regions,
-                .bearing_profile=bearing_profile, .full_bearing_review=full_bearing_review,
-                .dual_fisheye=dual_fisheye, .dual_overlap=dual_overlap, .dual_optical_centres=dual_optical_centres
-            },
-            .seams={
-                .block_exposure=block_exposure, .coupled_seams=coupled_seams,
-                .verify_boundary_seams=verify_boundary_seams, .encoded_split_seams=encoded_split_seams,
-                .repair_sources=repair_sources,
-                .multiband=guard_full_multiband ? MultibandPolicy::requested : MultibandPolicy::standard,
-                .saturated_tone=saturated_tone, .aligned_tone=aligned_tone, .dual_seam_geometry=dual_seam_geometry
-            },
-            .floor={
-                .guard_floor_tone=guard_floor_tone, .native_floor_samples=native_floor_samples || cut_floor_grid,
-                .cut_floor_grid=cut_floor_grid, .floor_seam_geometry=floor_seam_geometry,
-                .floor_seam_recovery=floor_seam_recovery
-            },
-            .output={
-                .sphere_width=sphere_width, .preview_requested=preview_requested, .export_requested=export_requested,
-                .ring_horizon_requested=ring_horizon_requested, .line_horizon_requested=line_horizon_requested,
-                .source_line_horizon=source_line_horizon, .duplicate_review=duplicate_review,
-                .coverage_diagnostic=coverage_diagnostic
-            }
-        };
+        if (exposure_brackets || lens.dual_fisheye) lens.search_relative_rim = true;
+        if (exposure_brackets) lens.rectangular_insets = true;
+        if (floor.cut_floor_grid) floor.native_floor_samples = true;
         stitch({std::cout,std::cerr},output,selected,config,exposures ? &*exposures : nullptr);
     } catch (const std::exception &error) {
-        if (export_requested) {
+        if (out.export_requested) {
             std::ofstream failed(output/"failure.json");
             failed<<"{\"status\":\"no_verified_export\",\"diagnostics\":"
                   <<(fs::is_directory(output/"logs") ? "\"logs\"" : "null");
-            if (opencv_sift)
+            if (lens.opencv_sift)
                 failed<<",\"feature_provider\":\"opencv_sift\"";
-            if (dual_neighbourhood_sift || dual_overlap==DualOverlapMatcher::recover)
-                failed<<",\"overlap_matcher\":\""<<overlap_matcher_name(dual_overlap)<<'"';
-            if (rectilinear)
+            if (lens.dual_overlap==DualOverlapMatcher::nearby || lens.dual_overlap==DualOverlapMatcher::recover)
+                failed<<",\"overlap_matcher\":\""<<overlap_matcher_name(lens.dual_overlap)<<'"';
+            if (lens.rectilinear)
                 failed<<",\"lens_model\":\"rectilinear\"";
             if (mixed_calibration)
                 failed<<",\"calibration_provider\":\"mixed_fisheye\"";
@@ -3795,7 +3761,7 @@ int main(int argc, char **argv) try {
                 failed<<",\"calibration_provider\":\"automatic_fisheye\"";
             if (factory_calibration)
                 failed<<",\"calibration_provider\":\"capture_metadata_v3\"";
-            if (search_relative_rim)
+            if (requested_rim_search)
                 failed<<",\"relative_rim_search\":true";
             if (fs::is_regular_file(output/"logs/dual-optical-centres/selection.json"))
                 failed<<",\"dual_optical_centres\":\"logs/dual-optical-centres/selection.json\"";
@@ -3809,6 +3775,15 @@ int main(int argc, char **argv) try {
         throw;
     }
     return 0;
+}
+
+} // namespace
+
+int main(int argc, char **argv) try {
+    FisheyeCommand command;
+    const int first = command.parse(argc, argv);
+    if (!first) return 0;
+    return command.run(std::span(argv+first, std::size_t(argc-first)));
 } catch (const std::exception &error) {
     std::cerr << "panorama_fisheye: " << error.what() << '\n';
     return 2;

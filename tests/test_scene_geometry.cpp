@@ -1,3 +1,4 @@
+#include "test_assertions.hpp"
 #include "panorama/scene_geometry_io.hpp"
 #include "reference_projective_lens.hpp"
 #include <algorithm>
@@ -6,10 +7,7 @@
 #include <random>
 using namespace panorama;
 namespace {
-void require(bool v, const char *s) {
-    if (!v)
-        throw std::runtime_error(s);
-}
+using panorama::testing::require;
 struct Fixture {
     std::vector<SeriesFrame> frames;
     std::vector<SeriesFitMatch> matches;

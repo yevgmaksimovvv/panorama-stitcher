@@ -6,6 +6,7 @@
 #include <numeric>
 #include <stdexcept>
 #include <tuple>
+#include <type_traits>
 
 namespace panorama {
 namespace {
@@ -591,120 +592,164 @@ double directed_energy(const Workspace &p, std::span<const std::uint8_t> labels,
         }
     return sum;
 }
-std::optional<std::vector<std::uint8_t>> directed_seam_labels(const Workspace &p, const CompositionConfig &c,
-                                                              PairComposition &out, bool use_regions,
-                                                              std::size_t maximum_radius,
-                                                              std::size_t maximum_rounds) {
-    const auto *guidance = use_regions && out.region_guidance ? &*out.region_guidance : nullptr;
-    const auto group_at = [&](std::size_t i) { return guidance ? guidance->groups[i] : 0U; };
-    const auto allowed_at = [&](std::size_t i) {
-        const auto g = group_at(i);
-        return std::uint8_t(g ? p.valid[i] & guidance->allowed[g] : p.valid[i]);
-    };
-    std::size_t step = c.coarse_step;
-    while (((p.w + step - 1) / step) * ((p.h + step - 1) / step) > 150000)
-        step *= 2;
-    out.coarse_step_used = step;
-    const auto cw = (p.w + step - 1) / step;
-    const auto ch = (p.h + step - 1) / step;
-    std::vector<std::size_t> ids(cw * ch, no_node), pixels;
+struct SeamConstraints {
+    std::span<const std::uint32_t> groups{};
+    std::span<const std::uint8_t> allowed{}, frozen{};
+
+    std::uint32_t group_at(std::size_t i) const { return groups.empty() ? 0 : groups[i]; }
+    std::uint8_t allowed_at(const Workspace &p, std::size_t i) const {
+        auto mask = p.valid[i];
+        if (const auto g = group_at(i))
+            mask &= allowed[g];
+        if (!frozen.empty() && frozen[i])
+            mask &= frozen[i];
+        return mask;
+    }
+};
+
+template<class Edge>
+struct SeamGraph {
+    std::vector<std::size_t> pixels;
     std::vector<double> a, b;
     std::vector<std::uint32_t> groups;
     std::vector<std::uint8_t> allowed;
-    std::vector<DirectedSeamEdge> edges;
+    std::vector<Edge> edges;
+
+    void clear() {
+        pixels.clear();
+        a.clear();
+        b.clear();
+        groups.clear();
+        allowed.clear();
+        edges.clear();
+    }
+    void add(const Workspace &p, std::size_t i, std::uint32_t group, std::uint8_t mask, double area = 1) {
+        const auto costs = unary(p, i);
+        pixels.push_back(i);
+        a.push_back(p.valid[i] & 1 ? costs.first * area : 0);
+        b.push_back(p.valid[i] & 2 ? costs.second * area : 0);
+        groups.push_back(group);
+        allowed.push_back(mask);
+    }
+    BinaryCut cut() const {
+        if constexpr (std::is_same_v<Edge, DirectedSeamEdge>)
+            return grouped_directed_binary_cut(a, b, edges, groups, allowed);
+        else
+            return grouped_binary_cut(a, b, edges, groups, allowed);
+    }
+};
+
+// Both solvers sample the same cells and expand group labels in the same order.
+// The directed solver enforces forbidden transitions only in the fine band.
+template<class Edge>
+std::optional<std::vector<std::uint8_t>> coarse_seam(const Workspace &p, const CompositionConfig &c,
+                                                     const SeamConstraints &rules, SeamGraph<Edge> &graph,
+                                                     PairComposition &out) {
+    auto step = c.coarse_step;
+    while (((p.w + step - 1) / step) * ((p.h + step - 1) / step) > 150'000)
+        step *= 2;
+    out.coarse_step_used = step;
+    const auto cw = (p.w + step - 1) / step, ch = (p.h + step - 1) / step;
+    std::vector<std::size_t> ids(cw * ch, no_node);
     for (std::size_t y = 0; y < ch; ++y)
         for (std::size_t x = 0; x < cw; ++x) {
-            const auto i =
-                std::min(p.h - 1, y * step + step / 2) * p.w + std::min(p.w - 1, x * step + step / 2);
+            const auto i = std::min(p.h - 1, y * step + step / 2) * p.w + std::min(p.w - 1, x * step + step / 2);
             if (!p.valid[i])
                 continue;
-            ids[y * cw + x] = pixels.size();
-            pixels.push_back(i);
-            const auto costs = unary(p, i);
+            ids[y * cw + x] = graph.pixels.size();
             const double area = std::min(step, p.w - x * step) * std::min(step, p.h - y * step);
-            a.push_back(p.valid[i] & 1 ? costs.first * area : 0);
-            b.push_back(p.valid[i] & 2 ? costs.second * area : 0);
-            groups.push_back(group_at(i));
-            allowed.push_back(allowed_at(i));
+            graph.add(p, i, rules.group_at(i), rules.allowed_at(p, i), area);
         }
     for (std::size_t y = 0; y < ch; ++y)
         for (std::size_t x = 0; x < cw; ++x) {
             const auto i = y * cw + x;
             if (ids[i] == no_node)
                 continue;
-            for (const auto j : {x + 1 < cw ? i + 1 : no_node, y + 1 < ch ? i + cw : no_node})
-                if (j != no_node && ids[j] != no_node) {
-                    auto e = directed_edge(p, pixels[ids[i]], pixels[ids[j]], c.conflict_threshold);
-                    e.a = ids[i];
-                    e.b = ids[j];
-                    e.cost_ab *= step;
-                    e.cost_ba *= step;
-                    e.allow_ab = e.allow_ba = true;
-                    edges.push_back(e);
+            for (const auto j : {x + 1 < cw ? i + 1 : no_node, y + 1 < ch ? i + cw : no_node}) {
+                if (j == no_node || ids[j] == no_node)
+                    continue;
+                const auto a = ids[i], b = ids[j], u = graph.pixels[a], v = graph.pixels[b];
+                if constexpr (std::is_same_v<Edge, DirectedSeamEdge>) {
+                    const auto e = directed_edge(p, u, v, c.conflict_threshold);
+                    graph.edges.push_back({a, b, e.cost_ab * step, e.cost_ba * step, true, true});
+                } else {
+                    graph.edges.push_back({a, b, step * edge_cost(p, u, v)});
                 }
+            }
         }
-    const auto coarse = grouped_directed_binary_cut(a, b, edges, groups, allowed);
-    if (!coarse.constraints_satisfied)
+    const auto cut = graph.cut();
+    if (!cut.constraints_satisfied)
         return std::nullopt;
-    out.coarse_nodes = a.size();
+    out.coarse_nodes = graph.pixels.size();
+    std::vector<std::uint8_t> chosen(rules.allowed.size());
+    for (std::size_t i = 0; i < graph.pixels.size(); ++i)
+        if (const auto g = graph.groups[i])
+            chosen[g] = cut.labels[i];
     std::vector<std::uint8_t> labels(p.valid.size());
     for (std::size_t y = 0; y < p.h; ++y)
         for (std::size_t x = 0; x < p.w; ++x) {
             const auto i = y * p.w + x;
-            if (p.valid[i] == 1)
-                labels[i] = 1;
-            else if (p.valid[i] == 2)
-                labels[i] = 2;
+            if (!rules.frozen.empty() && rules.frozen[i])
+                labels[i] = rules.frozen[i];
+            else if (const auto g = rules.group_at(i))
+                labels[i] = chosen[g] ? chosen[g] : (rules.allowed[g] & 2 ? 2 : 1);
             else if (p.valid[i] == 3) {
                 const auto id = ids[(y / step) * cw + x / step];
-                labels[i] = id == no_node ? 2 : coarse.labels[id];
+                labels[i] = id == no_node ? 2 : cut.labels[id];
+            } else {
+                labels[i] = p.valid[i];
             }
         }
-    if (guidance) {
-        std::vector<std::uint8_t> chosen(guidance->allowed.size());
-        for (std::size_t i = 0; i < pixels.size(); ++i)
-            if (groups[i])
-                chosen[groups[i]] = coarse.labels[i];
-        for (std::size_t i = 0; i < labels.size(); ++i)
-            if (const auto g = group_at(i))
-                labels[i] = chosen[g] ? chosen[g] : (guidance->allowed[g] & 2 ? 2 : 1);
+    return labels;
+}
+
+std::size_t seam_band_size(std::span<const int> distance, std::size_t &radius, std::size_t budget,
+                           bool can_shrink) {
+    std::size_t count = std::count_if(distance.begin(), distance.end(), [](int d) { return d >= 0; });
+    while (can_shrink && count > budget && radius > 0) {
+        --radius;
+        count = std::count_if(distance.begin(), distance.end(), [radius](int d) {
+            return d >= 0 && d <= static_cast<int>(radius);
+        });
     }
+    return count;
+}
+
+std::optional<std::vector<std::uint8_t>> directed_seam_labels(const Workspace &p, const CompositionConfig &c,
+                                                              PairComposition &out, bool use_regions,
+                                                              std::size_t maximum_radius,
+                                                              std::size_t maximum_rounds) {
+    SeamConstraints rules;
+    if (use_regions && out.region_guidance)
+        rules = {out.region_guidance->groups, out.region_guidance->allowed};
+    SeamGraph<DirectedSeamEdge> graph;
+    auto initial = coarse_seam(p, c, rules, graph, out);
+    if (!initial)
+        return std::nullopt;
+    auto labels = *initial;
     out.coarse_energy = directed_energy(p, labels, c.conflict_threshold);
     const bool initially_safe = directed_violations(p, labels, c.conflict_threshold) == 0;
-    const auto initial_labels = labels;
     const auto start_radius = std::min(c.refine_radius, maximum_radius);
     for (std::size_t round = 0; round < maximum_rounds; ++round) {
-        labels = initial_labels;
+        if (round)
+            labels = *initial;
         auto radius = std::min(maximum_radius,
                                round ? std::max<std::size_t>(1, start_radius) * (std::size_t(1) << round)
                                      : start_radius);
         const auto distance = boundary_distance(p, labels, radius);
-        std::size_t count = 0;
-        for (auto d : distance)
-            count += d >= 0;
-        while (count > c.maximum_refine_nodes && radius > 0 && round == 0) {
-            --radius;
-            count = 0;
-            for (auto d : distance)
-                count += d >= 0 && d <= int(radius);
-        }
+        const auto count = seam_band_size(distance, radius, c.maximum_refine_nodes, round == 0);
         if (count > c.maximum_refine_nodes) {
             out.seam_attempts.push_back({radius, count, use_regions, "band_node_budget"});
             break;
         }
         if (count) {
             std::vector<std::size_t> indices(p.valid.size(), no_node);
-            pixels.clear();
-            a.clear();
-            b.clear();
-            groups.clear();
-            allowed.clear();
-            edges.clear();
-            std::vector<std::uint8_t> fixed(guidance ? guidance->allowed.size() : 1);
-            if (guidance)
+            graph.clear();
+            std::vector<std::uint8_t> fixed(rules.groups.empty() ? 1 : rules.allowed.size());
+            if (!rules.groups.empty())
                 for (std::size_t i = 0; i < labels.size(); ++i)
-                    if (group_at(i) && !(distance[i] >= 0 && distance[i] <= int(radius)))
-                        fixed[group_at(i)] |= labels[i];
+                    if (rules.group_at(i) && !(distance[i] >= 0 && distance[i] <= int(radius)))
+                        fixed[rules.group_at(i)] |= labels[i];
             bool fixed_conflict = false;
             for (auto value : fixed)
                 fixed_conflict |= value == 3;
@@ -714,17 +759,15 @@ std::optional<std::vector<std::uint8_t>> directed_seam_labels(const Workspace &p
             }
             for (std::size_t i = 0; i < labels.size(); ++i)
                 if (distance[i] >= 0 && distance[i] <= int(radius)) {
-                    indices[i] = pixels.size();
-                    pixels.push_back(i);
-                    const auto costs = unary(p, i);
-                    a.push_back(p.valid[i] & 1 ? costs.first : 0);
-                    b.push_back(p.valid[i] & 2 ? costs.second : 0);
-                    const auto g = group_at(i);
-                    groups.push_back(g);
-                    allowed.push_back(g && fixed[g] ? std::uint8_t(allowed_at(i) & fixed[g]) : allowed_at(i));
+                    indices[i] = graph.pixels.size();
+                    const auto g = rules.group_at(i);
+                    auto mask = rules.allowed_at(p, i);
+                    if (g && fixed[g])
+                        mask &= fixed[g];
+                    graph.add(p, i, g, mask);
                 }
-            for (std::size_t node = 0; node < pixels.size(); ++node) {
-                const auto i = pixels[node];
+            for (std::size_t node = 0; node < graph.pixels.size(); ++node) {
+                const auto i = graph.pixels[node];
                 neighbours(i, p.w, p.h, [&](std::size_t j) {
                     if (!p.valid[j])
                         return;
@@ -733,27 +776,27 @@ std::optional<std::vector<std::uint8_t>> directed_seam_labels(const Workspace &p
                         if (node < indices[j]) {
                             e.a = node;
                             e.b = indices[j];
-                            edges.push_back(e);
+                            graph.edges.push_back(e);
                         }
                     } else if (labels[j] == 1) {
-                        b[node] += e.cost_ba;
+                        graph.b[node] += e.cost_ba;
                         if (!e.allow_ba)
-                            allowed[node] &= 1;
+                            graph.allowed[node] &= 1;
                     } else {
-                        a[node] += e.cost_ab;
+                        graph.a[node] += e.cost_ab;
                         if (!e.allow_ab)
-                            allowed[node] &= 2;
+                            graph.allowed[node] &= 2;
                     }
                 });
             }
-            const auto fine = grouped_directed_binary_cut(a, b, edges, groups, allowed);
-            out.refine_nodes = a.size();
+            const auto fine = graph.cut();
+            out.refine_nodes = graph.a.size();
             if (!fine.constraints_satisfied) {
                 out.seam_attempts.push_back({radius, count, use_regions, "infeasible_band_constraints"});
                 continue;
             }
-            for (std::size_t node = 0; node < pixels.size(); ++node)
-                labels[pixels[node]] = fine.labels[node];
+            for (std::size_t node = 0; node < graph.pixels.size(); ++node)
+                labels[graph.pixels[node]] = fine.labels[node];
         }
         out.final_energy = directed_energy(p, labels, c.conflict_threshold);
         if (directed_violations(p, labels, c.conflict_threshold)) {
@@ -767,7 +810,7 @@ std::optional<std::vector<std::uint8_t>> directed_seam_labels(const Workspace &p
     }
     if (initially_safe) {
         out.final_energy = out.coarse_energy;
-        return initial_labels;
+        return initial;
     }
     return std::nullopt;
 }
@@ -877,145 +920,52 @@ std::optional<SeamDomains> repair_domains(const Workspace &p, PairComposition &o
 std::vector<std::uint8_t> seam_labels(const Workspace &p, const CompositionConfig &c, PairComposition &out,
                                       std::span<const std::uint8_t> frozen = {},
                                       const SeamDomains *domains = nullptr) {
-    const auto *guidance = out.region_guidance ? &*out.region_guidance : nullptr;
-    const std::span<const std::uint32_t> domain_groups =
-        domains ? std::span<const std::uint32_t>(domains->groups)
-                : (guidance ? std::span<const std::uint32_t>(guidance->groups)
-                            : std::span<const std::uint32_t>{});
-    const std::span<const std::uint8_t> domain_allowed =
-        domains
-            ? std::span<const std::uint8_t>(domains->allowed)
-            : (guidance ? std::span<const std::uint8_t>(guidance->allowed) : std::span<const std::uint8_t>{});
-    const auto group_at = [&](std::size_t i) { return domain_groups.empty() ? 0 : domain_groups[i]; };
-    const auto allowed_at = [&](std::size_t i) {
-        const auto g = group_at(i);
-        auto allowed = std::uint8_t(g ? (p.valid[i] & domain_allowed[g]) : p.valid[i]);
-        if (!frozen.empty() && frozen[i])
-            allowed &= frozen[i];
-        return allowed;
-    };
-    auto step = c.coarse_step;
-    while (((p.w + step - 1) / step) * ((p.h + step - 1) / step) > 150'000)
-        step *= 2;
-    out.coarse_step_used = step;
-    const auto cw = (p.w + step - 1) / step, ch = (p.h + step - 1) / step;
-    std::vector<std::size_t> ids(cw * ch, no_node), pixels;
-    std::vector<double> a, b;
-    std::vector<SeamEdge> edges;
-    std::vector<std::uint32_t> groups;
-    std::vector<std::uint8_t> allowed;
-    for (std::size_t y = 0; y < ch; ++y)
-        for (std::size_t x = 0; x < cw; ++x) {
-            const auto px = std::min(p.w - 1, x * step + step / 2),
-                       py = std::min(p.h - 1, y * step + step / 2), i = py * p.w + px;
-            if (!p.valid[i])
-                continue;
-            ids[y * cw + x] = pixels.size();
-            pixels.push_back(i);
-            const auto costs = unary(p, i);
-            const double area = std::min(step, p.w - x * step) * std::min(step, p.h - y * step);
-            a.push_back(p.valid[i] & 1 ? costs.first * area : 0);
-            b.push_back(p.valid[i] & 2 ? costs.second * area : 0);
-            groups.push_back(group_at(i));
-            allowed.push_back(allowed_at(i));
-        }
-    for (std::size_t y = 0; y < ch; ++y)
-        for (std::size_t x = 0; x < cw; ++x) {
-            const auto i = y * cw + x;
-            if (ids[i] == no_node)
-                continue;
-            for (const auto j : {x + 1 < cw ? i + 1 : no_node, y + 1 < ch ? i + cw : no_node})
-                if (j != no_node && ids[j] != no_node)
-                    edges.push_back({ids[i], ids[j], step * edge_cost(p, pixels[ids[i]], pixels[ids[j]])});
-        }
-    const auto cut = grouped_binary_cut(a, b, edges, groups, allowed);
-    out.coarse_nodes = a.size();
-    std::vector<std::uint8_t> labels(p.valid.size());
-    for (std::size_t y = 0; y < p.h; ++y)
-        for (std::size_t x = 0; x < p.w; ++x) {
-            const auto i = y * p.w + x;
-            if (p.valid[i] == 1)
-                labels[i] = 1;
-            else if (p.valid[i] == 2)
-                labels[i] = 2;
-            else if (p.valid[i] == 3) {
-                const auto id = ids[(y / step) * cw + x / step];
-                labels[i] = id == no_node ? 2 : cut.labels[id];
-            }
-        }
-    if (!domain_groups.empty()) {
-        std::vector<std::uint8_t> chosen(domain_allowed.size());
-        for (std::size_t node = 0; node < pixels.size(); ++node)
-            if (groups[node])
-                chosen[groups[node]] = cut.labels[node];
-        for (std::size_t i = 0; i < labels.size(); ++i)
-            if (const auto g = group_at(i)) {
-                if (!chosen[g])
-                    chosen[g] = domain_allowed[g] & 2 ? 2 : 1;
-                labels[i] = chosen[g];
-            }
-    }
-    if (!frozen.empty())
-        for (std::size_t i = 0; i < labels.size(); ++i)
-            if (frozen[i])
-                labels[i] = frozen[i];
+    SeamConstraints rules;
+    if (domains)
+        rules = {domains->groups, domains->allowed};
+    else if (out.region_guidance)
+        rules = {out.region_guidance->groups, out.region_guidance->allowed};
+    rules.frozen = frozen;
+    SeamGraph<SeamEdge> graph;
+    // The undirected solver throws on incompatible coverage.
+    auto labels = coarse_seam(p, c, rules, graph, out).value();
     out.coarse_energy = energy(p, labels);
     auto radius = c.refine_radius;
     auto distance = boundary_distance(p, labels, radius);
-    std::size_t count = 0;
-    for (auto d : distance)
-        if (d >= 0)
-            ++count;
-    while (count > c.maximum_refine_nodes && radius > 0) {
-        --radius;
-        count = 0;
-        for (auto d : distance)
-            if (d >= 0 && d <= static_cast<int>(radius))
-                ++count;
-    }
+    const auto count = seam_band_size(distance, radius, c.maximum_refine_nodes, true);
     if (count > 0 && count <= c.maximum_refine_nodes) {
         std::vector<std::size_t> indices(p.valid.size(), no_node);
-        pixels.clear();
-        a.clear();
-        b.clear();
-        edges.clear();
-        groups.clear();
-        allowed.clear();
-        std::vector<std::uint8_t> fixed(domain_groups.empty() ? 1 : domain_allowed.size());
-        if (!domain_groups.empty())
+        graph.clear();
+        std::vector<std::uint8_t> fixed(rules.groups.empty() ? 1 : rules.allowed.size());
+        if (!rules.groups.empty())
             for (std::size_t i = 0; i < labels.size(); ++i)
-                if (group_at(i) && !(distance[i] >= 0 && distance[i] <= static_cast<int>(radius)))
-                    fixed[group_at(i)] = labels[i];
+                if (rules.group_at(i) && !(distance[i] >= 0 && distance[i] <= static_cast<int>(radius)))
+                    fixed[rules.group_at(i)] = labels[i];
         for (std::size_t i = 0; i < p.valid.size(); ++i)
             if (distance[i] >= 0 && distance[i] <= static_cast<int>(radius)) {
-                indices[i] = pixels.size();
-                pixels.push_back(i);
-                const auto costs = unary(p, i);
-                a.push_back(p.valid[i] & 1 ? costs.first : 0);
-                b.push_back(p.valid[i] & 2 ? costs.second : 0);
-                const auto g = group_at(i);
-                groups.push_back(g);
-                allowed.push_back(g && fixed[g] ? fixed[g] : allowed_at(i));
+                indices[i] = graph.pixels.size();
+                const auto g = rules.group_at(i);
+                graph.add(p, i, g, g && fixed[g] ? fixed[g] : rules.allowed_at(p, i));
             }
-        for (std::size_t node = 0; node < pixels.size(); ++node) {
-            const auto i = pixels[node];
+        for (std::size_t node = 0; node < graph.pixels.size(); ++node) {
+            const auto i = graph.pixels[node];
             neighbours(i, p.w, p.h, [&](auto j) {
                 if (!p.valid[j])
                     return;
                 const auto value = edge_cost(p, i, j);
                 if (indices[j] != no_node) {
                     if (node < indices[j])
-                        edges.push_back({node, indices[j], value});
+                        graph.edges.push_back({node, indices[j], value});
                 } else if (labels[j] == 1)
-                    b[node] += value;
+                    graph.b[node] += value;
                 else
-                    a[node] += value;
+                    graph.a[node] += value;
             });
         }
-        const auto refined = grouped_binary_cut(a, b, edges, groups, allowed);
-        out.refine_nodes = a.size();
-        for (std::size_t node = 0; node < pixels.size(); ++node)
-            labels[pixels[node]] = refined.labels[node];
+        const auto refined = graph.cut();
+        out.refine_nodes = graph.a.size();
+        for (std::size_t node = 0; node < graph.pixels.size(); ++node)
+            labels[graph.pixels[node]] = refined.labels[node];
     }
     out.final_energy = energy(p, labels);
     if (out.final_energy > out.coarse_energy + 1e-5 * std::max(1.0, out.coarse_energy))

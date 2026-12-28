@@ -1,3 +1,4 @@
+#include "test_assertions.hpp"
 #include "alignment_cli.hpp"
 #include "evidence.hpp"
 #include "fixtures.hpp"
@@ -25,10 +26,7 @@ namespace fs = std::filesystem;
 using namespace panorama;
 using namespace verification;
 using Rows = std::vector<std::vector<std::string>>;
-void require(bool value, const std::string &message) {
-    if (!value)
-        throw std::runtime_error(message);
-}
+using panorama::testing::require;
 template <class T> T numeric(const std::string &s) {
     T value{};
     const auto [p, e] = std::from_chars(s.data(), s.data() + s.size(), value);

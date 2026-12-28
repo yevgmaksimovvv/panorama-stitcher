@@ -1,3 +1,4 @@
+#include "test_assertions.hpp"
 #include "native_probe_io.hpp"
 #include "panorama/native_image_geometry_io.hpp"
 #include "panorama/native_refinement_guard.hpp"
@@ -6,15 +7,8 @@
 #include <iostream>
 using namespace panorama;
 using namespace verification::native_io;
-template <class F> void rejects(F f) {
-    bool caught = false;
-    try {
-        f();
-    } catch (const std::exception &) {
-        caught = true;
-    }
-    require(caught, "Stale or ambiguous planar geometry was accepted");
-}
+constexpr auto rejects =
+    panorama::testing::expect_throw<std::exception>("Stale or ambiguous planar geometry was accepted");
 int main(int argc, char **argv) {
     try {
         require(argc == 3, "Supply real photograph and native planar test mode");

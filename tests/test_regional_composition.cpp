@@ -1,3 +1,5 @@
+#include "run_named_case.hpp"
+#include "test_assertions.hpp"
 #include "panorama/regional_composition.hpp"
 #include "panorama/seam.hpp"
 #include <algorithm>
@@ -7,19 +9,9 @@
 #include <stdexcept>
 namespace {
 using namespace panorama;
-void require(bool ok, const char *message) {
-    if (!ok)
-        throw std::runtime_error(message);
-}
-template <class F> void rejects(F f) {
-    bool caught = false;
-    try {
-        f();
-    } catch (const std::exception &) {
-        caught = true;
-    }
-    require(caught, "Invalid regional composition was accepted");
-}
+using panorama::testing::require;
+constexpr auto rejects =
+    panorama::testing::expect_throw<std::exception>("Invalid regional composition was accepted");
 Homography shift(double x, double y = 0) { return {1, 0, x, 0, 1, y, 0, 0, 1}; }
 double scene(double x, double y, std::size_t c) {
     return .4 + .15 * std::sin(.13 * x + .21 * y + .2 * c) + .1 * std::cos(.19 * x - .11 * y);
@@ -397,40 +389,24 @@ void edge_join() {
 }
 } // namespace
 int main(int argc, char **argv) {
-    try {
-        require(argc == 2, "Expected regional composition test");
-        const std::string_view n = argv[1];
-        if (n == "mapped")
-            mapped();
-        else if (n == "two_motion")
-            two_motion();
-        else if (n == "collision")
-            collision();
-        else if (n == "missing")
-            missing();
-        else if (n == "critical")
-            critical();
-        else if (n == "one_pass")
-            one_pass();
-        else if (n == "invalid")
-            invalid();
-        else if (n == "ablation")
-            ablation();
-        else if (n == "inconsistent")
-            inconsistent();
-        else if (n == "review_contract")
-            review_contract();
-        else if (n == "sampling")
-            sampling();
-        else if (n == "directed_cut")
-            directed_cut();
-        else if (n == "edge_join")
-            edge_join();
-        else
-            throw std::invalid_argument("Unknown regional composition test");
-        std::cout << "regional_composition." << n << " passed\n";
-    } catch (const std::exception &e) {
-        std::cerr << e.what() << '\n';
-        return 1;
-    }
+    return panorama::testing::run_named_case(argc, argv,
+        {.usage = "Expected regional composition test",
+         .unknown = "Unknown regional composition test",
+         .prefix = "regional_composition.",
+         .suffix = " passed\n"},
+        {
+            {"mapped", mapped},
+            {"two_motion", two_motion},
+            {"collision", collision},
+            {"missing", missing},
+            {"critical", critical},
+            {"one_pass", one_pass},
+            {"invalid", invalid},
+            {"ablation", ablation},
+            {"inconsistent", inconsistent},
+            {"review_contract", review_contract},
+            {"sampling", sampling},
+            {"directed_cut", directed_cut},
+            {"edge_join", edge_join},
+        });
 }

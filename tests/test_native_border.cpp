@@ -1,3 +1,4 @@
+#include "test_assertions.hpp"
 #include "native_probe_io.hpp"
 #include "pair_support.hpp"
 #include "panorama/codecs.hpp"
@@ -13,10 +14,7 @@
 namespace {
 using namespace panorama;
 namespace fs = std::filesystem;
-void require(bool value, const char *text) {
-    if (!value)
-        throw std::runtime_error(text);
-}
+using panorama::testing::require;
 void line(RgbImage &image, int x, int y, int tx, int ty, std::array<std::uint8_t, 3> colour) {
     const auto dx = std::abs(tx - x), dy = -std::abs(ty - y), sx = x < tx ? 1 : -1, sy = y < ty ? 1 : -1;
     int error = dx + dy;

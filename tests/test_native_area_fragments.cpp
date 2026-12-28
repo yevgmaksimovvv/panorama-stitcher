@@ -1,17 +1,15 @@
+#include "run_named_case.hpp"
+#include "test_assertions.hpp"
 #include "panorama/native_area_fragments.hpp"
 #include "panorama/native_coverage_union.hpp"
 #include "reference_coverage_union.hpp"
 #include <algorithm>
 #include <cmath>
-#include <iostream>
 #include <map>
 #include <stdexcept>
 using namespace panorama;
 namespace {
-void require(bool v, const char *m) {
-    if (!v)
-        throw std::runtime_error(m);
-}
+using panorama::testing::require;
 NativeAreaFragment rect(std::size_t source, double left, double right, std::array<double, 3> rgb) {
     NativeAreaFragment f;
     f.source = source;
@@ -283,27 +281,16 @@ void sliver() {
 }
 } // namespace
 int main(int argc, char **argv) {
-    try {
-        require(argc == 2, "Supply native fragment test case");
-        const std::string_view name(argv[1]);
-        if (name == "preferred")
-            preferred();
-        else if (name == "support")
-            support();
-        else if (name == "oracle")
-            oracle();
-        else if (name == "capture")
-            capture();
-        else if (name == "many_views")
-            many_views();
-        else if (name == "sliver")
-            sliver();
-        else if (name == "invalid")
-            invalid();
-        else
-            throw std::invalid_argument("Unknown native fragment test");
-    } catch (const std::exception &e) {
-        std::cerr << e.what() << '\n';
-        return 1;
-    }
+    return panorama::testing::run_named_case(argc, argv,
+        {.usage = "Supply native fragment test case",
+         .unknown = "Unknown native fragment test"},
+        {
+            {"preferred", preferred},
+            {"support", support},
+            {"oracle", oracle},
+            {"capture", capture},
+            {"many_views", many_views},
+            {"sliver", sliver},
+            {"invalid", invalid},
+        });
 }

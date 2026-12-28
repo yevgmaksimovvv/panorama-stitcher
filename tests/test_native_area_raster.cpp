@@ -1,3 +1,5 @@
+#include "run_named_case.hpp"
+#include "test_assertions.hpp"
 #include "panorama/native_area_raster.hpp"
 #include "reference_native_area.hpp"
 #include <algorithm>
@@ -7,10 +9,7 @@
 #include <stdexcept>
 using namespace panorama;
 namespace {
-void require(bool v, const char *m) {
-    if (!v)
-        throw std::runtime_error(m);
-}
+using panorama::testing::require;
 ForwardSourceMesh affine(std::size_t w, std::size_t h, double a = 1, double b = 0, double c = 0, double d = 1,
                          double tx = 0, double ty = 0, std::size_t columns = 2, std::size_t rows = 2) {
     std::vector<Point2d> points;
@@ -250,27 +249,16 @@ void borders() {
 }
 } // namespace
 int main(int argc, char **argv) {
-    try {
-        require(argc == 2, "Supply native area raster test case");
-        const std::string_view which(argv[1]);
-        if (which == "identity")
-            identity();
-        else if (which == "translation")
-            translation();
-        else if (which == "diamond")
-            diamond();
-        else if (which == "conservation")
-            conservation();
-        else if (which == "oracle")
-            oracle();
-        else if (which == "borders")
-            borders();
-        else if (which == "invalid")
-            invalid();
-        else
-            throw std::invalid_argument("Unknown native area test case");
-    } catch (const std::exception &e) {
-        std::cerr << e.what() << '\n';
-        return 1;
-    }
+    return panorama::testing::run_named_case(argc, argv,
+        {.usage = "Supply native area raster test case",
+         .unknown = "Unknown native area test case"},
+        {
+            {"identity", identity},
+            {"translation", translation},
+            {"diamond", diamond},
+            {"conservation", conservation},
+            {"oracle", oracle},
+            {"borders", borders},
+            {"invalid", invalid},
+        });
 }

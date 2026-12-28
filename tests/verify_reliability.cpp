@@ -1,3 +1,4 @@
+#include "test_assertions.hpp"
 #include "alignment_cli.hpp"
 #include "composition_fixture.hpp"
 #include "evidence.hpp"
@@ -20,10 +21,7 @@ namespace {
 namespace fs = std::filesystem;
 using namespace panorama;
 using namespace verification;
-void require(bool b, const char *m) {
-    if (!b)
-        throw std::runtime_error(m);
-}
+using panorama::testing::require;
 void close(double a, double b, double tolerance = 3e-6) {
     require((std::isinf(a) && std::isinf(b)) || std::abs(a - b) <= tolerance,
             "Independent exported reliability numeric mismatch");

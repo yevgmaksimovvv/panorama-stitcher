@@ -1,3 +1,4 @@
+#include "test_assertions.hpp"
 #include "evidence_space.hpp"
 #include "panorama/codecs.hpp"
 #include "panorama/detail/raster_canvas.hpp"
@@ -15,10 +16,7 @@
 namespace {
 using namespace panorama;
 namespace fs = std::filesystem;
-void require(bool ok, const char *message) {
-    if (!ok)
-        throw std::runtime_error(message);
-}
+using panorama::testing::require;
 long double decode(std::uint8_t code) {
     const auto value = code / 255.L;
     return value <= .04045L ? value / 12.92L : std::pow((value + .055L) / 1.055L, 2.4L);

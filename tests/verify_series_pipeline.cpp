@@ -1,3 +1,4 @@
+#include "test_assertions.hpp"
 #include "json_root_flag.hpp"
 #include "pair_support.hpp"
 #include "panorama/codecs.hpp"
@@ -18,10 +19,7 @@
 namespace {
 using namespace panorama;
 using namespace verification;
-void require(bool v, const char *m) {
-    if (!v)
-        throw std::runtime_error(m);
-}
+using panorama::testing::require;
 std::string read(const std::filesystem::path &p) {
     std::ifstream in(p);
     require(bool(in), "Missing pipeline output");

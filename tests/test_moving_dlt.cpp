@@ -1,3 +1,4 @@
+#include "test_assertions.hpp"
 #include "panorama/moving_dlt.hpp"
 #include <algorithm>
 #include <cmath>
@@ -8,10 +9,7 @@
 namespace {
 using namespace panorama;
 using Matrix = std::array<long double, 9>;
-void require(bool condition, const char *message) {
-    if (!condition)
-        throw std::runtime_error(message);
-}
+using panorama::testing::require;
 Point2d truth(const Matrix &h, Point2d p) {
     const auto z = h[6] * p.x + h[7] * p.y + h[8];
     return {double((h[0] * p.x + h[1] * p.y + h[2]) / z), double((h[3] * p.x + h[4] * p.y + h[5]) / z)};

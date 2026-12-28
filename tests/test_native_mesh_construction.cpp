@@ -1,13 +1,11 @@
+#include "test_assertions.hpp"
 #include "panorama/native_mesh_construction.hpp"
 #include <algorithm>
 #include <cmath>
 #include <iostream>
 #include <stdexcept>
 using namespace panorama;
-void require(bool value, const char *message) {
-    if (!value)
-        throw std::runtime_error(message);
-}
+using panorama::testing::require;
 int main() {
     try {
         std::vector<CoupledDeformationFrame> frames{{128, 96, identity_homography, {}},

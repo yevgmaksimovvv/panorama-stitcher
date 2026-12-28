@@ -1,3 +1,4 @@
+#include "test_assertions.hpp"
 #include "evidence.hpp"
 #include "pair_fixtures.hpp"
 #include "pair_support.hpp"
@@ -17,10 +18,7 @@ namespace {
 namespace fs = std::filesystem;
 using namespace panorama;
 using namespace verification;
-void require(bool v, const std::string &s) {
-    if (!v)
-        throw std::runtime_error(s);
-}
+using panorama::testing::require;
 struct DescriptorCheck {
     std::vector<PatchDescriptor> descriptors;
     double error = 0;

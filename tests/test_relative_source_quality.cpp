@@ -1,3 +1,5 @@
+#include "run_named_case.hpp"
+#include "test_assertions.hpp"
 #include "panorama/filters.hpp"
 #include "panorama/relative_source_quality.hpp"
 #include "reference_quality.hpp"
@@ -11,19 +13,9 @@
 
 namespace {
 using namespace panorama;
-void require(bool ok, const char *message) {
-    if (!ok)
-        throw std::runtime_error(message);
-}
-template <class F> void rejects(F fn) {
-    bool caught = false;
-    try {
-        fn();
-    } catch (const std::invalid_argument &) {
-        caught = true;
-    }
-    require(caught, "Malformed registered quality evidence accepted");
-}
+using panorama::testing::require;
+constexpr auto rejects =
+    panorama::testing::expect_throw<std::invalid_argument>("Malformed registered quality evidence accepted");
 FloatImage scene() {
     FloatImage result(96, 80);
     for (std::size_t y = 0; y < 80; ++y)
@@ -343,28 +335,18 @@ void support_oracle() {
 }
 } // namespace
 int main(int argc, char **argv) {
-    try {
-        require(argc == 2, "Supply relative source-quality test group");
-        const std::string_view name(argv[1]);
-        if (name == "oracle")
-            oracle();
-        else if (name == "unknown")
-            unknown();
-        else if (name == "null_model")
-            null_model();
-        else if (name == "shared_detail")
-            shared_detail();
-        else if (name == "invalid")
-            invalid();
-        else if (name == "support")
-            support();
-        else if (name == "support_oracle")
-            support_oracle();
-        else
-            throw std::invalid_argument("Unknown relative quality test");
-        std::cout << "PASS " << name << '\n';
-    } catch (const std::exception &e) {
-        std::cerr << e.what() << '\n';
-        return 1;
-    }
+    return panorama::testing::run_named_case(argc, argv,
+        {.usage = "Supply relative source-quality test group",
+         .unknown = "Unknown relative quality test",
+         .prefix = "PASS ",
+         .suffix = "\n"},
+        {
+            {"oracle", oracle},
+            {"unknown", unknown},
+            {"null_model", null_model},
+            {"shared_detail", shared_detail},
+            {"invalid", invalid},
+            {"support", support},
+            {"support_oracle", support_oracle},
+        });
 }

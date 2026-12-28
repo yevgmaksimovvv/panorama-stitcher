@@ -1,3 +1,5 @@
+#include "run_named_case.hpp"
+#include "test_assertions.hpp"
 #include "panorama/adaptive_nonmaxima.hpp"
 #include "panorama/oriented_matching.hpp"
 #include <algorithm>
@@ -9,19 +11,9 @@
 #include <stdexcept>
 using namespace panorama;
 namespace {
-void require(bool condition, const char *message) {
-    if (!condition)
-        throw std::runtime_error(message);
-}
-template <class F> void rejects(F action) {
-    bool failed = false;
-    try {
-        action();
-    } catch (const std::invalid_argument &) {
-        failed = true;
-    }
-    require(failed, "Invalid spatial selection input was accepted");
-}
+using panorama::testing::require;
+constexpr auto rejects =
+    panorama::testing::expect_throw<std::invalid_argument>("Invalid spatial selection input was accepted");
 // Separate all-pairs extended-precision reference. It does not use the tree,
 // its bounds, candidate ordering or any production stronger-neighbour helper.
 double radius_reference(std::span<const Keypoint> p, std::size_t i) {
@@ -225,29 +217,17 @@ void large() {
 }
 } // namespace
 int main(int argc, char **argv) {
-    try {
-        require(argc == 2, "Supply spatial selection test case");
-        const std::string_view c = argv[1];
-        if (c == "hand")
-            hand();
-        else if (c == "oracle")
-            oracle();
-        else if (c == "invariance")
-            invariance();
-        else if (c == "ties")
-            ties();
-        else if (c == "budget")
-            budget();
-        else if (c == "invalid")
-            invalid();
-        else if (c == "large")
-            large();
-        else if (c == "extraction")
-            extraction();
-        else
-            throw std::invalid_argument("Unknown spatial selection test");
-    } catch (const std::exception &e) {
-        std::cerr << e.what() << '\n';
-        return 1;
-    }
+    return panorama::testing::run_named_case(argc, argv,
+        {.usage = "Supply spatial selection test case",
+         .unknown = "Unknown spatial selection test"},
+        {
+            {"hand", hand},
+            {"oracle", oracle},
+            {"invariance", invariance},
+            {"ties", ties},
+            {"budget", budget},
+            {"invalid", invalid},
+            {"large", large},
+            {"extraction", extraction},
+        });
 }

@@ -1,3 +1,5 @@
+#include "run_named_case.hpp"
+#include "test_assertions.hpp"
 #include "panorama/codecs.hpp"
 #include "panorama/composition.hpp"
 #include "panorama/filters.hpp"
@@ -13,19 +15,9 @@
 
 namespace {
 using namespace panorama;
-void require(bool b, const char *m) {
-    if (!b)
-        throw std::runtime_error(m);
-}
-template <class F> void rejects(F f) {
-    bool caught = false;
-    try {
-        f();
-    } catch (const std::invalid_argument &) {
-        caught = true;
-    }
-    require(caught, "Invalid source quality input accepted");
-}
+using panorama::testing::require;
+constexpr auto rejects =
+    panorama::testing::expect_throw<std::invalid_argument>("Invalid source quality input accepted");
 FloatImage scene(std::size_t w = 192, std::size_t h = 160) {
     FloatImage out(w, h);
     for (std::size_t y = 0; y < h; ++y)
@@ -365,40 +357,23 @@ void integration() {
 }
 } // namespace
 int main(int argc, char **argv) {
-    try {
-        if (argc != 2)
-            throw std::invalid_argument("Expected source quality test");
-        const std::string_view n = argv[1];
-        if (n == "noise")
-            noise();
-        else if (n == "structure")
-            structure();
-        else if (n == "canonical_window")
-            canonical_window();
-        else if (n == "holes")
-            holes();
-        else if (n == "composition")
-            composition();
-        else if (n == "invalid")
-            invalid();
-        else if (n == "oracle")
-            oracle();
-        else if (n == "comparison")
-            comparison();
-        else if (n == "displacement")
-            displacement();
-        else if (n == "render")
-            render();
-        else if (n == "mapped_clipping")
-            mapped_clipping();
-        else if (n == "integration")
-            integration();
-        else
-            throw std::invalid_argument("Unknown source quality test");
-        std::cout << "source_quality." << n << " passed\n";
-        return 0;
-    } catch (const std::exception &e) {
-        std::cerr << e.what() << '\n';
-        return 1;
-    }
+    return panorama::testing::run_named_case(argc, argv,
+        {.usage = "Expected source quality test",
+         .unknown = "Unknown source quality test",
+         .prefix = "source_quality.",
+         .suffix = " passed\n"},
+        {
+            {"noise", noise},
+            {"structure", structure},
+            {"canonical_window", canonical_window},
+            {"holes", holes},
+            {"composition", composition},
+            {"invalid", invalid},
+            {"oracle", oracle},
+            {"comparison", comparison},
+            {"displacement", displacement},
+            {"render", render},
+            {"mapped_clipping", mapped_clipping},
+            {"integration", integration},
+        });
 }

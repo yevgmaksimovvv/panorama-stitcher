@@ -1,3 +1,4 @@
+#include "test_assertions.hpp"
 #include "fisheye_commands.hpp"
 
 #include <chrono>
@@ -8,10 +9,7 @@ namespace {
 namespace fs = std::filesystem;
 using namespace panorama::fisheye_cli;
 
-void require(bool ok, const std::string &message) {
-    if (!ok)
-        throw std::runtime_error(message);
-}
+using panorama::testing::require;
 
 struct Run {
     const fs::path path = fs::current_path() /

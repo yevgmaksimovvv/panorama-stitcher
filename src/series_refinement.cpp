@@ -1,3 +1,4 @@
+#include "series_refinement_math.hpp"
 #include "panorama/series_refinement.hpp"
 #include "panorama/detail/dense_normal.hpp"
 #include <algorithm>
@@ -7,15 +8,8 @@
 #include <stdexcept>
 
 namespace panorama {
+using detail::raw_product;
 namespace {
-Homography raw_product(const Homography &a, const Homography &b) {
-    Homography c{};
-    for (std::size_t i = 0; i < 3; ++i)
-        for (std::size_t j = 0; j < 3; ++j)
-            for (std::size_t k = 0; k < 3; ++k)
-                c[3 * i + j] += a[3 * i + k] * b[3 * k + j];
-    return c;
-}
 Homography normalize(const Homography &h) {
     double scale = 0;
     for (const auto v : h) {
@@ -29,17 +23,6 @@ Homography normalize(const Homography &h) {
     for (auto &v : result)
         v /= scale;
     return result;
-}
-Homography coordinates(SeriesFrame f) {
-    return {2. / (f.width - 1), 0, -1, 0, 2. / (f.height - 1), -1, 0, 0, 1};
-}
-std::array<Homography, 8> generators() {
-    std::array<Homography, 8> e{};
-    for (std::size_t k = 0; k < 8; ++k)
-        e[k][k] = 1;
-    e[0][8] = -1;
-    e[4][8] = -1;
-    return e;
 }
 struct FitPoint {
     Point2d a, b;
@@ -64,7 +47,7 @@ double evaluate(std::span<const Homography> g, std::span<const SeriesFrame> fram
             return std::numeric_limits<double>::infinity();
         inverses.push_back(*inverse);
     }
-    const auto basis = generators();
+    const auto basis = detail::refinement_generators();
     double cost = 0;
     for (const auto &group : groups)
         for (bool reverse : {false, true}) {
@@ -114,25 +97,6 @@ double evaluate(std::span<const Homography> g, std::span<const SeriesFrame> fram
         }
     return cost;
 }
-bool valid_footprints(std::span<const Homography> normalized, std::span<const SeriesFrame> frames,
-                      const Homography &from_reference, std::span<const Homography> to_normalized) {
-    for (std::size_t i = 0; i < frames.size(); ++i) {
-        const auto h = raw_product(from_reference, raw_product(normalized[i], to_normalized[i]));
-        if (!invert_homography(h))
-            return false;
-        double sign = 0;
-        for (const Point2d p : {Point2d{0, 0}, Point2d{double(frames[i].width - 1), 0},
-                                Point2d{double(frames[i].width - 1), double(frames[i].height - 1)},
-                                Point2d{0, double(frames[i].height - 1)}}) {
-            const double w = h[6] * p.x + h[7] * p.y + h[8];
-            const auto q = project(h, p);
-            if (!q || (sign && w * sign <= 0) || std::abs(q->x) > 200000 || std::abs(q->y) > 200000)
-                return false;
-            sign = w;
-        }
-    }
-    return true;
-}
 } // namespace
 std::vector<SeriesFitMatch> collect_series_fit_matches(const SeriesAlignment &alignment) {
     if (alignment.edges.size() != alignment.pairs.size())
@@ -181,7 +145,7 @@ SeriesRefinement refine_series_projective(std::span<const SeriesFrame> frames,
             total_pixels + area > c.maximum_total_pixels)
             throw std::invalid_argument("Invalid joint refinement frame");
         total_pixels += area;
-        transforms.push_back(coordinates(f));
+        transforms.push_back(detail::refinement_coordinates(f));
     }
     const auto initial_reference_inverse = invert_homography(normalize(initial[reference]));
     const auto reference_inverse = invert_homography(transforms[reference]);
@@ -230,7 +194,7 @@ SeriesRefinement refine_series_projective(std::span<const SeriesFrame> frames,
             out.status = "rejected_disconnected_fitting_graph";
             return out;
         }
-    if (!valid_footprints(g, frames, *reference_inverse, transforms)) {
+    if (!detail::valid_refinement_footprints(g, frames, *reference_inverse, transforms)) {
         out.status = "rejected_initial_footprint";
         return out;
     }
@@ -242,7 +206,7 @@ SeriesRefinement refine_series_projective(std::span<const SeriesFrame> frames,
         out.status = "rejected_initial_projection";
         return out;
     }
-    const auto basis = generators();
+    const auto basis = detail::refinement_generators();
     for (std::size_t iteration = 0; iteration < c.maximum_iterations; ++iteration) {
         (void)evaluate(g, frames, groups, reference, c.huber_pixels, &normal, &gradient);
         if (*std::max_element(gradient.begin(), gradient.end(),
@@ -275,7 +239,7 @@ SeriesRefinement refine_series_projective(std::span<const SeriesFrame> frames,
                         delta[j] += scale * step[offset + k] * basis[k][j];
                 candidate[i] = normalize(raw_product(delta, g[i]));
             }
-            const double candidate_cost = valid_footprints(candidate, frames, *reference_inverse, transforms)
+            const double candidate_cost = detail::valid_refinement_footprints(candidate, frames, *reference_inverse, transforms)
                                               ? evaluate(candidate, frames, groups, reference, c.huber_pixels)
                                               : std::numeric_limits<double>::infinity();
             const bool accepted = std::isfinite(candidate_cost) && candidate_cost < cost;

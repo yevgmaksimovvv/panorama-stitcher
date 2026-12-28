@@ -1,24 +1,14 @@
+#include "run_named_case.hpp"
+#include "test_assertions.hpp"
 #include "panorama/series_update_guard.hpp"
 #include <algorithm>
 #include <cmath>
-#include <iostream>
 #include <limits>
 #include <stdexcept>
 namespace {
 using namespace panorama;
-void require(bool value, const char *message) {
-    if (!value)
-        throw std::runtime_error(message);
-}
-template <class F> void rejects(F f) {
-    bool rejected = false;
-    try {
-        f();
-    } catch (const std::exception &) {
-        rejected = true;
-    }
-    require(rejected, "Invalid guard input was accepted");
-}
+using panorama::testing::require;
+constexpr auto rejects = panorama::testing::expect_throw<std::exception>("Invalid guard input was accepted");
 bool has(const SeriesUpdateEdgeAudit &r, std::string_view reason) {
     return std::find(r.rejection_reasons.begin(), r.rejection_reasons.end(), reason) !=
            r.rejection_reasons.end();
@@ -304,38 +294,23 @@ void quantiles() {
 }
 } // namespace
 int main(int argc, char **argv) {
-    try {
-        require(argc == 2, "Expected series update test name");
-        const std::string_view n = argv[1];
-        if (n == "positive")
-            positive();
-        else if (n == "quantiles")
-            quantiles();
-        else if (n == "no_gain")
-            no_gain();
-        else if (n == "local_image")
-            local_image();
-        else if (n == "coverage")
-            coverage();
-        else if (n == "raw_support")
-            raw_support();
-        else if (n == "footprints")
-            footprints();
-        else if (n == "directions")
-            directions();
-        else if (n == "invalid")
-            invalid();
-        else if (n == "images")
-            images();
-        else if (n == "nonlinear")
-            nonlinear();
-        else if (n == "mapped_patch")
-            mapped_patch();
-        else
-            throw std::invalid_argument("Unknown update guard test");
-        std::cout << "series_update." << n << " passed\n";
-    } catch (const std::exception &e) {
-        std::cerr << e.what() << '\n';
-        return 1;
-    }
+    return panorama::testing::run_named_case(argc, argv,
+        {.usage = "Expected series update test name",
+         .unknown = "Unknown update guard test",
+         .prefix = "series_update.",
+         .suffix = " passed\n"},
+        {
+            {"positive", positive},
+            {"quantiles", quantiles},
+            {"no_gain", no_gain},
+            {"local_image", local_image},
+            {"coverage", coverage},
+            {"raw_support", raw_support},
+            {"footprints", footprints},
+            {"directions", directions},
+            {"invalid", invalid},
+            {"images", images},
+            {"nonlinear", nonlinear},
+            {"mapped_patch", mapped_patch},
+        });
 }

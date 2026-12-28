@@ -1,3 +1,4 @@
+#include "test_assertions.hpp"
 #include "panorama/adaptive_nonmaxima.hpp"
 #include "panorama/codecs.hpp"
 #include "panorama/detail/raster_canvas.hpp"
@@ -14,10 +15,7 @@
 using namespace panorama;
 namespace fs = std::filesystem;
 namespace {
-void require(bool value, const char *message) {
-    if (!value)
-        throw std::runtime_error(message);
-}
+using panorama::testing::require;
 std::vector<Keypoint> all_maxima(const HarrisMaps &maps, const NmsResult &nms) {
     std::vector<Keypoint> out;
     for (std::size_t y = 0; y < maps.response.height(); ++y)

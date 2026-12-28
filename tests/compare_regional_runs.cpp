@@ -1,3 +1,4 @@
+#include "test_assertions.hpp"
 #include <algorithm>
 #include <cmath>
 #include <filesystem>
@@ -13,10 +14,7 @@
 
 namespace {
 namespace fs = std::filesystem;
-void require(bool ok, const char *message) {
-    if (!ok)
-        throw std::runtime_error(message);
-}
+using panorama::testing::require;
 std::string read(const fs::path &path) {
     require(fs::is_regular_file(path) && fs::file_size(path) <= 128'000'000, "Missing or over-budget comparison file");
     std::ifstream in(path, std::ios::binary);

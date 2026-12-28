@@ -1,3 +1,4 @@
+#include "projected_corners.hpp"
 #include "panorama/spatial_geometry.hpp"
 #include "panorama/image.hpp"
 #include <algorithm>
@@ -40,18 +41,6 @@ double hull_fraction(std::vector<Point2d> points, std::size_t w, std::size_t h) 
         twice += static_cast<long double>(a.x) * b.y - static_cast<long double>(a.y) * b.x;
     }
     return double(std::abs(twice) / (2.L * w * h));
-}
-bool bounded(const Homography &h, std::size_t w, std::size_t height) {
-    double sign = 0;
-    for (auto p : {Point2d{0, 0}, Point2d{double(w - 1), 0}, Point2d{double(w - 1), double(height - 1)},
-                   Point2d{0, double(height - 1)}}) {
-        const auto q = project(h, p);
-        const double divisor = h[6] * p.x + h[7] * p.y + h[8];
-        if (!q || (sign && sign * divisor <= 0) || std::abs(q->x) > 200000 || std::abs(q->y) > 200000)
-            return false;
-        sign = divisor;
-    }
-    return true;
 }
 double drift(const Homography &a, const Homography &ia, const Homography &b, const Homography &ib, const PointPair &p) {
     const auto x = project(a, p.left), y = project(b, p.left), u = project(ia, p.right), v = project(ib, p.right);
@@ -111,7 +100,7 @@ SpatialGeometryAudit audit_spatial_geometry(std::span<const PointPair> points, s
         out.status = "rank_deficient_full_fit";
         return out;
     }
-    if (!bounded(*out.full_model, aw, ah) || !bounded(*inverse, bw, bh)) {
+    if (!detail::bounded_projected_corners(*out.full_model, aw, ah) || !detail::bounded_projected_corners(*inverse, bw, bh)) {
         out.full_model.reset();
         out.status = "unsupported_full_footprint";
         return out;
@@ -166,7 +155,7 @@ SpatialGeometryAudit audit_spatial_geometry(std::span<const PointPair> points, s
                             f.status = "rank_deficient_training_fit";
                             if (back) {
                                 f.status = "unsupported_training_footprint";
-                                if (bounded(*f.model, aw, ah) && bounded(*back, bw, bh)) {
+                                if (detail::bounded_projected_corners(*f.model, aw, ah) && detail::bounded_projected_corners(*back, bw, bh)) {
                                     std::vector<double> train_errors;
                                     for (const auto &p : training)
                                         train_errors.push_back(symmetric_transfer_error(*f.model, *back, p));

@@ -1,5 +1,6 @@
+#include "run_named_case.hpp"
+#include "test_assertions.hpp"
 #include "panorama/blend_guard.hpp"
-#include <iostream>
 #include <limits>
 #include <stdexcept>
 #include <string_view>
@@ -8,19 +9,9 @@
 namespace {
 using namespace panorama;
 using Colour = std::array<float, 3>;
-void require(bool ok, const char *message) {
-    if (!ok)
-        throw std::runtime_error(message);
-}
-template <class F> void rejects(F f) {
-    bool caught = false;
-    try {
-        f();
-    } catch (const std::invalid_argument &) {
-        caught = true;
-    }
-    require(caught, "Invalid blend guard input accepted");
-}
+using panorama::testing::require;
+constexpr auto rejects =
+    panorama::testing::expect_throw<std::invalid_argument>("Invalid blend guard input accepted");
 const BlendNativeContrast flat = [](auto, auto) { return std::optional{std::array<double, 3>{0, 0, 0}}; };
 void local() {
     std::vector<Colour> values(7, Colour{.2F, .2F, .2F});
@@ -96,23 +87,15 @@ void invalid() {
 }
 } // namespace
 int main(int argc, char **argv) {
-    try {
-        require(argc == 2, "Supply a blend guard test group");
-        const std::string_view name(argv[1]);
-        if (name == "local")
-            local();
-        else if (name == "cascade")
-            cascade();
-        else if (name == "signed")
-            signed_values();
-        else if (name == "invalid")
-            invalid();
-        else
-            throw std::invalid_argument("Unknown blend guard group");
-        std::cout << "PASS " << name << '\n';
-        return 0;
-    } catch (const std::exception &e) {
-        std::cerr << e.what() << '\n';
-        return 1;
-    }
+    return panorama::testing::run_named_case(argc, argv,
+        {.usage = "Supply a blend guard test group",
+         .unknown = "Unknown blend guard group",
+         .prefix = "PASS ",
+         .suffix = "\n"},
+        {
+            {"local", local},
+            {"cascade", cascade},
+            {"signed", signed_values},
+            {"invalid", invalid},
+        });
 }
